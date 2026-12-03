@@ -1,0 +1,22 @@
+/target
+**/*.rs.bk
+*.pdb
+
+# Python / maturin build artifacts
+dist/
+*.egg-info/
+__pycache__/
+.venv/
+
+# Node / tooling caches (if any web playground tooling lands later)
+node_modules/
+
+# gstack tooling checkout + plugin cache (not project source)
+/gstack/
+/plugins/
+/.gstack/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
