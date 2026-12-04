@@ -27,6 +27,10 @@ enum Command {
         /// Optional tokenizer.json to bind the artifact to a vocabulary
         #[arg(long)]
         tokenizer: Option<String>,
+        /// Precompute the mask table up to this many states (requires
+        /// --tokenizer). 0 = live-compute only (default).
+        #[arg(long, default_value_t = 0)]
+        mask_table_budget: usize,
     },
     /// Explain a compiled artifact: FSM state, schema position, allow/block reason.
     Explain {
@@ -54,6 +58,7 @@ fn main() {
             schema,
             output,
             tokenizer,
+            mask_table_budget,
         }) => {
             let src = match std::fs::read_to_string(&schema) {
                 Ok(s) => s,
@@ -62,8 +67,34 @@ fn main() {
                     std::process::exit(2);
                 }
             };
-            let artifact = match &tokenizer {
-                Some(tok_path) => {
+            let artifact = match (&tokenizer, mask_table_budget) {
+                (Some(tok_path), budget) if budget > 0 => {
+                    let vocab = match agentir_core::HfVocab::from_file(tok_path) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            eprintln!("agentir compile: tokenizer load failed: {e}");
+                            std::process::exit(2);
+                        }
+                    };
+                    match agentir_core::Artifact::compile_with_table(&src, &vocab, budget) {
+                        Ok((a, t)) => {
+                            eprintln!(
+                                "agentir compile: mask table — {} states, {} frontier, {} exact-escape skipped, coverage {:.1}%, budget_exceeded={}",
+                                t.explored,
+                                t.frontier,
+                                t.skipped_exact,
+                                t.coverage() * 100.0,
+                                t.budget_exceeded
+                            );
+                            Ok(a)
+                        }
+                        Err(e) => {
+                            eprintln!("agentir compile: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                (Some(tok_path), _) => {
                     let vocab = match agentir_core::HfVocab::from_file(tok_path) {
                         Ok(v) => v,
                         Err(e) => {
@@ -73,7 +104,11 @@ fn main() {
                     };
                     agentir_core::Artifact::compile_for_vocab(&src, &vocab)
                 }
-                None => agentir_core::Artifact::compile(&src),
+                (None, budget) if budget > 0 => {
+                    eprintln!("agentir compile: --mask-table-budget requires --tokenizer");
+                    std::process::exit(2);
+                }
+                (None, _) => agentir_core::Artifact::compile(&src),
             };
             let artifact = match artifact {
                 Ok(a) => a,

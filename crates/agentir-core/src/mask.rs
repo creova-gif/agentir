@@ -63,6 +63,23 @@ impl Mask {
         self.words.iter().any(|w| *w != 0)
     }
 
+    /// Raw little-endian bitset bytes (v1 mask-table encoding).
+    pub fn as_bytes(&self) -> Vec<u8> {
+        self.words.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    /// Reconstruct from [`Mask::as_bytes`] output.
+    pub fn from_bytes(bytes: &[u8], len: usize) -> Option<Self> {
+        if bytes.len() != len.div_ceil(64) * 8 {
+            return None;
+        }
+        let mut words = Vec::with_capacity(len.div_ceil(64));
+        for chunk in bytes.as_chunks::<8>().0 {
+            words.push(u64::from_le_bytes(*chunk));
+        }
+        Some(Self { words, len })
+    }
+
     pub fn iter_allowed(&self) -> impl Iterator<Item = usize> + '_ {
         (0..self.len).filter(|&i| self.allowed(i))
     }
@@ -75,6 +92,9 @@ pub struct MaskProvider {
     machine: Machine,
     lexer: Lexer,
     cache: HashMap<u64, Mask>,
+    /// Precomputed masks keyed by canonical state key (mask-table
+    /// lookup path). Misses fall through to `compute_mask`.
+    table: HashMap<u64, Mask>,
 }
 
 impl MaskProvider {
@@ -85,7 +105,21 @@ impl MaskProvider {
             machine: Machine::new(root),
             lexer: Lexer::new(),
             cache: HashMap::new(),
+            table: HashMap::new(),
         }
+    }
+
+    /// Provider with a precomputed mask table (from a `.air` artifact).
+    /// Table entries are consulted by canonical state key before the
+    /// live computation path — same masks, O(1) instead of O(vocab).
+    pub fn with_table(
+        root: &Node,
+        vocab: impl Vocab + 'static,
+        table: HashMap<u64, Mask>,
+    ) -> Self {
+        let mut p = Self::new(root, vocab);
+        p.table = table;
+        p
     }
 
     /// Vocab size covered by masks from this provider.
@@ -142,8 +176,12 @@ impl MaskProvider {
     }
 
     /// Allowed-token mask at the current position (cached per state).
+    /// Lookup order: session cache → precomputed table → live compute.
     pub fn mask(&mut self) -> &Mask {
         let key = self.state_key();
+        if let Some(m) = self.table.get(&key) {
+            return m;
+        }
         if !self.cache.contains_key(&key) {
             let m = compute_mask(&*self.vocab, &self.machine, &self.lexer);
             self.cache.insert(key, m);
@@ -159,7 +197,7 @@ impl MaskProvider {
     }
 }
 
-fn compute_mask(vocab: &dyn Vocab, machine: &Machine, lexer: &Lexer) -> Mask {
+pub(crate) fn compute_mask(vocab: &dyn Vocab, machine: &Machine, lexer: &Lexer) -> Mask {
     let len = vocab.len();
     let mut words = vec![0u64; len.div_ceil(64)];
     if machine.is_complete() && lexer.pending() == Pending::None {
@@ -176,20 +214,29 @@ fn compute_mask(vocab: &dyn Vocab, machine: &Machine, lexer: &Lexer) -> Mask {
     Mask { words, len }
 }
 
-/// Would feeding `text` keep the document viable?
-fn simulate(machine: &Machine, lexer: &Lexer, text: &str) -> bool {
+/// Would feeding `text` keep the document viable? On success returns
+/// the advanced (machine, lexer) pair — used by mask-table enumeration.
+pub(crate) fn advance(
+    machine: &Machine,
+    lexer: &Lexer,
+    text: &str,
+) -> Option<(Machine, Lexer)> {
     let mut lx = lexer.clone();
     let mut m = machine.clone();
-    let lexemes = match lx.feed(text.as_bytes()) {
-        Ok(l) => l,
-        Err(_) => return false,
-    };
+    let lexemes = lx.feed(text.as_bytes()).ok()?;
     for l in &lexemes {
-        if m.feed(l).is_err() {
-            return false;
-        }
+        m.feed(l).ok()?;
     }
-    pending_ok(&m, &lx)
+    if pending_ok(&m, &lx) {
+        Some((m, lx))
+    } else {
+        None
+    }
+}
+
+/// Would feeding `text` keep the document viable?
+fn simulate(machine: &Machine, lexer: &Lexer, text: &str) -> bool {
+    advance(machine, lexer, text).is_some()
 }
 
 /// Is the buffered partial lexeme compatible with what the machine

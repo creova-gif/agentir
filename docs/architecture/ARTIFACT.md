@@ -21,7 +21,7 @@ framing yet — `AIR_MAGIC` is reserved for a future binary header.
 | `dialect` | string | Schema dialect the IR was compiled under. Must equal `agentir-schema/0.1` in v1. |
 | `ir` | object | Grammar IR tree (below). |
 | `tokenizer` | object \| null | Optional vocabulary binding. |
-| `mask_table` | null | **Reserved.** Must be `null` in v1; presence is a load error. |
+| `mask_table` | object \| null | Optional `fprint-bitmask-v1` table (see MASK_TABLE.md); `null` = live-compute masks. |
 
 ## IR node shapes
 
@@ -47,21 +47,20 @@ recomputes the fingerprint of the serving vocab and raises
 `TokenizerMismatch` on any difference — a bound artifact can never be
 silently served by the wrong vocabulary.
 
-## mask_table — why it's null in v1
+## mask_table — precomputed state→mask table (optional)
 
-The plan's end state is precomputed per-FSM-state bitmasks so runtime
-mask lookup is O(1). Exact state enumeration is **not yet possible**:
-the lexer buffers raw string bytes, so every distinct string-content
-prefix is a distinct `(machine, lexer)` state — the reachable space is
-infinite for any string position.
+`mask_table` is `null` for artifacts compiled without
+`--mask-table-budget`, otherwise a `fprint-bitmask-v1` table mapping
+`canon::canonical_key` → allowed-token bitmask (encoding spec:
+`MASK_TABLE.md`). The canonical-state quotient makes enumeration
+finite; byte-exact escape states are excluded by design and served by
+live compute at runtime. Table entries are an optimization cache —
+misses always fall back to `compute_mask`, so a partial table is legal
+and its coverage fields (`explored`/`frontier`/`skipped_exact`/
+`budget_exceeded`) are serialized for honest reporting.
 
-The fix is a prefix-trie quotient: string-pending states canonicalize to
-(trie node of matched candidate prefix | AnyString | dead-prefix), which
-is bounded by total candidate-string length. That compiler is Phase-1
-continuation work; `mask_table` is the slot it will fill.
-
-Until then, `MaskProvider` computes masks at runtime (O(vocab) per
-unique state, fingerprint-cached) — see
+Until a table is present, `MaskProvider` computes masks at runtime
+(O(vocab) per unique canonical state, cached) — see
 `docs/evaluation/mask-perf-baseline.md` for current numbers.
 
 ## Versioning rules

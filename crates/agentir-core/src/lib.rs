@@ -15,6 +15,7 @@ pub mod lexer;
 pub mod machine;
 pub mod mask;
 pub mod schema;
+pub mod table;
 pub mod tokenizer;
 
 pub use artifact::{vocab_fingerprint, Artifact, AIR_MAGIC, AIR_VERSION, SCHEMA_DIALECT};
@@ -25,6 +26,7 @@ pub use lexer::{Lexer, Pending};
 pub use machine::{Allowed, Lexeme, Machine};
 pub use mask::{Mask, MaskProvider, Vocab};
 pub use schema::{parse_schema, EnumValue, Schema, ALLOWED_KEYWORDS, MAX_DEPTH};
+pub use table::{compile_table, table_index, MaskTable, TableEntry};
 pub use tokenizer::HfVocab;
 
 /// Compile a JSON-schema document (v0 dialect) into the grammar IR.

@@ -1,8 +1,13 @@
 # Mask-table compiler — design spec (Phase-1 continuation)
 
-Status: **design only, not implemented.** `.air` v1 ships `mask_table:
-null`; runtime masks come from `MaskProvider`'s O(vocab) simulation.
-This doc is the implementation contract for the precomputed-table path.
+Status: **implemented** (`table.rs`, `canon.rs`; `agentir compile
+--mask-table-budget N`). First real-vocab run: Qwen2.5 151,665-token
+vocab × 3-field schema → **199 canonical states, 100% quotiented
+coverage, ~48s compile** (M-series laptop, release). 15,495
+exact-escape successor edges excluded by design (runtime fallback).
+`.air.mask_table` carries `fprint-bitmask-v1` entries; misses fall
+back to live `compute_mask` — the table is an optimization cache,
+never a correctness dependency.
 
 ## Goal
 
@@ -46,54 +51,73 @@ Key consequence: reachable canonical string states are bounded —
 `Any`/`Dead`/`Exact`. No trie serialization required; the canonical key
 is a pure function of `(machine, lexer)` recomput-able at runtime.
 
-`Pending::Int(text)`: keep actual text (≤20 chars). Collapse is *not*
-safe in general — pending `"0"`/`"-0"` rejects digit continuations
-(leading-zero rule) while `"1"` accepts them → different masks.
+`Pending::Int(text)`: **implemented as viability classes**
+(`IntClass` in `canon.rs`), not literal text — literal keying made
+integer states infinite (`"1"`,`"12"`,`"123"`…) and produced an 11.5M-state
+frontier on the first enumeration attempt. Classes: `BareMinus` (`-`),
+`Zero` (`0`/`-0`, leading-zero rule), `Any` (AnyInt admitted — value
+irrelevant to the machine), `Cands(matching, exact)` (enum-int
+candidates still prefix-matched + whether pending text already *is* a
+candidate — needed because a closer completes the value and enum
+membership is checked on flush). Two texts in one class have identical
+allowed-token sets; tests cover prefix-vs-exact divergence.
 
 `Esc` state (`None`/`Backslash`/`Unicode{n}`) is part of the key — it
 gates which bytes are legal next.
 
-## Required lexer changes
+## Lexer/canonical-key changes (as implemented)
 
-- `Lexer::str_raw(&self) -> Option<&[u8]>` — expose the `State::Str`
-  buffer (crate-visible) so the enumerator can compute the cursor.
-- Byte-level candidate trie (`trie.rs`): insert candidate strings as
-  UTF-8 bytes; `node_for(prefix_bytes) -> NodeId | Dead`. Build per
-  enumeration run, keyed by the candidate set implied by machine state.
-- Escape-containing raw → `Exact(raw_hash)`; do NOT attempt decoded
-  prefix tracking in v1 of the table compiler.
+- `Lexer::str_state()` exposes `(raw_bytes, StrEsc)` — no separate
+  `str_raw` needed.
+- **No trie was built.** `string_cursor` derives candidates directly
+  from `machine.allowed()` per state (`Allowed::Strings` /
+  `AnyString`); candidate sets are small (field names, enum members)
+  so a linear `starts_with` scan beats trie construction cost.
+- Escape-containing raw under a *constrained* string position →
+  `Exact(raw)`; `canon::is_exact_escape_state` lets the enumerator
+  skip enqueueing these successors entirely (`skipped_exact` counter,
+  serialized into the artifact). Unconstrained (`AnyString`) positions
+  collapse to `Any` before the escape check — escapes there are free.
 
-## Enumeration algorithm
+## Enumeration algorithm (as implemented in `table.rs`)
 
 ```
-worklist = [initial (Machine::new(ir), Lexer::new())]
-seen = HashMap<canonical_key, state_id>
-table = Vec<(state_id, Mask)>
-budget = MAX_STATES (default 8192, SchemaError::CompileBudgetExceeded)
+worklist = [(Machine::new(ir), Lexer::new())]
+seen = HashSet<canonical_key>
+budget = --mask-table-budget (CLI), entries capped at `budget`
 
-while let Some(state) = worklist.pop():
-    mask = compute_mask(vocab, machine, lexer)          # existing O(vocab)
-    table.push((key(state), mask))
-    for id in mask.iter_allowed():
-        (m', l') = clone(state); l'.feed(token_text(id)); m'.feed(lexemes)
-        if viable:  # same checks as simulate()
-            key' = canonical_key(m', l')
-            if key' not in seen: seen.insert; worklist.push((m', l'))
+while let Some((m, lx)) = worklist.pop_front():
+    if entries.len() >= budget: budget_exceeded = true; break
+    mask = compute_mask(vocab, m, lx)          # O(vocab) simulation
+    for id in mask.iter_allowed():             # allowed-only, not full vocab
+        (m', l') = advance(m, lx, token_text(id))   # viability-checked clone
+        if is_exact_escape_state(m', l'): skipped_exact++; continue
+        key' = canonical_key(m', l')
+        if key' not in seen: seen.insert; worklist.push((m', l'))
+    entries.push((key, mask))
 ```
 
-Cost ≈ `states × vocab` for masks + `states × allowed_count` for
-successor simulation. String-content states allow ~all vocab → successor
-simulation dominates; dedup keeps each (machine,cursor) pair once.
+`frontier` = states discovered but unexpanded at budget/termination;
+`coverage()` = explored/(explored+frontier) — honest partial-coverage
+reporting, serialized into the artifact.
 
-## Artifact encoding (mask_table v2, air_version stays 1 until shipped)
+## Artifact encoding (`mask_table`, air_version 1)
 
 ```json
 "mask_table": {
   "encoding": "fprint-bitmask-v1",
   "vocab_size": 151665,
-  "entries": [ {"fp": <u64>, "mask_b64": "..."}, ... ]
+  "explored": 199, "frontier": 0,
+  "skipped_exact": 15495, "budget_exceeded": false,
+  "entries": [ {"fp": <u64>, "mask_hex": "<hex bytes>"}, ... ]
 }
 ```
+
+- `fp` = `canon::canonical_key(machine, lexer)`.
+- Mask bytes = `Mask::as_bytes()` (little-endian u64 words), hex-encoded
+  (spec allowed base64-or-hex; hex avoids a new dependency).
+- Coverage fields are serialized so partial tables stay honestly
+  labeled inside the artifact.
 
 - `fp` = the canonical key hash (machine.fingerprint ⊕ lexer-canonical
   fingerprint — extend `Lexer::fingerprint` or add

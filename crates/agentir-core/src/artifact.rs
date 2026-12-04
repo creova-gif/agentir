@@ -13,12 +13,11 @@
 //! }
 //! ```
 //!
-//! `mask_table` is reserved for precomputed per-state bitmasks. It stays
-//! `null` in v0: reachable-state enumeration is unbounded for string
-//! content (the lexer buffers raw bytes; every distinct content prefix is
-//! a distinct state). Exact tables require a prefix-trie quotient of the
-//! lexer state — tracked as Phase-1 continuation work. Until then masks
-//! are computed at runtime by [`MaskProvider`] and cached per session.
+//! `mask_table` carries the precomputed per-state bitmask table when the
+//! artifact was built with one (see docs/architecture/MASK_TABLE.md).
+//! States it doesn't cover — and artifacts built without a table — fall
+//! back to live [`MaskProvider`] computation; the table is an
+//! optimization cache, never a correctness dependency.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -30,6 +29,7 @@ use crate::error::{ArtifactError, SchemaError, TokenizerError};
 use crate::ir::{Field, Node};
 use crate::mask::{MaskProvider, Vocab};
 use crate::schema::EnumValue;
+use crate::table::{compile_table, table_from_json, table_index, table_to_json, MaskTable};
 use crate::{compile_schema, DIALECT_VERSION};
 
 /// Artifact format version (the `air_version` field).
@@ -52,9 +52,9 @@ pub struct Artifact {
     /// Optional tokenizer binding: which vocab the artifact was compiled
     /// against. `None` = portable IR only; any vocab may serve it.
     pub tokenizer: Option<TokenizerBinding>,
-    /// Reserved: precomputed per-state mask table. Always `None` in v0 —
-    /// see module docs for why enumeration is deferred.
-    pub mask_table: Option<Value>,
+    /// Precomputed per-state mask table, if compiled with one. `None`
+    /// means all masks are computed live at runtime.
+    pub mask_table: Option<MaskTable>,
 }
 
 /// Tokenizer identity binding — guards against serving an artifact with
@@ -80,6 +80,9 @@ struct ArtifactRepr {
     tokenizer: Option<TokenizerBinding>,
     mask_table: Option<Value>,
 }
+
+// (ArtifactRepr.mask_table stays a raw Value — the typed MaskTable is
+// validated at the Artifact boundary via table_from_json.)
 
 /// Stable fingerprint of a vocabulary: len + every token's decoded text.
 /// `None` entries hash as a sentinel so special tokens still contribute.
@@ -231,12 +234,32 @@ impl Artifact {
     /// Compile and bind to a specific vocabulary.
     pub fn compile_for_vocab(schema_src: &str, vocab: &dyn Vocab) -> Result<Self, SchemaError> {
         let mut a = Self::compile(schema_src)?;
-        a.tokenizer = Some(TokenizerBinding {
+        a.bind_vocab(vocab);
+        Ok(a)
+    }
+
+    /// Compile, bind to `vocab`, and precompute the mask table up to
+    /// `budget` expanded states (docs/architecture/MASK_TABLE.md).
+    /// The returned table reports `budget_exceeded`/`coverage` honestly —
+    /// a partial table is still useful (misses fall back to live compute).
+    pub fn compile_with_table(
+        schema_src: &str,
+        vocab: &dyn Vocab,
+        budget: usize,
+    ) -> Result<(Self, MaskTable), SchemaError> {
+        let mut a = Self::compile(schema_src)?;
+        a.bind_vocab(vocab);
+        let table = compile_table(&a.ir, vocab, budget)?;
+        a.mask_table = Some(table.clone());
+        Ok((a, table))
+    }
+
+    fn bind_vocab(&mut self, vocab: &dyn Vocab) {
+        self.tokenizer = Some(TokenizerBinding {
             kind: "hf-tokenizer-json".into(),
             fingerprint: vocab_fingerprint(vocab),
             vocab_size: vocab.len(),
         });
-        Ok(a)
     }
 
     /// Serialize to `.air` bytes (compact JSON envelope).
@@ -246,7 +269,7 @@ impl Artifact {
             dialect: self.dialect.clone(),
             ir: node_to_json(&self.ir),
             tokenizer: self.tokenizer.clone(),
-            mask_table: self.mask_table.clone(),
+            mask_table: self.mask_table.as_ref().map(table_to_json),
         };
         serde_json::to_vec(&repr).map_err(|e| ArtifactError::Corrupt {
             offset: 0,
@@ -286,16 +309,15 @@ impl Artifact {
                 repr.dialect
             )));
         }
-        if repr.mask_table.is_some() {
-            return Err(ArtifactError::InvalidStructure(
-                "mask_table present but unsupported in air_version 1".into(),
-            ));
-        }
+        let mask_table = repr
+            .mask_table
+            .map(|v| table_from_json(&v))
+            .transpose()?;
         Ok(Self {
             ir: value_to_node(&repr.ir, 0)?,
             dialect: repr.dialect,
             tokenizer: repr.tokenizer,
-            mask_table: repr.mask_table,
+            mask_table,
         })
     }
 
@@ -313,6 +335,19 @@ impl Artifact {
                     actual: format!("vocab#{}", fp),
                 });
             }
+        }
+        if let Some(t) = &self.mask_table {
+            if t.vocab_size != vocab.len() {
+                return Err(TokenizerError::Mismatch {
+                    expected: format!("mask-table-vocab#{}", t.vocab_size),
+                    actual: format!("vocab#{}", vocab.len()),
+                });
+            }
+            return Ok(MaskProvider::with_table(
+                &self.ir,
+                vocab,
+                table_index(t),
+            ));
         }
         Ok(MaskProvider::new(&self.ir, vocab))
     }
@@ -365,6 +400,37 @@ mod tests {
         let a = Artifact::compile_for_vocab(SCHEMA, &TinyVocab).unwrap();
         let b = Artifact::from_bytes(&a.to_bytes().unwrap()).unwrap();
         assert!(b.provider(TinyVocab).is_ok());
+    }
+
+    #[test]
+    fn artifact_with_mask_table_round_trip() {
+        let (a, table) = Artifact::compile_with_table(SCHEMA, &TinyVocab, 64).unwrap();
+        assert!(table.explored > 0);
+        assert!(a.mask_table.is_some());
+        let b = Artifact::from_bytes(&a.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            b.mask_table.as_ref().map(|t| t.explored),
+            Some(table.explored)
+        );
+        let mut p = b.provider(TinyVocab).unwrap();
+        // Start state must be table-covered: mask allows "{" (id 0).
+        assert!(p.mask().allowed(0));
+        p.feed_text("{").unwrap();
+        assert!(p.mask().allowed(1)); // "\"a\"" field-name token
+    }
+
+    #[test]
+    fn corrupt_mask_table_rejected() {
+        let (a, _) = Artifact::compile_with_table(SCHEMA, &TinyVocab, 8).unwrap();
+        let mut v: Value = serde_json::from_slice(&a.to_bytes().unwrap()).unwrap();
+        v.as_object_mut()
+            .unwrap()
+            .insert("mask_table".into(), json!({"encoding":"bogus","entries":[]}));
+        let bytes = serde_json::to_vec(&v).unwrap();
+        assert!(matches!(
+            Artifact::from_bytes(&bytes),
+            Err(ArtifactError::InvalidStructure(_))
+        ));
     }
 
     #[test]
