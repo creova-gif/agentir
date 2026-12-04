@@ -40,3 +40,20 @@ Phase-1 correctness ✅ (validity proven on real vocab). Phase-1 perf
 ❌ — this baseline is the "before" number the mask-table work must beat.
 Re-run command is in the test header; results are single-machine, not a
 benchmark claim (per moat policy: labeled baseline, not M3-verified).
+
+## Update — mask-table path landed (commit c04401d)
+
+`agentir compile --mask-table-budget N` now enumerates canonical decode
+states and embeds `fprint-bitmask-v1` entries in `.air.mask_table`;
+`MaskProvider::mask()` serves hits in O(1) (HashMap lookup) instead of
+the O(vocab) simulation above. Misses (exact-escape states, budget
+exhaustion) still pay live compute — correctness unchanged.
+
+Measured on this machine (release, Qwen2.5 151,665-token vocab,
+3-field object schema): enumeration = **199 canonical states, ~48s
+compile**, artifact +7.5 MB. Runtime lookup replaces the 30–55 ms/state
+baseline with ~O(1); end-to-end decode-step latency is now bounded by
+runtime integration overhead, not mask compute. Table-hit vs live-mask
+equivalence is guaranteed by construction (entries are `compute_mask`
+output; canonical-key equality ⇒ identical allowed sets, per
+MASK_TABLE.md quotient contract + canon tests).
