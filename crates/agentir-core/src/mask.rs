@@ -16,9 +16,7 @@
 //! Masks are cached by a fingerprint of (machine stack, lexer pending
 //! state); each unique decode position pays one O(vocab) simulation pass.
 
-use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 
 use crate::error::DecodeError;
 use crate::ir::Node;
@@ -154,10 +152,10 @@ impl MaskProvider {
     }
 
     fn state_key(&self) -> u64 {
-        let mut h = DefaultHasher::new();
-        self.machine.fingerprint().hash(&mut h);
-        self.lexer.fingerprint().hash(&mut h);
-        h.finish()
+        // Canonical key (docs/architecture/MASK_TABLE.md): merges string
+        // states with provably identical masks so the cache — and the
+        // future precomputed mask table — stays finite.
+        crate::canon::canonical_key(&self.machine, &self.lexer)
     }
 }
 

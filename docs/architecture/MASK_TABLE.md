@@ -30,15 +30,21 @@ are content-independent (`pending_ok` ignores content — conservative by
 design).
 
 Canonical string cursor, given the machine state determines the candidate
-set (`Allowed::Strings(names)` at `ObjKeyOrEnd`, enum `Strings` at
-`Value`, `AnyString`, or inadmissible):
+set (the `Allowed::Strings(..)`/`AnyString` entries `machine.allowed()`
+returns at the pending position — computable identically at compile time
+and runtime, no serialized trie needed):
 
 | Cursor | Condition | Rationale |
 |---|---|---|
-| `Any` | machine admits `AnyString` at this position | every content valid → all futures identical |
-| `Trie(node)` | constrained candidates (field names / enum strs) | node = byte-level prefix trie over candidates; bounded by Σ\|candidate\| |
-| `Dead` | raw is a prefix of NO candidate | all close-tokens dead; continuations identical → one state |
-| `Exact(raw_hash)` | raw contains `\` (escape-encoded) | decoded-prefix tracking is hard; escapes in identifiers are pathological — keep exact, budget-capped |
+| `Any` | allowed set contains `AnyString` | every content valid → all futures identical |
+| `Prefix(raw)` | escape-free raw that is a prefix of ≥1 candidate | distinct prefixes have distinct masks (`"n"` vs `"na"`); bounded by candidate lengths |
+| `Dead` | escape-free raw that is a prefix of NO candidate | all close-tokens dead; continuations identical → one state |
+| `Exact(raw)` | raw contains `\` (escape-encoded) | decoded-prefix tracking deferred; escapes in identifiers are pathological — keep exact, budget-capped |
+
+Key consequence: reachable canonical string states are bounded —
+`Prefix` raws ⊆ candidate prefixes, everything else collapses to
+`Any`/`Dead`/`Exact`. No trie serialization required; the canonical key
+is a pure function of `(machine, lexer)` recomput-able at runtime.
 
 `Pending::Int(text)`: keep actual text (≤20 chars). Collapse is *not*
 safe in general — pending `"0"`/`"-0"` rejects digit continuations

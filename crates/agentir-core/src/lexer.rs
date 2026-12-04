@@ -41,6 +41,16 @@ enum State {
     Num { text: String },
 }
 
+/// Escape-parser position inside a pending string — public summary of
+/// the private `Esc` state, used by the canonical state key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StrEsc {
+    None,
+    Backslash,
+    /// Inside `\uXXXX`; digits consumed so far.
+    Unicode(u32),
+}
+
 /// Incremental lexer. Cheap to clone — the mask compiler clones it per
 /// candidate token during viability simulation.
 #[derive(Debug, Clone)]
@@ -187,6 +197,23 @@ impl Lexer {
             State::Clean => Pending::None,
             State::Num { text } => Pending::Int(text.clone()),
             State::Str { .. } => Pending::Str,
+        }
+    }
+
+    /// Inside a string literal: the raw buffered bytes (escape-encoded,
+    /// not yet decoded) and the escape-parser position. `None` otherwise.
+    /// Used by the canonical state key — see docs/architecture/MASK_TABLE.md.
+    pub fn str_state(&self) -> Option<(&[u8], StrEsc)> {
+        match &self.state {
+            State::Str { raw, esc } => {
+                let e = match esc {
+                    Esc::None => StrEsc::None,
+                    Esc::Backslash => StrEsc::Backslash,
+                    Esc::Unicode { n } => StrEsc::Unicode(*n),
+                };
+                Some((raw, e))
+            }
+            _ => None,
         }
     }
 
