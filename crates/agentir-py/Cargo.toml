@@ -1,0 +1,19 @@
+[package]
+name = "agentir-py"
+description = "Python bindings for AgentIR via PyO3 (pip install agentir)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# cdylib-only: cargo test/clippy skip linking a test binary against
+# libpython (anaconda framework builds break @rpath lookup at launch).
+# maturin packages this crate-type directly; extension-module leaves
+# Python symbols undefined for the interpreter to resolve — the standard
+# wheel configuration.
+[lib]
+name = "agentir_py"
+crate-type = ["cdylib"]
+
+[dependencies]
+agentir-core = { path = "../agentir-core" }
+pyo3 = { workspace = true, features = ["extension-module"] }

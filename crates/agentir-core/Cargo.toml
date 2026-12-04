@@ -1,0 +1,9 @@
+[package]
+name = "agentir-core"
+description = "AgentIR compiler core: schema → grammar IR → token-mask FSM, artifact format, mask provider"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Deps land with the Phase-1 modules that use them (serde/serde_json/
+# thiserror are declared in workspace.dependencies for reuse).
