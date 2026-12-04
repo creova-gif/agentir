@@ -7,13 +7,19 @@
 
 pub mod error;
 pub mod ir;
+pub mod lexer;
 pub mod machine;
+pub mod mask;
 pub mod schema;
+pub mod tokenizer;
 
 pub use error::{ArtifactError, DecodeError, IrError, SchemaError, TokenizerError};
 pub use ir::{lower, Field, Node};
+pub use lexer::{Lexer, Pending};
 pub use machine::{Allowed, Lexeme, Machine};
+pub use mask::{Mask, MaskProvider, Vocab};
 pub use schema::{parse_schema, EnumValue, Schema, ALLOWED_KEYWORDS, MAX_DEPTH};
+pub use tokenizer::HfVocab;
 
 /// Compile a JSON-schema document (v0 dialect) into the grammar IR.
 ///

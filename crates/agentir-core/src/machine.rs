@@ -135,6 +135,7 @@ enum Expect {
 
 /// The decode machine. `accepted` means the top-level value completed;
 /// only EOF is legal afterwards.
+#[derive(Debug, Clone)]
 pub struct Machine {
     stack: Vec<Expect>,
     accepted: bool,
@@ -383,6 +384,19 @@ impl Machine {
         }
     }
 
+    /// Stable fingerprint of the full cursor state — used as the mask
+    /// cache key. Deterministic across clones (sets are sorted).
+    pub fn fingerprint(&self) -> u64 {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        self.accepted.hash(&mut h);
+        for e in &self.stack {
+            hash_expect(&mut h, e);
+        }
+        h.finish()
+    }
+
     /// Apply a completed value's continuation.
     fn complete(&mut self, kont: Kont) -> Result<(), DecodeError> {
         match kont {
@@ -404,6 +418,137 @@ impl Machine {
                 self.stack.push(Expect::ArrNext { elem, kont: *kont });
                 Ok(())
             }
+        }
+    }
+}
+
+// ----- state fingerprinting (mask cache keys) -----
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::Hash;
+
+fn hash_node(h: &mut DefaultHasher, n: &Node) {
+    match n {
+        Node::Object { fields } => {
+            0u8.hash(h);
+            fields.len().hash(h);
+            for f in fields {
+                f.name.hash(h);
+                f.required.hash(h);
+                hash_node(h, &f.ty);
+            }
+        }
+        Node::Array(elem) => {
+            1u8.hash(h);
+            hash_node(h, elem);
+        }
+        Node::String => 2u8.hash(h),
+        Node::Integer => 3u8.hash(h),
+        Node::Enum(values) => {
+            4u8.hash(h);
+            values.len().hash(h);
+            for v in values {
+                match v {
+                    crate::schema::EnumValue::Str(s) => {
+                        0u8.hash(h);
+                        s.hash(h);
+                    }
+                    crate::schema::EnumValue::Int(i) => {
+                        1u8.hash(h);
+                        i.hash(h);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn hash_ctx(h: &mut DefaultHasher, ctx: &ObjCtx) {
+    ctx.fields.len().hash(h);
+    for f in &ctx.fields {
+        f.name.hash(h);
+        f.required.hash(h);
+        hash_node(h, &f.ty);
+    }
+    let mut used: Vec<&String> = ctx.used.iter().collect();
+    used.sort();
+    used.hash(h);
+    let mut sat: Vec<&String> = ctx.satisfied.iter().collect();
+    sat.sort();
+    sat.hash(h);
+}
+
+fn hash_kont(h: &mut DefaultHasher, k: &Kont) {
+    match k {
+        Kont::Top => 0u8.hash(h),
+        Kont::ObjField { ctx, name, kont } => {
+            1u8.hash(h);
+            hash_ctx(h, ctx);
+            name.hash(h);
+            hash_kont(h, kont);
+        }
+        Kont::ArrElem { elem, kont } => {
+            2u8.hash(h);
+            hash_node(h, elem);
+            hash_kont(h, kont);
+        }
+    }
+}
+
+fn hash_expect(h: &mut DefaultHasher, e: &Expect) {
+    match e {
+        Expect::Value { node, kont } => {
+            0u8.hash(h);
+            hash_node(h, node);
+            hash_kont(h, kont);
+        }
+        Expect::ObjKeyOrEnd {
+            ctx,
+            kont,
+            allow_close,
+        } => {
+            1u8.hash(h);
+            hash_ctx(h, ctx);
+            hash_kont(h, kont);
+            allow_close.hash(h);
+        }
+        Expect::ObjColon { ctx, name, kont } => {
+            2u8.hash(h);
+            hash_ctx(h, ctx);
+            name.hash(h);
+            hash_kont(h, kont);
+        }
+        Expect::ObjValue {
+            ctx,
+            name,
+            ty,
+            kont,
+        } => {
+            3u8.hash(h);
+            hash_ctx(h, ctx);
+            name.hash(h);
+            hash_node(h, ty);
+            hash_kont(h, kont);
+        }
+        Expect::ObjNext { ctx, kont } => {
+            4u8.hash(h);
+            hash_ctx(h, ctx);
+            hash_kont(h, kont);
+        }
+        Expect::ArrValue {
+            elem,
+            kont,
+            allow_close,
+        } => {
+            5u8.hash(h);
+            hash_node(h, elem);
+            hash_kont(h, kont);
+            allow_close.hash(h);
+        }
+        Expect::ArrNext { elem, kont } => {
+            6u8.hash(h);
+            hash_node(h, elem);
+            hash_kont(h, kont);
         }
     }
 }

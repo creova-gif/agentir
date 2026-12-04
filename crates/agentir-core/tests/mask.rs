@@ -1,0 +1,220 @@
+//! Mask-compiler tests — synthetic vocab exercising token/lexeme splits,
+//! partial scalars, and dead-end rejection.
+
+use agentir_core::mask::{MaskProvider, Vocab};
+use agentir_core::{compile_schema, Node};
+
+const PIECES: &[&str] = &[
+    "{", "}", "[", "]", ":", ",", "\"", " ", "name", "age", "role", "level", "admin", "user",
+    "adm", "in\"", "us\"", "er\"", "\"u", "ser\"", "na", "me\"", "\"name", "x", "1", "12", "-",
+    "-1", "0", "2", "true", "1.5", "\":", "\"}",
+];
+
+/// Tiny hand-built vocab: id → decoded text (all `Some` here).
+struct ToyVocab {
+    texts: Vec<String>,
+}
+
+impl ToyVocab {
+    fn new() -> Self {
+        Self {
+            texts: PIECES.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+    fn id(&self, text: &str) -> usize {
+        self.texts
+            .iter()
+            .position(|t| t == text)
+            .unwrap_or_else(|| panic!("no token {text:?}"))
+    }
+}
+
+impl Vocab for ToyVocab {
+    fn len(&self) -> usize {
+        self.texts.len()
+    }
+    fn text(&self, id: usize) -> Option<&str> {
+        self.texts.get(id).map(String::as_str)
+    }
+}
+
+const USER: &str = r#"{"type":"object","properties":{
+    "name":{"type":"string"},
+    "age":{"type":"integer"},
+    "role":{"enum":["admin","user"]},
+    "level":{"enum":[10,20]}
+},"required":["name"]}"#;
+
+fn node() -> Node {
+    compile_schema(USER).unwrap()
+}
+
+fn allowed(p: &mut MaskProvider, _v: &ToyVocab) -> Vec<usize> {
+    p.mask().iter_allowed().collect()
+}
+
+#[test]
+fn start_state_only_allows_object_open() {
+    let v = ToyVocab::new();
+    let n = node();
+    let mut p = MaskProvider::new(&n, &v);
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("{")));
+    // a bare string can never start an object document
+    assert!(!ids.contains(&v.id("\"name")));
+    assert!(!ids.contains(&v.id("name")));
+    assert!(!ids.contains(&v.id("1")));
+    assert!(!ids.contains(&v.id("true")));
+    assert!(ids.contains(&v.id(" "))); // whitespace token is a no-op
+}
+
+#[test]
+fn object_open_then_key_position() {
+    let v = ToyVocab::new();
+    let n = node();
+    let mut p = MaskProvider::new(&n, &v);
+    p.feed_text("{").unwrap();
+    let ids = allowed(&mut p, &v);
+    // field-name strings (whole or partial) allowed
+    assert!(ids.contains(&v.id("\"")));
+    assert!(ids.contains(&v.id("\"name")));
+    // bare letters error at lex time outside a string
+    assert!(!ids.contains(&v.id("na")));
+    assert!(!ids.contains(&v.id("name")));
+    // } not allowed: required "name" missing
+    assert!(!ids.contains(&v.id("}")));
+    assert!(!ids.contains(&v.id(",")));
+}
+
+#[test]
+fn string_content_tokens_allowed_inside_string() {
+    let v = ToyVocab::new();
+    let n = node();
+    let mut p = MaskProvider::new(&n, &v);
+    p.feed_text("{\"").unwrap(); // open key string
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("name"))); // content bytes
+    assert!(ids.contains(&v.id("na")));
+    // `me"` would complete Str("me") — not a field → masked
+    assert!(!ids.contains(&v.id("me\"")));
+    // but after "na" content, `me"` completes "name" → allowed
+    p.feed_text("na").unwrap();
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("me\"")));
+}
+
+#[test]
+fn str_enum_value_position() {
+    let v = ToyVocab::new();
+    let n = node();
+    let mut p = MaskProvider::new(&n, &v);
+    p.feed_text("{\"name\":\"a\",\"role\":").unwrap();
+    let ids = allowed(&mut p, &v);
+    // string-open allowed; bare content letters are not (lexer error)
+    assert!(ids.contains(&v.id("\"")));
+    assert!(!ids.contains(&v.id("adm")));
+    assert!(!ids.contains(&v.id("1"))); // role enum has no ints
+    assert!(!ids.contains(&v.id("}")));
+
+    // inside the string any content is allowed mid-stream (validated at
+    // close): `in"` would complete Str("arin") → enum reject → masked
+    p.feed_text("\"ar").unwrap();
+    let ids = allowed(&mut p, &v);
+    assert!(!ids.contains(&v.id("in\"")));
+    assert!(ids.contains(&v.id("adm"))); // still viable content-wise
+
+    // fresh path: "admin" completes cleanly
+    let n2 = node();
+    let mut p2 = MaskProvider::new(&n2, &v);
+    p2.feed_text("{\"name\":\"a\",\"role\":\"adm").unwrap();
+    let ids = allowed(&mut p2, &v);
+    assert!(ids.contains(&v.id("in\""))); // → Str("admin") ∈ enum
+    assert!(!ids.contains(&v.id("er\""))); // → Str("adm er"?) no: "adm"+"er" = "admer" ∉ enum
+}
+
+#[test]
+fn integer_position_and_prefix_rules() {
+    let v = ToyVocab::new();
+    let n = node();
+    let mut p = MaskProvider::new(&n, &v);
+    p.feed_text("{\"name\":\"a\",\"age\":").unwrap();
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("1")));
+    assert!(ids.contains(&v.id("12")));
+    assert!(ids.contains(&v.id("-")));
+    assert!(ids.contains(&v.id("-1")));
+    assert!(!ids.contains(&v.id("1.5"))); // float → lexer error
+    assert!(!ids.contains(&v.id("\""))); // string inadmissible at int position
+    assert!(!ids.contains(&v.id("true")));
+}
+
+#[test]
+fn int_enum_prefix_prunes() {
+    let v = ToyVocab::new();
+    let n = node();
+    let mut p = MaskProvider::new(&n, &v);
+    p.feed_text("{\"name\":\"a\",\"level\":").unwrap();
+    let ids = allowed(&mut p, &v);
+    // enum [10,20]: "1" prefixes "10", "2" prefixes "20"
+    assert!(ids.contains(&v.id("1")));
+    assert!(ids.contains(&v.id("2")));
+    assert!(!ids.contains(&v.id("12"))); // "12" prefixes neither
+    assert!(!ids.contains(&v.id("0")));
+    assert!(!ids.contains(&v.id("-"))); // no negative candidates
+}
+
+#[test]
+fn string_position_trap_rejected() {
+    // After a complete field value the machine expects , or } — a `"`
+    // token would open a string that can never complete validly.
+    let v = ToyVocab::new();
+    let n = node();
+    let mut p = MaskProvider::new(&n, &v);
+    p.feed_text("{\"name\":\"a\"").unwrap();
+    let ids = allowed(&mut p, &v);
+    assert!(!ids.contains(&v.id("\"")));
+    assert!(!ids.contains(&v.id("\"name")));
+    assert!(ids.contains(&v.id(",")));
+    assert!(ids.contains(&v.id("}"))); // required name satisfied → close ok
+}
+
+#[test]
+fn trailing_comma_blocks_close() {
+    let v = ToyVocab::new();
+    let n = node();
+    let mut p = MaskProvider::new(&n, &v);
+    p.feed_text("{\"name\":\"a\",").unwrap();
+    let ids = allowed(&mut p, &v);
+    assert!(!ids.contains(&v.id("}")));
+    assert!(ids.contains(&v.id("\"")));
+}
+
+#[test]
+fn multi_lexeme_token_allowed() {
+    let v = ToyVocab::new();
+    let n = node();
+    let mut p = MaskProvider::new(&n, &v);
+    p.feed_text("{\"name").unwrap(); // pending: inside key string "name
+    let ids = allowed(&mut p, &v);
+    // token `":` closes the string AND emits colon — both valid
+    assert!(ids.contains(&v.id("\":")));
+}
+
+#[test]
+fn complete_document_empties_mask() {
+    let v = ToyVocab::new();
+    let n = node();
+    let mut p = MaskProvider::new(&n, &v);
+    p.feed_text("{\"name\":\"a\"}").unwrap();
+    assert!(p.is_complete());
+    assert!(!p.mask().any());
+}
+
+#[test]
+fn feed_text_rejects_invalid() {
+    let v = ToyVocab::new();
+    let n = node();
+    let mut p = MaskProvider::new(&n, &v);
+    assert!(p.feed_text("{").is_ok());
+    assert!(p.feed_text("}").is_err()); // } with required missing → DeadEnd
+}
