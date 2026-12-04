@@ -5,13 +5,11 @@
 //! content (raw bytes accumulate unboundedly). The canonical key merges
 //! lexer string states that provably have identical allowed-token sets:
 //!
-//! - `Any`     — machine admits any string here; content irrelevant
-//! - `Prefix`  — escape-free raw that prefixes ≥1 candidate; kept exact
-//!               because different prefixes admit different completions
-//! - `Dead`    — escape-free raw prefixing no candidate; all futures die
-//!               at close identically
-//! - `Exact`   — escape-encoded raw; decoded-prefix tracking deferred,
-//!               kept byte-exact (budget-capped upstream)
+//! Quotient classes for a pending string's buffered content:
+//! `Any` (machine admits any string — content irrelevant),
+//! `Prefix` (escape-free raw prefixing ≥1 candidate, kept exact),
+//! `Dead` (escape-free raw prefixing no candidate — futures die at
+//! close identically), `Exact` (escape-encoded raw, byte-exact).
 //!
 //! Int-pending keeps its literal text: `"0"`/`"-0"` reject digit
 //! continuations (leading-zero rule) where `"1"` accepts them, so int
@@ -44,25 +42,14 @@ fn string_cursor(machine: &Machine, raw: &[u8]) -> Cursor {
     if allowed.iter().any(|a| matches!(a, Allowed::AnyString)) {
         return Cursor::Any;
     }
-    let mut candidates = allowed.iter().filter_map(|a| match a {
-        Allowed::Strings(v) => Some(v.iter().map(String::as_bytes)),
-        _ => None,
-    });
-    let mut any_candidate = false;
-    let mut is_prefix = false;
-    for mut iter in candidates {
-        for cand in iter {
-            any_candidate = true;
-            if cand.starts_with(raw) {
-                is_prefix = true;
-                break;
-            }
-        }
-        if is_prefix {
-            break;
-        }
-    }
-    if !any_candidate {
+    let cands: Vec<&[u8]> = allowed
+        .iter()
+        .flat_map(|a| match a {
+            Allowed::Strings(v) => v.iter().map(|s| s.as_bytes()).collect::<Vec<_>>(),
+            _ => Vec::new(),
+        })
+        .collect();
+    if cands.is_empty() {
         // String not admissible here at all — unreachable via valid masks;
         // Dead is the safe quotient (close always fails).
         return Cursor::Dead;
@@ -70,7 +57,7 @@ fn string_cursor(machine: &Machine, raw: &[u8]) -> Cursor {
     if raw.contains(&b'\\') {
         return Cursor::Exact(raw.to_vec());
     }
-    if is_prefix {
+    if cands.iter().any(|c| c.starts_with(raw)) {
         Cursor::Prefix(raw.to_vec())
     } else {
         Cursor::Dead
@@ -201,7 +188,7 @@ mod tests {
     #[test]
     fn int_pending_keeps_text() {
         let n = crate::compile_schema(r#"{"type":"integer"}"#).unwrap();
-        let mut m = Machine::new(&n);
+        let m = Machine::new(&n);
         let mut lx = Lexer::new();
         lx.feed(b"0").unwrap();
         let k0 = canonical_key(&m, &lx);
