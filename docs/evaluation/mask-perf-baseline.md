@@ -57,3 +57,12 @@ runtime integration overhead, not mask compute. Table-hit vs live-mask
 equivalence is guaranteed by construction (entries are `compute_mask`
 output; canonical-key equality ⇒ identical allowed sets, per
 MASK_TABLE.md quotient contract + canon tests).
+
+## Second-vocab validation (Mistral-7B-v0.1, 32,000 tokens)
+
+Same 3-field schema → **identical 199 canonical states** (state space is
+schema-determined, tokenizer-independent — quotient working as
+designed), 100% quotiented coverage, ~5.6s compile, 1.6MB `.air`.
+Table-backed `session_from_artifact` served masks through a full
+generated document (`{"name":"alice","age":3,"role":"admin"}`) with
+`finish()` clean. Llama-3 tokenizer remains blocked (HF gated, 401).
