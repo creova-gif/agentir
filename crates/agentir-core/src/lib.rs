@@ -7,10 +7,12 @@
 
 pub mod error;
 pub mod ir;
+pub mod machine;
 pub mod schema;
 
 pub use error::{ArtifactError, DecodeError, IrError, SchemaError, TokenizerError};
 pub use ir::{lower, Field, Node};
+pub use machine::{Allowed, Lexeme, Machine};
 pub use schema::{parse_schema, EnumValue, Schema, ALLOWED_KEYWORDS, MAX_DEPTH};
 
 /// Compile a JSON-schema document (v0 dialect) into the grammar IR.

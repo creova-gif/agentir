@@ -21,7 +21,9 @@ fn object_with_required_and_optional() {
             "tags":{"type":"array","items":{"type":"string"}}
         },"required":["name"]}"#,
     );
-    let Node::Object { fields } = node else { panic!("expected object") };
+    let Node::Object { fields } = node else {
+        panic!("expected object")
+    };
     assert_eq!(fields.len(), 3);
     assert!(fields.iter().find(|f| f.name == "name").unwrap().required);
     assert!(!fields.iter().find(|f| f.name == "age").unwrap().required);
@@ -38,7 +40,10 @@ fn nested_object_within_depth_bound() {
     for _ in 0..8 {
         src = format!(r#"{{"type":"object","properties":{{"n":{src}}},"required":["n"]}}"#);
     }
-    assert!(compile_schema(&src).is_ok(), "depth-8 nesting should compile");
+    assert!(
+        compile_schema(&src).is_ok(),
+        "depth-8 nesting should compile"
+    );
 }
 
 #[test]
@@ -87,7 +92,10 @@ fn ref_and_combinators_rejected() {
         r#""not":{}"#,
     ] {
         let src = format!(r#"{{"type":"string",{kw}}}"#);
-        assert!(matches!(err(&src), SchemaError::UnsupportedKeyword { .. }), "{kw}");
+        assert!(
+            matches!(err(&src), SchemaError::UnsupportedKeyword { .. }),
+            "{kw}"
+        );
     }
 }
 
@@ -123,7 +131,9 @@ fn string_and_integer_leaf_types() {
 #[test]
 fn enum_accepts_string_and_integer_literals() {
     let node = compile_ok(r#"{"enum":["red","green",1,2,3]}"#);
-    let Node::Enum(values) = node else { panic!("expected enum") };
+    let Node::Enum(values) = node else {
+        panic!("expected enum")
+    };
     assert_eq!(values.len(), 5);
     assert!(values.contains(&EnumValue::Str("red".into())));
     assert!(values.contains(&EnumValue::Int(2)));
@@ -154,7 +164,10 @@ fn enum_cannot_mix_with_type() {
 fn malformed_json_reports_position() {
     match err(r#"{"type":"object","properties":{"#) {
         SchemaError::Parse { line, column, .. } => {
-            assert!(line > 0 || column > 0, "expected position, got {line}:{column}")
+            assert!(
+                line > 0 || column > 0,
+                "expected position, got {line}:{column}"
+            )
         }
         other => panic!("expected Parse, got {other}"),
     }
@@ -166,7 +179,10 @@ fn non_object_schema_rejected() {
         err(r#"["not","an","object"]"#),
         SchemaError::NotAnObject { .. }
     ));
-    assert!(matches!(err(r#""just a string""#), SchemaError::NotAnObject { .. }));
+    assert!(matches!(
+        err(r#""just a string""#),
+        SchemaError::NotAnObject { .. }
+    ));
 }
 
 #[test]
