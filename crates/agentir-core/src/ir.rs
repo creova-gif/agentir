@@ -8,6 +8,11 @@
 use crate::schema::{EnumValue, Schema};
 
 /// Grammar IR node kinds.
+///
+/// Serialization is hand-rolled in `artifact.rs` (`node_to_json` /
+/// `node_from_json`) — serde derive on this recursive type overflows
+/// trait resolution, and a manual mapping keeps the `.air` schema stable
+/// and explicit.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Node {
     /// JSON object: ordered fields with required/optional markers.

@@ -202,7 +202,6 @@ fn multi_lexeme_token_allowed() {
 
 #[test]
 fn complete_document_empties_mask() {
-    let v = ToyVocab::new();
     let n = node();
     let mut p = MaskProvider::new(&n, ToyVocab::new());
     p.feed_text("{\"name\":\"a\"}").unwrap();
@@ -239,7 +238,6 @@ fn incomplete_output_contract() {
 
 #[test]
 fn feed_text_rejects_invalid() {
-    let v = ToyVocab::new();
     let n = node();
     let mut p = MaskProvider::new(&n, ToyVocab::new());
     assert!(p.feed_text("{").is_ok());

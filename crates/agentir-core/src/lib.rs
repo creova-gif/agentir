@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 //! AgentIR compiler core.
 //!
 //! Phase 1 (in progress): schema dialect → grammar IR. FSM lowering,
@@ -5,6 +7,7 @@
 //! next per docs/product/MASTER_PLAN.md. Crate boundaries enforce the
 //! artifact/compiler/runtime contract (eng review D13, ADR-0001).
 
+pub mod artifact;
 pub mod error;
 pub mod ir;
 pub mod lexer;
@@ -13,6 +16,7 @@ pub mod mask;
 pub mod schema;
 pub mod tokenizer;
 
+pub use artifact::{vocab_fingerprint, Artifact, AIR_MAGIC, AIR_VERSION, SCHEMA_DIALECT};
 pub use error::{ArtifactError, DecodeError, IrError, SchemaError, TokenizerError};
 pub use ir::{lower, Field, Node};
 pub use lexer::{Lexer, Pending};
@@ -29,6 +33,10 @@ pub fn compile_schema(source: &str) -> Result<Node, SchemaError> {
     let schema = parse_schema(source)?;
     Ok(lower(&schema))
 }
+
+/// Schema dialect version tag — recorded in `.air` artifacts so a
+/// dialect bump is a detectable version skew, not silent miscompiles.
+pub const DIALECT_VERSION: &str = "agentir-schema/0.1";
 
 /// Placeholder healthcheck retained from the original stub.
 pub fn healthcheck() -> &'static str {

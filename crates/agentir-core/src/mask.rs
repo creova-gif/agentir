@@ -51,6 +51,11 @@ impl Mask {
         self.len
     }
 
+    /// No tokens allowed (dead-end or complete document).
+    pub fn is_empty(&self) -> bool {
+        !self.any()
+    }
+
     pub fn allowed(&self, id: usize) -> bool {
         id < self.len && (self.words[id / 64] >> (id % 64)) & 1 == 1
     }
