@@ -10,5 +10,6 @@ requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
 
 [tool.maturin]
-module-name = "agentir"
+module-name = "agentir.agentir"
 manifest-path = "crates/agentir-py/Cargo.toml"
+python-source = "python"

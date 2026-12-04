@@ -24,27 +24,29 @@ session = agentir.compile(schema_json, "/path/to/tokenizer.json")
 | `feed_text(text)` | `None` | advance cursor with raw generated text |
 | `finish()` | `None`/raises | end-of-generation contract check (see below) |
 
-### HF `LogitsProcessor` usage sketch
+### HF `LogitsProcessor` — shipped (`agentir.logits`)
 
 ```python
-class AgentIRProcessor(LogitsProcessor):
-    def __init__(self, session):
-        self.session = session
-    def __call__(self, input_ids, scores):
-        if self.session.is_complete():
-            return scores  # caller emits EOS
-        mask = torch.tensor(
-            list(self.session.bitmask()), dtype=torch.uint8
-        )
-        # expand bits → bool mask over vocab, apply to scores
-        ...
-        return scores
-    def feed(self, new_ids):
-        self.session.feed_ids(list(new_ids))
+import agentir
+from agentir.logits import AgentIRLogitsProcessor
+
+session = agentir.compile(schema_json, "tokenizer.json")
+processor = AgentIRLogitsProcessor(session, prompt_length=len(prompt_ids))
+out = model.generate(prompt_ids, logits_processor=[processor], ...)
+session.finish()  # IncompleteOutputError if generation stopped early
 ```
 
-(Concrete tensor plumbing lands with the Phase-4 playground/bench harness;
-the bitmask format is the stable contract.)
+`AgentIRLogitsProcessor` implements the `LogitsProcessor` protocol
+(`__call__(input_ids, scores) -> scores`) by duck-typing — no torch
+import at module load; torch is required only when `__call__` runs.
+It feeds newly generated token ids into the session automatically
+(tracking `prompt_length`), applies the bitmask as `-inf` on disallowed
+scores, and passes scores through unchanged once `is_complete()`.
+
+v0 constraints: **batch size 1** (one decode cursor per session) and
+`prompt_length` must equal the number of prompt tokens — generated ids
+are fed exactly once as `input_ids` grows. `feed(new_ids)` is exposed
+for manually-driven decode loops.
 
 ## Error mapping (Rust taxonomy → Python exceptions)
 
@@ -70,9 +72,13 @@ callers can distinguish constraint failures from ordinary bad-input errors;
 
 ## Packaging route (A-3)
 
-- `pyproject.toml` at repo root; maturin backend; `module-name = "agentir"`.
-- Wheel: `python3 -m maturin build` → `target/wheels/agentir-*.whl`
-  (pure Rust extension, no Python sources in v0).
+- `pyproject.toml` at repo root; maturin backend; mixed Rust/Python
+  layout — `python-source = "python"`, native module `agentir.agentir`,
+  package `agentir/` ships `__init__.py` + `logits.py`.
+- Wheel: `/opt/anaconda3/bin/python3.11 -m maturin build
+  --interpreter /opt/anaconda3/bin/python3.11` →
+  `target/wheels/agentir-*.whl` (cp311 verified; torch is an optional
+  runtime dep, not a wheel dep).
 - `agentir-py` is cdylib-only + `extension-module`: `cargo build`/`test`
   never link libpython (anaconda @rpath issue avoided); symbols resolve at
   import inside the interpreter — standard wheel configuration.
