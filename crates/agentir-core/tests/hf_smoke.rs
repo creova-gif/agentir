@@ -25,13 +25,15 @@ fn qwen_vocab_mask_smoke() {
     },"required":["name","age"]}"#;
     let node = compile_schema(schema).unwrap();
 
-    let mut p = MaskProvider::new(&node, &vocab);
+    let mut p = MaskProvider::new(&node, vocab);
 
     // Walk a valid document token-by-token is impractical without the
     // model; instead feed the doc's text directly and check masks along
     // the way at lexeme boundaries we choose.
     let mut fed = String::new();
-    for chunk in ["{", "\"name", "\": \"", "ada", "\"", ", \"age", "\": ", "3", "0", ","] {
+    for chunk in [
+        "{", "\"name", "\": \"", "ada", "\"", ", \"age", "\": ", "3", "0", ",",
+    ] {
         fed.push_str(chunk);
         p.feed_text(chunk).unwrap();
         let t = Instant::now();

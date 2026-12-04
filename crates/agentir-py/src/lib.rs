@@ -1,18 +1,124 @@
 //! Python bindings for AgentIR.
 //!
-//! Phase 0 scaffold: proves the PyO3 build path. `compile()` and the mask
-//! provider land in Phase 1; FFI error mapping (Rust taxonomy → Python
-//! exceptions) is a Phase-1 spec item per eng review Q-2.
+//! v0 surface (FFI error mapping per eng review Q-2 — see
+//! docs/architecture/PYTHON_API.md):
+//!
+//!   import agentir
+//!   s = agentir.compile(schema_json, "tokenizer.json")
+//!   mask = s.bitmask()          # bytes, bit i = token i allowed
+//!   s.feed_ids([...])           # advance cursor with sampled ids
+//!   s.is_complete()             # -> emit EOS, don't sample
+//!
+//! Error mapping: SchemaError/TokenizerError/DeadEndError/
+//! IncompleteOutputError are distinct Python exception types so callers
+//! can branch; BackendFailure maps to RuntimeError.
 
+use pyo3::create_exception;
+use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
+use pyo3::types::PyBytes;
 
+use agentir_core::{compile_schema, DecodeError, HfVocab, MaskProvider};
+
+create_exception!(agentir, SchemaError, pyo3::exceptions::PyException);
+create_exception!(agentir, TokenizerError, pyo3::exceptions::PyException);
+create_exception!(agentir, DeadEndError, pyo3::exceptions::PyException);
+create_exception!(
+    agentir,
+    IncompleteOutputError,
+    pyo3::exceptions::PyException
+);
+
+fn schema_err(e: agentir_core::SchemaError) -> PyErr {
+    SchemaError::new_err(format!("{} (at {})", e, e.path()))
+}
+
+fn tok_err(e: agentir_core::TokenizerError) -> PyErr {
+    TokenizerError::new_err(e.to_string())
+}
+
+fn decode_err(e: DecodeError) -> PyErr {
+    match e {
+        DecodeError::DeadEnd { path } => DeadEndError::new_err(path),
+        DecodeError::IncompleteOutput { reason } => IncompleteOutputError::new_err(reason),
+        DecodeError::BackendFailure(m) => PyRuntimeError::new_err(m),
+    }
+}
+
+/// A compiled schema + tokenizer session: the decode-loop cursor.
+#[pyclass]
+struct MaskSession {
+    inner: MaskProvider,
+}
+
+#[pymethods]
+impl MaskSession {
+    /// Vocab size the bitmask covers.
+    fn vocab_size(&self) -> usize {
+        // MaskProvider doesn't expose vocab len directly; derive from
+        // a mask's coverage by asking for the bitmask length instead.
+        // Stored separately to avoid recomputation — see bitmask_len.
+        self.inner.vocab_len()
+    }
+
+    /// Bit `i` of byte `i/8` (LSB-first) = token `i` allowed.
+    fn bitmask(&mut self, py: Python<'_>) -> PyResult<Py<PyBytes>> {
+        let m = self.inner.mask();
+        let n = m.len();
+        let mut bytes = vec![0u8; n.div_ceil(8)];
+        for id in m.iter_allowed() {
+            bytes[id / 8] |= 1 << (id % 8);
+        }
+        Ok(PyBytes::new(py, &bytes).unbind())
+    }
+
+    /// Convenience: allowed token ids as a list (small vocabs/tests).
+    fn allowed_ids(&mut self) -> Vec<u32> {
+        self.inner.mask().iter_allowed().map(|i| i as u32).collect()
+    }
+
+    /// Document complete — caller should emit EOS, not sample.
+    fn is_complete(&self) -> bool {
+        self.inner.is_complete()
+    }
+
+    /// End-of-generation contract check: raises IncompleteOutputError
+    /// if EOS/budget arrived mid-document. Call after generation ends.
+    fn finish(&self) -> PyResult<()> {
+        self.inner.finish().map_err(decode_err)
+    }
+
+    /// Advance with sampled token ids (HF LogitsProcessor path).
+    fn feed_ids(&mut self, ids: Vec<u32>) -> PyResult<()> {
+        self.inner.feed_ids(&ids).map_err(decode_err)
+    }
+
+    /// Advance with raw generated text.
+    fn feed_text(&mut self, text: &str) -> PyResult<()> {
+        self.inner.feed_text(text).map_err(decode_err)
+    }
+}
+
+/// Compile a schema against a tokenizer.json → decode session.
 #[pyfunction]
-fn healthcheck() -> &'static str {
-    agentir_core::healthcheck()
+fn compile(schema_json: &str, tokenizer_json_path: &str) -> PyResult<MaskSession> {
+    let node = compile_schema(schema_json).map_err(schema_err)?;
+    let vocab = HfVocab::from_file(tokenizer_json_path).map_err(tok_err)?;
+    Ok(MaskSession {
+        inner: MaskProvider::new(&node, vocab),
+    })
 }
 
 #[pymodule]
-fn agentir_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_function(wrap_pyfunction!(healthcheck, m)?)?;
+fn agentir(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<MaskSession>()?;
+    m.add_function(wrap_pyfunction!(compile, m)?)?;
+    m.add("SchemaError", m.py().get_type::<SchemaError>())?;
+    m.add("TokenizerError", m.py().get_type::<TokenizerError>())?;
+    m.add("DeadEndError", m.py().get_type::<DeadEndError>())?;
+    m.add(
+        "IncompleteOutputError",
+        m.py().get_type::<IncompleteOutputError>(),
+    )?;
     Ok(())
 }

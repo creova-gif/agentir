@@ -27,7 +27,8 @@ use crate::machine::{Allowed, Machine};
 
 /// Tokenizer vocabulary view: id → decoded text. `None` = token that can
 /// never appear in output (special/control tokens, undecodable ids).
-pub trait Vocab {
+/// `Send + Sync` so compiled sessions can cross threads (PyO3, runtimes).
+pub trait Vocab: Send + Sync {
     fn len(&self) -> usize;
     /// Decoded text of token `id`, or `None` if it must always be masked.
     fn text(&self, id: usize) -> Option<&str>;
@@ -45,6 +46,11 @@ pub struct Mask {
 }
 
 impl Mask {
+    /// Vocab size this mask covers.
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
     pub fn allowed(&self, id: usize) -> bool {
         id < self.len && (self.words[id / 64] >> (id % 64)) & 1 == 1
     }
@@ -59,24 +65,43 @@ impl Mask {
     }
 }
 
-/// Decode-loop-facing mask provider. Owns the machine + lexer cursor;
-/// `feed_text` advances it with sampled token text.
-pub struct MaskProvider<'a> {
-    vocab: &'a dyn Vocab,
+/// Decode-loop-facing mask provider. Owns the vocab, machine, and lexer
+/// cursor; `feed_text`/`feed_ids` advance it with generated output.
+pub struct MaskProvider {
+    vocab: Box<dyn Vocab>,
     machine: Machine,
     lexer: Lexer,
     cache: HashMap<u64, Mask>,
 }
 
-impl<'a> MaskProvider<'a> {
+impl MaskProvider {
     /// `root` is the grammar IR node (from `compile_schema`/`lower`).
-    pub fn new(root: &Node, vocab: &'a dyn Vocab) -> Self {
+    pub fn new(root: &Node, vocab: impl Vocab + 'static) -> Self {
         Self {
-            vocab,
+            vocab: Box::new(vocab),
             machine: Machine::new(root),
             lexer: Lexer::new(),
             cache: HashMap::new(),
         }
+    }
+
+    /// Vocab size covered by masks from this provider.
+    pub fn vocab_len(&self) -> usize {
+        self.vocab.len()
+    }
+
+    /// End-of-generation check (plan §17.7 `IncompleteOutput` contract):
+    /// call when the model emits EOS or the token budget is exhausted.
+    /// `Ok` only if a complete document was produced with no pending
+    /// partial lexeme; otherwise `IncompleteOutput` — partial output is
+    /// never silently accepted.
+    pub fn finish(&self) -> Result<(), DecodeError> {
+        if self.lexer.pending() != Pending::None {
+            return Err(DecodeError::IncompleteOutput {
+                reason: "partial lexeme pending at end of generation".into(),
+            });
+        }
+        self.machine.eof()
     }
 
     /// The document is complete and no partial lexeme is pending — the
@@ -95,11 +120,29 @@ impl<'a> MaskProvider<'a> {
         Ok(())
     }
 
+    /// Advance the cursor over sampled token *ids* — the decode-loop
+    /// entry point. Each id's decoded text is concatenated and fed.
+    /// Returns `BackendFailure` on ids with no decodable text.
+    pub fn feed_ids(&mut self, ids: &[u32]) -> Result<(), DecodeError> {
+        let mut text = String::new();
+        for &id in ids {
+            match self.vocab.text(id as usize) {
+                Some(t) => text.push_str(t),
+                None => {
+                    return Err(DecodeError::BackendFailure(format!(
+                        "token id {id} has no decodable text"
+                    )))
+                }
+            }
+        }
+        self.feed_text(&text)
+    }
+
     /// Allowed-token mask at the current position (cached per state).
     pub fn mask(&mut self) -> &Mask {
         let key = self.state_key();
         if !self.cache.contains_key(&key) {
-            let m = compute_mask(self.vocab, &self.machine, &self.lexer);
+            let m = compute_mask(&*self.vocab, &self.machine, &self.lexer);
             self.cache.insert(key, m);
         }
         &self.cache[&key]
