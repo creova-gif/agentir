@@ -18,10 +18,11 @@ use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
-use agentir_core::{compile_schema, DecodeError, HfVocab, MaskProvider};
+use agentir_core::{compile_schema, Artifact, DecodeError, HfVocab, MaskProvider};
 
 create_exception!(agentir, SchemaError, pyo3::exceptions::PyException);
 create_exception!(agentir, TokenizerError, pyo3::exceptions::PyException);
+create_exception!(agentir, ArtifactError, pyo3::exceptions::PyException);
 create_exception!(agentir, DeadEndError, pyo3::exceptions::PyException);
 create_exception!(
     agentir,
@@ -35,6 +36,10 @@ fn schema_err(e: agentir_core::SchemaError) -> PyErr {
 
 fn tok_err(e: agentir_core::TokenizerError) -> PyErr {
     TokenizerError::new_err(e.to_string())
+}
+
+fn artifact_err(e: agentir_core::ArtifactError) -> PyErr {
+    ArtifactError::new_err(e.to_string())
 }
 
 fn decode_err(e: DecodeError) -> PyErr {
@@ -109,12 +114,35 @@ fn compile(schema_json: &str, tokenizer_json_path: &str) -> PyResult<MaskSession
     })
 }
 
+/// Compile a schema into a `.air` artifact file (portable IR, no
+/// tokenizer binding — any vocab may serve it).
+#[pyfunction]
+fn compile_artifact(schema_json: &str, air_path: &str) -> PyResult<()> {
+    let artifact = Artifact::compile(schema_json).map_err(schema_err)?;
+    let bytes = artifact.to_bytes().map_err(artifact_err)?;
+    std::fs::write(air_path, bytes)
+        .map_err(|e| pyo3::exceptions::PyOSError::new_err(format!("write {air_path}: {e}")))
+}
+
+/// Open a `.air` artifact against a tokenizer.json → decode session.
+/// Raises TokenizerError if the artifact's vocab binding doesn't match.
+#[pyfunction]
+fn session_from_artifact(air_path: &str, tokenizer_json_path: &str) -> PyResult<MaskSession> {
+    let artifact = Artifact::load(air_path).map_err(artifact_err)?;
+    let vocab = HfVocab::from_file(tokenizer_json_path).map_err(tok_err)?;
+    let inner = artifact.provider(vocab).map_err(tok_err)?;
+    Ok(MaskSession { inner })
+}
+
 #[pymodule]
 fn agentir(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<MaskSession>()?;
     m.add_function(wrap_pyfunction!(compile, m)?)?;
+    m.add_function(wrap_pyfunction!(compile_artifact, m)?)?;
+    m.add_function(wrap_pyfunction!(session_from_artifact, m)?)?;
     m.add("SchemaError", m.py().get_type::<SchemaError>())?;
     m.add("TokenizerError", m.py().get_type::<TokenizerError>())?;
+    m.add("ArtifactError", m.py().get_type::<ArtifactError>())?;
     m.add("DeadEndError", m.py().get_type::<DeadEndError>())?;
     m.add(
         "IncompleteOutputError",
