@@ -27,3 +27,26 @@ moat it serves or why it doesn't.
 - **Docs are evidence registers:** `docs/{strategy,research,business,
   evaluation,legal,roadmap,architecture}/` entries cite real runs or are
   marked "no evidence yet" — never aspirational essays.
+
+## Design Governance (mandatory for any UI/UX/brand work)
+
+Read `DESIGN.md` first — it indexes the full system. Rules:
+
+- **Source of truth:** Paper file `01M8Z5D67VTMGF3165992C5KHR`
+  ("AgentIR — Brand & Product Design"). Artboard index in
+  `docs/design/PAPER_DESIGN_REFERENCE.md`.
+- **Tokens only:** all color/spacing/type comes from the token set in
+  `DESIGN_SYSTEM.md` (74 Paper tokens). No raw hex/px in UI code.
+- **Status = color + glyph + text.** Artifact lifecycle states
+  (DRAFT→TESTED→VERIFIED→CERTIFIED/STALE/FAILED) are always explicit.
+- **Evidence-backed UI:** metrics cite run IDs/env manifests; never render
+  unimplemented features as operational; no fabricated logos/testimonials.
+- **CLI parity:** every console capability documents its `agentir` CLI
+  equivalent; ANSI output keeps glyph semantics under `NO_COLOR=1`.
+- **Accessibility:** WCAG 2.2 AA per `ACCESSIBILITY.md` — visible focus,
+  no color-only meaning, reduced-motion support.
+- **Before implementing a screen:** confirm it exists in Paper (or add an
+  artboard) and has a row in `docs/design/SCREEN_INVENTORY.md`; map it in
+  `docs/design/IMPLEMENTATION_MAPPING.md` when it ships.
+- **Review gate:** `docs/design/DESIGN_QA.md` checklist must pass before
+  a UI PR merges.

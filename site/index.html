@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AgentIR — Constrained decoding, compiled</title>
+  <meta name="description" content="AgentIR compiles JSON and Pydantic tool schemas into deterministic token masks. 100% first-pass validity. A Sorvex Labs product.">
+  <link rel="icon" type="image/svg+xml" href="assets/logo-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/tokens.css">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <header class="nav">
+    <a class="nav__brand" href="/" aria-label="AgentIR home">
+      <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="3" y="3" width="7" height="7" rx="1" fill="#E8930C"/>
+        <rect x="14" y="3" width="7" height="7" rx="1" fill="#D7DBDF"/>
+        <rect x="3" y="14" width="7" height="7" rx="1" fill="#D7DBDF"/>
+        <rect x="14" y="14" width="7" height="7" rx="1" fill="#D7DBDF"/>
+      </svg>
+      <span class="nav__wordmark">AgentIR</span>
+    </a>
+    <nav class="nav__links" aria-label="Primary">
+      <a href="product.html">Product</a>
+      <a href="how-it-works.html">How it works</a>
+      <a href="benchmarks.html">Benchmarks</a>
+      <a href="docs.html">Docs</a>
+      <a href="pricing.html">Pricing</a>
+    </nav>
+    <div class="nav__actions">
+      <a class="nav__signin" href="https://github.com/creova-gif/agentir">Sign in</a>
+      <a class="btn btn--primary btn--sm" href="https://github.com/creova-gif/agentir">Start free</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <p class="eyebrow">Open core · Rust · vLLM &amp; SGLang</p>
+      <h1 class="hero__title">Constrained decoding,<br>compiled.</h1>
+      <p class="hero__lede">
+        AgentIR compiles JSON and Pydantic tool schemas into deterministic
+        token masks. 100% first-pass validity. Measured speedups on
+        structured agent workloads. Not a wrapper — a compiler.
+      </p>
+      <div class="hero__ctas">
+        <button class="btn btn--primary" id="install-btn" type="button"
+                data-copy="pip install agentir" title="Click to copy">
+          <span class="btn__mono">pip install agentir</span>
+          <span class="btn__copied" aria-live="polite">copied</span>
+        </button>
+        <a class="btn btn--ghost" href="https://github.com/creova-gif/agentir">
+          <code>agentir doctor</code>
+        </a>
+      </div>
+    </section>
+
+    <div class="lattice" id="lattice" role="img"
+         aria-label="Mask lattice: allowed, blocked, and active token states"></div>
+
+    <section class="evidence" aria-label="Key metrics">
+      <article class="evidence__card">
+        <p class="evidence__label">Validity</p>
+        <p class="evidence__value">100%</p>
+        <p class="evidence__text">First-pass JSON validity on every supported
+          schema fragment — by construction, not sampling.</p>
+      </article>
+      <article class="evidence__card">
+        <p class="evidence__label">Speed</p>
+        <p class="evidence__value">2×+</p>
+        <p class="evidence__text">Target on structured agent workloads via
+          deterministic jump-forward decoding. Public benchmark runs with
+          reproducible env manifests.</p>
+      </article>
+      <article class="evidence__card">
+        <p class="evidence__label">Overhead</p>
+        <p class="evidence__value">&lt;0.5ms</p>
+        <p class="evidence__text">Mask application per token. Precompiled FSM
+          state — no runtime schema parsing.</p>
+      </article>
+    </section>
+
+    <section class="how">
+      <h2 class="how__title">Schema in. Mask out. No retries.</h2>
+      <div class="how__steps">
+        <article class="step">
+          <p class="step__index">01 · COMPILE</p>
+          <h3 class="step__title">JSON / Pydantic → FSM</h3>
+          <p class="step__text">Your tool schema compiles to a finite-state
+            machine over the tokenizer vocabulary.</p>
+        </article>
+        <article class="step">
+          <p class="step__index">02 · MASK</p>
+          <h3 class="step__title">Token-level allow/block</h3>
+          <p class="step__text">At every decode step the FSM emits a bitmask
+            over candidate tokens. Invalid branches never exist.</p>
+        </article>
+        <article class="step">
+          <p class="step__index">03 · JUMP</p>
+          <h3 class="step__title">Deterministic forward decode</h3>
+          <p class="step__text">Structured regions decode deterministically
+            where possible — skipping autoregressive steps.</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p class="footer__copy">© 2025 AgentIR — grammar-constrained inference, compiled. A <a href="https://github.com/creova-gif">Sorvex Labs</a> product.</p>
+    <nav class="footer__links" aria-label="Footer">
+      <a href="docs.html">Docs</a>
+      <a href="benchmarks.html">Benchmarks</a>
+      <a href="https://github.com/creova-gif/agentir">GitHub</a>
+      <a href="security.html">Security</a>
+    </nav>
+  </footer>
+
+  <script src="assets/site.js" defer></script>
+</body>
+</html>
