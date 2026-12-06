@@ -1,7 +1,105 @@
-# AgentIR: Grammar-Constrained Inference Compiler for Agent Workflows
+# AgentIR
 
-- **Model:** Open-Core Rust/Python Compiler + Enterprise Inference Runtime ($2k-$10k/mo)
-- **YC RFS Alignment:** #13 Inference Chips & Runtimes for Agent Workflows, #66 Agent Infra
-- **Spec & GTM Doc:** [AgentIR: Grammar-Constrained Inference Compiler for Agent Workflows](https://docs.google.com/document/d/1OsJpHyEiEfaqiE4Z5v8hHG46p3QukvDypiruv_YNuIs/edit?usp=drivesdk&ouid=110227624285917376281)
-- **Portfolio Strategy:** [00 - Startup & Open-Source Cross-Project Strategy](https://docs.google.com/document/d/12Wpg5mMGnjnl2uhMBTOR0QqRzQj8kwfzTLpvLoRuB5Q/edit?usp=drivesdk&ouid=110227624285917376281)
-- **Standards:** See `AGENTS.md`, `PROJECT_SPEC.md`, and `TASKS.md`.
+**Grammar-constrained inference compiler for agent workflows.**
+
+AgentIR compiles a JSON schema into a finite-state decode machine plus a
+precomputed per-token allow/deny mask table, packaged as a portable `.air`
+artifact. Inference runtimes apply the mask at every decode step, so the
+model can only emit tokens that keep the output schema-valid — no retries,
+no parse-and-repair loops, no wasted tokens.
+
+A product of **Sorvex Labs**.
+
+> **Status: alpha.** The core compiler, `.air` artifact format, Python
+> bindings, and HF `LogitsProcessor` integration work today and are tested
+> against real tokenizers (Qwen2.5, Mistral). `doctor`, `bench`, and the
+> playground UI are planned. APIs will change until 1.0.
+
+## Quickstart
+
+### CLI
+
+```bash
+git clone https://github.com/creova-gif/agentir && cd agentir
+cargo build --release
+
+# Compile a schema into a .air artifact (optionally with a mask table)
+./target/release/agentir compile schema.json \
+    --tokenizer qwen25-tokenizer.json \
+    --mask-table-budget 2000 \
+    -o out.air
+```
+
+### Python
+
+```bash
+# Build the wheel (requires maturin + a Python 3.11+ interpreter)
+python3 -m maturin build
+pip install target/wheels/agentir-*.whl
+```
+
+```python
+import agentir
+from agentir.logits import AgentIRLogitsProcessor
+
+session = agentir.compile(schema_json, "tokenizer.json")
+processor = AgentIRLogitsProcessor(session, prompt_length=len(prompt_ids))
+out = model.generate(prompt_ids, logits_processor=[processor], ...)
+session.finish()  # raises IncompleteOutputError if generation stopped early
+```
+
+See [`docs/architecture/PYTHON_API.md`](docs/architecture/PYTHON_API.md) for
+the full API surface and [`docs/architecture/ARTIFACT.md`](docs/architecture/ARTIFACT.md)
+for the `.air` format.
+
+## How it works
+
+```
+schema.json ──▶ IR ──▶ decode machine (lexeme-level FSM)
+                          │
+                tokenizer.json ──▶ vocab adapter
+                          │
+                canonical-state enumeration ──▶ mask table
+                          │
+                     out.air  ──▶  runtime applies bitmask per step
+```
+
+- **Dialect** — a supported subset of JSON Schema (`docs/architecture/SCHEMA_DIALECT.md`).
+- **Mask table** — canonical FSM states are enumerated at compile time;
+  each maps to a bitmask over the vocab (`docs/architecture/MASK_TABLE.md`).
+  Table misses fall back to live mask computation — the table is a cache,
+  never a correctness dependency.
+- **Artifacts** — `.air` bundles the IR, optional tokenizer binding
+  (fingerprint-checked), and optional mask table
+  (`docs/architecture/ARTIFACT.md`).
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `crates/agentir-core` | Schema dialect, IR, decode machine, mask compiler, `.air` artifacts |
+| `crates/agentir-cli` | `agentir` command-line tool |
+| `crates/agentir-py` | PyO3 bindings (compiled module `agentir.agentir`) |
+| `python/agentir` | Python package: re-exports + `AgentIRLogitsProcessor` |
+| `docs/` | Product spec, architecture, research, evaluation evidence |
+
+## Development
+
+```bash
+cargo test --workspace          # unit + integration tests
+cargo clippy --workspace -- -D warnings
+python3 -m maturin build       # wheel build (mixed Rust/Python layout)
+```
+
+Conventions and quality gates live in [`AGENTS.md`](AGENTS.md).
+
+## Acknowledgments
+
+AgentIR stands on prior work in grammar-constrained decoding and
+structured generation — XGrammar, outlines, Lark-style context-free
+grammars, and the JSON Schema / FSM literature. Runtime integration
+builds on the vLLM and SGLang plugin surfaces.
+
+## License
+
+Apache-2.0 — see [LICENSE](LICENSE).
