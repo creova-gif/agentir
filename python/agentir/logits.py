@@ -41,7 +41,6 @@ class AgentIRLogitsProcessor:
         # Absolute index into input_ids of the next *generated* token
         # not yet fed to the session.
         self._next_idx = prompt_length
-        self._mask_cache: tuple[int, bytes] | None = None
 
     def _feed_new_ids(self, input_ids: Any) -> None:
         """Feed generated tokens seen since the last call."""
@@ -56,20 +55,18 @@ class AgentIRLogitsProcessor:
             self.session.feed_ids(new_ids)
 
     def _allowed_bool_mask(self) -> Any:
-        """Bitmask bytes → bool tensor, True = token allowed."""
+        """Bitmask bytes → bool tensor, True = token allowed.
+
+        Recomputed every call: the mask is state-dependent and the
+        session mutates as tokens are fed.
+        """
         import torch
 
         vocab = self.session.vocab_size()
-        cached = self._mask_cache
-        if cached is not None and cached[0] == vocab:
-            raw = cached[1]
-        else:
-            raw = bytes(self.session.bitmask())
+        raw = bytes(self.session.bitmask())
         byte_t = torch.tensor(list(raw), dtype=torch.uint8)
         bits = ((byte_t.unsqueeze(-1) >> torch.arange(8, dtype=torch.uint8)) & 1).bool()
-        allowed = bits.flatten()[:vocab]
-        self._mask_cache = (vocab, raw)
-        return allowed
+        return bits.flatten()[:vocab]
 
     def __call__(self, input_ids: Any, scores: Any) -> Any:
         import torch
