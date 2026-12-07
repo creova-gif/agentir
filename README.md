@@ -75,6 +75,31 @@ See [`docs/architecture/PYTHON_API.md`](docs/architecture/PYTHON_API.md) for
 the full API surface and [`docs/architecture/ARTIFACT.md`](docs/architecture/ARTIFACT.md)
 for the `.air` format.
 
+### MCP server
+
+AgentIR ships an MCP server so agents and MCP-enabled tools can compile,
+validate, and inspect schemas directly:
+
+```bash
+pip install 'agentir[mcp]'   # once published; until then: maturin build + pip install target/wheels/agentir-*.whl '.[mcp]'
+```
+
+Client config (Claude Desktop, Cursor, etc.):
+
+```json
+{
+  "mcpServers": {
+    "agentir": {
+      "command": "agentir-mcp"
+    }
+  }
+}
+```
+
+Tools: `agentir_validate_schema`, `agentir_compile_schema`,
+`agentir_inspect_artifact`, `agentir_mask_preview` — see
+[`python/agentir/mcp_server.py`](python/agentir/mcp_server.py).
+
 ## How it works
 
 ```
