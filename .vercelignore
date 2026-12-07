@@ -1,0 +1,6 @@
+target/
+.git/
+.gstack/
+gstack/
+plugins/
+*.air
