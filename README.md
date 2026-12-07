@@ -15,6 +15,29 @@ A product of **Sorvex Labs**.
 > against real tokenizers (Qwen2.5, Mistral). `doctor`, `bench`, and the
 > playground UI are planned. APIs will change until 1.0.
 
+## Install
+
+**Prerequisites:** Rust ≥1.80 (`rustup`), Python ≥3.10 with
+[`maturin`](https://www.maturin.rs/) for the Python package. The CLI is a
+static Rust binary — no Python needed.
+
+```bash
+# CLI only
+git clone https://github.com/creova-gif/agentir && cd agentir
+cargo install --path crates/agentir-cli --locked   # puts `agentir` on PATH
+
+# Python package (builds the Rust extension via maturin)
+pip install maturin
+python3 -m maturin build --release
+pip install target/wheels/agentir-*.whl
+```
+
+> `agentir` is not on PyPI yet — install from source as above. A
+> `pip install agentir` release is planned once the API stabilizes.
+
+Runnable examples live in [`examples/`](examples/) — sample schemas and
+a Python walkthrough (`python examples/quickstart.py schema.json tokenizer.json`).
+
 ## Quickstart
 
 ### CLI
