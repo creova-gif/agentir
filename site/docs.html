@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AgentIR — Docs</title>
+  <title>AgentIR Docs — How masking works</title>
+  <meta name="description" content="AgentIR documentation: how grammar-constrained decoding compiles schemas to finite-state token masks.">
   <link rel="icon" type="image/svg+xml" href="assets/logo-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -11,46 +12,152 @@
   <link rel="stylesheet" href="assets/tokens.css">
   <link rel="stylesheet" href="assets/site.css">
 </head>
-<body>
-  <header class="nav">
-    <a class="nav__brand" href="/" aria-label="AgentIR home">
-      <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="3" y="3" width="7" height="7" rx="1" fill="#E8930C"/>
-        <rect x="14" y="3" width="7" height="7" rx="1" fill="#D7DBDF"/>
-        <rect x="3" y="14" width="7" height="7" rx="1" fill="#D7DBDF"/>
-        <rect x="14" y="14" width="7" height="7" rx="1" fill="#D7DBDF"/>
+<body class="docs-body">
+  <header class="docs-topbar">
+    <a class="docs-topbar__brand" href="/" aria-label="AgentIR home">
+      <svg width="20" height="20" viewBox="0 0 26 26" aria-hidden="true">
+        <rect x="1" y="1" width="7" height="7" rx="1.5" fill="#12151A"/>
+        <rect x="10" y="1" width="7" height="7" rx="1.5" fill="#E8930C"/>
+        <rect x="19" y="1" width="6" height="7" rx="1.5" fill="#C6CBD1"/>
+        <rect x="1" y="10" width="7" height="7" rx="1.5" fill="#C6CBD1"/>
+        <rect x="10" y="10" width="7" height="7" rx="1.5" fill="#12151A"/>
+        <rect x="19" y="10" width="6" height="7" rx="1.5" fill="#4B525B"/>
+        <rect x="1" y="19" width="7" height="6" rx="1.5" fill="#E8930C"/>
+        <rect x="10" y="19" width="7" height="6" rx="1.5" fill="#C6CBD1"/>
+        <rect x="19" y="19" width="6" height="6" rx="1.5" fill="#12151A"/>
       </svg>
-      <span class="nav__wordmark">AgentIR</span>
+      <span>AgentIR Docs</span>
+      <span class="docs-topbar__version">v0.1</span>
     </a>
-    <nav class="nav__links" aria-label="Primary">
-      <a href="product.html">Product</a>
-      <a href="how-it-works.html">How it works</a>
-      <a href="benchmarks.html">Benchmarks</a>
-      <a href="docs.html">Docs</a>
-      <a href="pricing.html">Pricing</a>
-    </nav>
-    <div class="nav__actions">
-      <a class="nav__signin" href="https://github.com/creova-gif/agentir">Sign in</a>
-      <a class="btn btn--primary btn--sm" href="https://github.com/creova-gif/agentir">Start free</a>
+    <div class="docs-topbar__actions">
+      <span class="docs-topbar__search">Search docs… ⌘K</span>
+      <a class="docs-topbar__link" href="https://github.com/creova-gif/agentir">GitHub</a>
+      <a class="docs-topbar__console" href="/">Console</a>
     </div>
   </header>
-  <main class="stub">
-    <p class="eyebrow">In progress</p>
-    <h1 class="stub__title">Docs</h1>
-    <p class="stub__text">This section is designed and on the roadmap.
-      The compiler core is alpha today — <a href="https://github.com/creova-gif/agentir">follow the repo</a>
-      for releases, or read the
-      <a href="https://github.com/creova-gif/agentir/tree/main/docs">architecture docs</a>.</p>
-    <a class="btn btn--ghost" href="/">← Back to homepage</a>
-  </main>
-  <footer class="footer">
-    <p class="footer__copy">© 2025 AgentIR — grammar-constrained inference, compiled. A <a href="https://github.com/creova-gif">Sorvex Labs</a> product.</p>
+
+  <div class="docs-layout">
+    <aside class="docs-side" aria-label="Documentation">
+      <nav class="docs-side__group">
+        <p class="docs-side__label">Getting started</p>
+        <a class="docs-side__link" href="https://github.com/creova-gif/agentir#quickstart">Introduction</a>
+        <a class="docs-side__link" href="https://github.com/creova-gif/agentir#quickstart">Quickstart</a>
+        <a class="docs-side__link" href="https://github.com/creova-gif/agentir#install">Installation</a>
+        <a class="docs-side__link" href="https://github.com/creova-gif/agentir#quickstart">Your first compile</a>
+      </nav>
+      <nav class="docs-side__group">
+        <p class="docs-side__label">Core</p>
+        <span class="docs-side__link docs-side__link--active">How masking works</span>
+        <a class="docs-side__link" href="https://github.com/creova-gif/agentir/blob/main/docs/architecture">JSON Schema</a>
+        <a class="docs-side__link" href="https://github.com/creova-gif/agentir/blob/main/docs/architecture">Pydantic models</a>
+        <a class="docs-side__link" href="https://github.com/creova-gif/agentir/blob/main/docs/architecture/ARTIFACT.md">The .air format</a>
+        <a class="docs-side__link" href="https://github.com/creova-gif/agentir/blob/main/docs/architecture">$ref &amp; unions</a>
+      </nav>
+      <nav class="docs-side__group">
+        <p class="docs-side__label">Integrations</p>
+        <a class="docs-side__link" href="https://github.com/creova-gif/agentir/blob/main/docs/research/runtime-control-probe.md">vLLM guided decoding</a>
+        <a class="docs-side__link" href="https://github.com/creova-gif/agentir/blob/main/docs/research/runtime-control-probe.md">SGLang radix cache</a>
+        <a class="docs-side__link" href="https://github.com/creova-gif/agentir#python-api">OpenAI-compatible API</a>
+      </nav>
+      <nav class="docs-side__group">
+        <p class="docs-side__label">Tooling</p>
+        <a class="docs-side__link" href="https://github.com/creova-gif/agentir#cli">CLI reference</a>
+        <a class="docs-side__link" href="https://github.com/creova-gif/agentir#mask-debugger">Mask debugger</a>
+        <a class="docs-side__link" href="benchmarks.html">Benchmarks &amp; replay</a>
+        <a class="docs-side__link" href="https://github.com/creova-gif/agentir/blob/main/docs/THREAT_MODEL.md">Troubleshooting</a>
+      </nav>
+    </aside>
+
+    <article class="docs-content">
+      <header class="docs-content__head">
+        <p class="page-hero__eyebrow">Core concepts</p>
+        <h1 class="docs-content__title">How masking works</h1>
+        <p class="docs-content__lede">
+          AgentIR compiles your schema into a finite-state machine over
+          the model's tokenizer vocabulary. At every decode step, the
+          FSM produces a bitmask of allowed tokens; the sampler can
+          only pick from that set.
+        </p>
+      </header>
+
+      <section class="docs-section">
+        <h2 class="docs-section__title">The pipeline</h2>
+        <div class="pipeline">
+          <div class="pipeline__step">
+            <p class="pipeline__label">1 · Compile</p>
+            <p class="pipeline__name">schema → FSM</p>
+            <p class="pipeline__text">JSON Schema / Pydantic resolved, $refs inlined, unions expanded into branches.</p>
+          </div>
+          <span class="pipeline__arrow" aria-hidden="true">→</span>
+          <div class="pipeline__step">
+            <p class="pipeline__label">2 · Emit</p>
+            <p class="pipeline__name">FSM → .air artifact</p>
+            <p class="pipeline__text">Bitmask tables per state, keyed to the target tokenizer. Versioned, diffable, cacheable.</p>
+          </div>
+          <span class="pipeline__arrow" aria-hidden="true">→</span>
+          <div class="pipeline__step">
+            <p class="pipeline__label">3 · Serve</p>
+            <p class="pipeline__name">mask per token</p>
+            <p class="pipeline__text">vLLM/SGLang applies the mask inside the sampler — invalid tokens are unreachable, not repaired.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="docs-section">
+        <h2 class="docs-section__title">Minimal example</h2>
+        <div class="codeblock">
+          <p class="codeblock__comment"># order.schema.json</p>
+          <p class="codeblock__line">{</p>
+          <p class="codeblock__line">&nbsp;&nbsp;<span class="tok-key">"type"</span>: <span class="tok-str">"object"</span>,</p>
+          <p class="codeblock__line">&nbsp;&nbsp;<span class="tok-key">"required"</span>: [<span class="tok-str">"sku"</span>, <span class="tok-str">"qty"</span>],</p>
+          <p class="codeblock__line">&nbsp;&nbsp;<span class="tok-key">"properties"</span>: { ... }</p>
+          <p class="codeblock__line">}</p>
+          <p class="codeblock__line codeblock__gap">$ <span class="tok-cmd">agentir</span><span class="tok-plain"> compile order.schema.json -o order.air</span></p>
+          <p class="codeblock__line">$ <span class="tok-cmd">agentir</span><span class="tok-plain"> explain order.air --token 417</span></p>
+          <p class="codeblock__line codeblock__state"><span class="tok-key">state</span><span class="tok-plain">: root.items[0]  ·  </span><span class="tok-ok">allowed</span><span class="tok-plain">: 1,204 / 128,256  ·  </span><span class="tok-dim">reason</span><span class="tok-plain">: expects string key</span></p>
+        </div>
+      </section>
+
+      <section class="docs-section">
+        <h2 class="docs-section__title">Serving integration</h2>
+        <div class="integration-card">
+          <div class="integration-card__item">
+            <span class="integration-card__dot integration-card__dot--amber" aria-hidden="true"></span>
+            <p class="integration-card__name">vLLM — guided decoding backend</p>
+            <p class="integration-card__text">Register the compiled mask as a guided-choice constraint on the sampling params. One artifact per schema; masks are shared across requests with the same schema.</p>
+          </div>
+          <div class="integration-card__item">
+            <span class="integration-card__dot integration-card__dot--blue" aria-hidden="true"></span>
+            <p class="integration-card__name">SGLang — radix-cache aware</p>
+            <p class="integration-card__text">Mask state rides the radix tree, so prefix-shared prompts reuse compiled FSM states without recomputation.</p>
+          </div>
+        </div>
+      </section>
+
+      <div class="docs-next">
+        <a class="docs-next__card" href="https://github.com/creova-gif/agentir/blob/main/docs/architecture">
+          <p class="docs-next__title">Next: JSON Schema</p>
+          <p class="docs-next__text">Supported keywords, limits, and extension points.</p>
+        </a>
+        <a class="docs-next__card" href="https://github.com/creova-gif/agentir">
+          <p class="docs-next__title">Need the raw spec?</p>
+          <p class="docs-next__text">OpenAPI fragment + JSON Schema for every public surface.</p>
+        </a>
+      </div>
+    </article>
+  </div>
+
+  <footer class="footer footer--light">
+    <p class="footer__copy">© 2025 AgentIR — grammar-constrained inference, compiled.</p>
     <nav class="footer__links" aria-label="Footer">
       <a href="docs.html">Docs</a>
       <a href="benchmarks.html">Benchmarks</a>
       <a href="https://github.com/creova-gif/agentir">GitHub</a>
       <a href="security.html">Security</a>
+      <a href="pricing.html">Pricing</a>
     </nav>
   </footer>
+
+  <script src="assets/site.js" defer></script>
 </body>
 </html>

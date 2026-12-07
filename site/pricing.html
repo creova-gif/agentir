@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>AgentIR — Pricing</title>
+  <meta name="description" content="AgentIR pricing: open core, enterprise runtime. Pay for what runs.">
   <link rel="icon" type="image/svg+xml" href="assets/logo-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -12,13 +13,18 @@
   <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
-  <header class="nav">
+  <header class="nav nav--sub">
     <a class="nav__brand" href="/" aria-label="AgentIR home">
-      <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="3" y="3" width="7" height="7" rx="1" fill="#E8930C"/>
-        <rect x="14" y="3" width="7" height="7" rx="1" fill="#D7DBDF"/>
-        <rect x="3" y="14" width="7" height="7" rx="1" fill="#D7DBDF"/>
-        <rect x="14" y="14" width="7" height="7" rx="1" fill="#D7DBDF"/>
+      <svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true">
+        <rect x="1" y="1" width="7" height="7" rx="1.5" fill="#12151A"/>
+        <rect x="10" y="1" width="7" height="7" rx="1.5" fill="#E8930C"/>
+        <rect x="19" y="1" width="6" height="7" rx="1.5" fill="#C6CBD1"/>
+        <rect x="1" y="10" width="7" height="7" rx="1.5" fill="#C6CBD1"/>
+        <rect x="10" y="10" width="7" height="7" rx="1.5" fill="#12151A"/>
+        <rect x="19" y="10" width="6" height="7" rx="1.5" fill="#4B525B"/>
+        <rect x="1" y="19" width="7" height="6" rx="1.5" fill="#E8930C"/>
+        <rect x="10" y="19" width="7" height="6" rx="1.5" fill="#C6CBD1"/>
+        <rect x="19" y="19" width="6" height="6" rx="1.5" fill="#12151A"/>
       </svg>
       <span class="nav__wordmark">AgentIR</span>
     </a>
@@ -27,30 +33,113 @@
       <a href="how-it-works.html">How it works</a>
       <a href="benchmarks.html">Benchmarks</a>
       <a href="docs.html">Docs</a>
-      <a href="pricing.html">Pricing</a>
+      <a href="pricing.html" aria-current="page">Pricing</a>
     </nav>
     <div class="nav__actions">
       <a class="nav__signin" href="https://github.com/creova-gif/agentir">Sign in</a>
-      <a class="btn btn--primary btn--sm" href="https://github.com/creova-gif/agentir">Start free</a>
+      <a class="btn btn--primary btn--nav" href="https://github.com/creova-gif/agentir">Start free</a>
     </div>
   </header>
-  <main class="stub">
-    <p class="eyebrow">In progress</p>
-    <h1 class="stub__title">Pricing</h1>
-    <p class="stub__text">This section is designed and on the roadmap.
-      The compiler core is alpha today — <a href="https://github.com/creova-gif/agentir">follow the repo</a>
-      for releases, or read the
-      <a href="https://github.com/creova-gif/agentir/tree/main/docs">architecture docs</a>.</p>
-    <a class="btn btn--ghost" href="/">← Back to homepage</a>
+
+  <main>
+    <section class="page-hero">
+      <p class="page-hero__eyebrow">Pricing</p>
+      <h1 class="page-hero__title">Open core. Enterprise runtime. Pay for what runs.</h1>
+      <p class="page-hero__lede">
+        The compiler, playground, and mask debugger are free under
+        Apache-2.0. Paid tiers cover the managed runtime when your
+        team wants AgentIR running the serving stack, not just the
+        masks.
+      </p>
+    </section>
+
+    <section class="price-grid" aria-label="Plans">
+      <article class="price-card">
+        <p class="price-card__name">Open Core</p>
+        <p class="price-card__price">$0</p>
+        <p class="price-card__desc">CLI compiler, playground, mask debugger, community support.</p>
+        <ul class="price-card__list">
+          <li>✓ agentir compile / bench / explain</li>
+          <li>✓ .air artifacts, local runtimes</li>
+          <li>✓ Validity playground</li>
+          <li class="price-card__list--muted">— Enterprise runtime</li>
+        </ul>
+        <div class="price-card__cta price-card__cta--ghost">pip install agentir</div>
+      </article>
+
+      <article class="price-card price-card--featured">
+        <p class="price-card__name price-card__name--dark">Runtime · Team</p>
+        <p class="price-card__price"><span class="price-card__amount">$2k–$10k</span><span class="price-card__period-inline">/mo</span></p>
+        <p class="price-card__desc">Managed inference runtime with compiled masks, artifact lifecycle, and observability.</p>
+        <ul class="price-card__list price-card__list--dark">
+          <li>✓ Everything in Open Core</li>
+          <li>✓ Hosted vLLM/SGLang + mask service</li>
+          <li>✓ Artifact states: DRAFT→TESTED→VERIFIED→CERTIFIED</li>
+          <li>✓ Cost-per-task dashboard</li>
+          <li class="price-card__list--faint">— SLA + dedicated optimization</li>
+        </ul>
+        <div class="price-card__cta price-card__cta--accent">Request access</div>
+      </article>
+
+      <article class="price-card">
+        <p class="price-card__name">Enterprise</p>
+        <p class="price-card__price">Custom</p>
+        <p class="price-card__desc">VPC/self-hosted deployment, SSO, audit log, dedicated schema optimization.</p>
+        <ul class="price-card__list">
+          <li>✓ Everything in Runtime</li>
+          <li>✓ On-prem / VPC deployment</li>
+          <li>✓ SSO/SAML, audit log, RBAC</li>
+          <li>✓ SLA, dedicated support</li>
+        </ul>
+        <div class="price-card__cta price-card__cta--ghost">Contact sales</div>
+      </article>
+    </section>
+
+    <section class="journey" aria-label="Commercial journey">
+      <p class="journey__label">Commercial journey</p>
+      <div class="journey__steps">
+        <div class="journey__step">
+          <span class="journey__num">1</span>
+          <p class="journey__name">Free compile</p>
+          <p class="journey__text">No card, no account — CLI works standalone</p>
+        </div>
+        <svg class="journey__arrow" width="20" height="12" viewBox="0 0 20 12" aria-hidden="true"><path d="M0 6h18M14 1l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+        <div class="journey__step">
+          <span class="journey__num">2</span>
+          <p class="journey__name">Console account</p>
+          <p class="journey__text">Artifact sync, run history, team seats</p>
+        </div>
+        <svg class="journey__arrow" width="20" height="12" viewBox="0 0 20 12" aria-hidden="true"><path d="M0 6h18M14 1l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+        <div class="journey__step">
+          <span class="journey__num">3</span>
+          <p class="journey__name">Runtime trial</p>
+          <p class="journey__text">14-day design-partner window, real workloads</p>
+        </div>
+        <svg class="journey__arrow" width="20" height="12" viewBox="0 0 20 12" aria-hidden="true"><path d="M0 6h18M14 1l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+        <div class="journey__step journey__step--done">
+          <span class="journey__num">4 ✓</span>
+          <p class="journey__name">Contract / self-serve</p>
+          <p class="journey__text">Usage metering, invoices, downgrade/export anytime</p>
+        </div>
+      </div>
+      <p class="journey__note">
+        Cancellation is self-serve; <code>agentir export</code> produces
+        a complete artifact + run-history bundle before account deletion.
+      </p>
+    </section>
   </main>
-  <footer class="footer">
-    <p class="footer__copy">© 2025 AgentIR — grammar-constrained inference, compiled. A <a href="https://github.com/creova-gif">Sorvex Labs</a> product.</p>
+
+  <footer class="footer footer--light">
+    <p class="footer__copy">© 2025 AgentIR — grammar-constrained inference, compiled.</p>
     <nav class="footer__links" aria-label="Footer">
       <a href="docs.html">Docs</a>
       <a href="benchmarks.html">Benchmarks</a>
       <a href="https://github.com/creova-gif/agentir">GitHub</a>
       <a href="security.html">Security</a>
+      <a href="pricing.html">Pricing</a>
     </nav>
   </footer>
+
+  <script src="assets/site.js" defer></script>
 </body>
 </html>

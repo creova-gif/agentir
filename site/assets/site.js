@@ -27,6 +27,55 @@
     });
   }
 
+  // Dark-panel mini lattice (features page): 24 cells, design pattern.
+  var MINI_PATTERN = [
+    "allowed", "allowed", "active", "blocked", "blocked", "blocked",
+    "allowed", "active",  "blocked", "blocked", "blocked",
+    "allowed", "active",  "blocked", "blocked", "blocked",
+    "allowed", "active",  "blocked", "blocked", "blocked",
+    "allowed"
+  ];
+
+  var mini = document.getElementById("mini-lattice");
+  if (mini) {
+    MINI_PATTERN.forEach(function (state) {
+      var cell = document.createElement("span");
+      cell.className = "mini-lattice__cell mini-lattice__cell--" + state;
+      mini.appendChild(cell);
+    });
+  }
+
+  // Step lattices (how-it-works): 24 cells each, three design patterns.
+  var STEP_PATTERNS = {
+    compile: [
+      "allowed", "allowed", "blocked", "blocked", "allowed", "allowed",
+      "allowed", "active",  "blocked", "allowed", "blocked", "allowed",
+      "blocked", "blocked", "allowed", "active",  "blocked", "blocked",
+      "allowed", "allowed", "blocked", "blocked", "allowed", "active"
+    ],
+    mask: [
+      "allowed", "blocked", "blocked", "allowed", "allowed", "blocked",
+      "blocked", "allowed", "active",  "blocked", "allowed", "blocked",
+      "allowed", "blocked", "blocked", "active",  "blocked", "allowed",
+      "blocked", "allowed", "allowed", "blocked", "active",  "allowed"
+    ],
+    jump: [
+      "blocked", "blocked", "allowed", "allowed", "blocked", "blocked",
+      "allowed", "active",  "allowed", "blocked", "allowed", "blocked",
+      "allowed", "allowed", "active",  "allowed", "blocked", "blocked",
+      "blocked", "allowed", "allowed", "active",  "allowed", "allowed"
+    ]
+  };
+
+  document.querySelectorAll(".step-lattice").forEach(function (el) {
+    var pattern = STEP_PATTERNS[el.getAttribute("data-pattern")] || STEP_PATTERNS.mask;
+    pattern.forEach(function (state) {
+      var cell = document.createElement("span");
+      cell.className = "step-lattice__cell step-lattice__cell--" + state;
+      el.appendChild(cell);
+    });
+  });
+
   // pip-install CTA: click to copy command.
   var installBtn = document.getElementById("install-btn");
   if (installBtn && navigator.clipboard) {

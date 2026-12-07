@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>AgentIR — How it works</title>
+  <meta name="description" content="COMPILE → MASK → JUMP: how AgentIR turns a schema into per-token bitmask constraints in three steps.">
   <link rel="icon" type="image/svg+xml" href="assets/logo-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -12,45 +13,106 @@
   <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
-  <header class="nav">
+  <header class="nav nav--sub">
     <a class="nav__brand" href="/" aria-label="AgentIR home">
-      <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="3" y="3" width="7" height="7" rx="1" fill="#E8930C"/>
-        <rect x="14" y="3" width="7" height="7" rx="1" fill="#D7DBDF"/>
-        <rect x="3" y="14" width="7" height="7" rx="1" fill="#D7DBDF"/>
-        <rect x="14" y="14" width="7" height="7" rx="1" fill="#D7DBDF"/>
+      <svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true">
+        <rect x="1" y="1" width="7" height="7" rx="1.5" fill="#12151A"/>
+        <rect x="10" y="1" width="7" height="7" rx="1.5" fill="#E8930C"/>
+        <rect x="19" y="1" width="6" height="7" rx="1.5" fill="#C6CBD1"/>
+        <rect x="1" y="10" width="7" height="7" rx="1.5" fill="#C6CBD1"/>
+        <rect x="10" y="10" width="7" height="7" rx="1.5" fill="#12151A"/>
+        <rect x="19" y="10" width="6" height="7" rx="1.5" fill="#4B525B"/>
+        <rect x="1" y="19" width="7" height="6" rx="1.5" fill="#E8930C"/>
+        <rect x="10" y="19" width="7" height="6" rx="1.5" fill="#C6CBD1"/>
+        <rect x="19" y="19" width="6" height="6" rx="1.5" fill="#12151A"/>
       </svg>
       <span class="nav__wordmark">AgentIR</span>
     </a>
     <nav class="nav__links" aria-label="Primary">
       <a href="product.html">Product</a>
-      <a href="how-it-works.html">How it works</a>
+      <a href="how-it-works.html" aria-current="page">How it works</a>
       <a href="benchmarks.html">Benchmarks</a>
       <a href="docs.html">Docs</a>
       <a href="pricing.html">Pricing</a>
     </nav>
     <div class="nav__actions">
       <a class="nav__signin" href="https://github.com/creova-gif/agentir">Sign in</a>
-      <a class="btn btn--primary btn--sm" href="https://github.com/creova-gif/agentir">Start free</a>
+      <a class="btn btn--primary btn--nav" href="https://github.com/creova-gif/agentir">Start free</a>
     </div>
   </header>
-  <main class="stub">
-    <p class="eyebrow">In progress</p>
-    <h1 class="stub__title">How it works</h1>
-    <p class="stub__text">This section is designed and on the roadmap.
-      The compiler core is alpha today — <a href="https://github.com/creova-gif/agentir">follow the repo</a>
-      for releases, or read the
-      <a href="https://github.com/creova-gif/agentir/tree/main/docs">architecture docs</a>.</p>
-    <a class="btn btn--ghost" href="/">← Back to homepage</a>
+
+  <main>
+    <section class="page-hero">
+      <p class="page-hero__eyebrow">How it works</p>
+      <h1 class="page-hero__title">Three steps between a schema and a guaranteed-valid decode.</h1>
+      <p class="page-hero__lede">
+        AgentIR compiles your schema once, serves bitmask tables per
+        token, and lets the sampler jump straight to the next legal
+        state — no retries, no repair passes.
+      </p>
+    </section>
+
+    <section class="steps" aria-label="Pipeline">
+      <article class="step-card">
+        <p class="step-card__num">01</p>
+        <h2 class="step-card__title">Compile</h2>
+        <p class="step-card__text">
+          Point <code>agentir compile</code> at a JSON Schema or
+          Pydantic model. $refs resolve, unions expand into branches,
+          and the schema becomes a finite-state machine over the
+          model's tokenizer vocabulary.
+        </p>
+        <div class="step-lattice" data-pattern="compile" aria-hidden="true"></div>
+        <a class="step-card__link" href="docs.html">Schema dialect reference →</a>
+      </article>
+
+      <article class="step-card">
+        <p class="step-card__num">02</p>
+        <h2 class="step-card__title">Mask</h2>
+        <p class="step-card__text">
+          The FSM emits a bitmask of allowed token ids for the current
+          state, precomputed into the .air artifact and keyed to the
+          target tokenizer. Mask lookup is a table read, not a
+          simulation.
+        </p>
+        <div class="step-lattice" data-pattern="mask" aria-hidden="true"></div>
+        <a class="step-card__link" href="docs.html">The .air format →</a>
+      </article>
+
+      <article class="step-card">
+        <p class="step-card__num">03</p>
+        <h2 class="step-card__title">Jump</h2>
+        <p class="step-card__text">
+          Inside vLLM or SGLang, the mask plugs into the sampler.
+          Disallowed tokens get <code>-inf</code> logits before
+          sampling — the model literally cannot emit an invalid
+          token.
+        </p>
+        <div class="step-lattice" data-pattern="jump" aria-hidden="true"></div>
+        <a class="step-card__link" href="docs.html">Runtime integrations →</a>
+      </article>
+    </section>
+
+    <section class="cta-panel">
+      <h2 class="cta-panel__title">Watch it constrain a real decode.</h2>
+      <div class="cta-panel__actions">
+        <a class="btn btn--primary btn--lg" href="/">Open the playground</a>
+        <a class="btn btn--ghost-dark" href="https://github.com/creova-gif/agentir#quickstart">Read the quickstart</a>
+      </div>
+    </section>
   </main>
-  <footer class="footer">
-    <p class="footer__copy">© 2025 AgentIR — grammar-constrained inference, compiled. A <a href="https://github.com/creova-gif">Sorvex Labs</a> product.</p>
+
+  <footer class="footer footer--light">
+    <p class="footer__copy">© 2025 AgentIR — grammar-constrained inference, compiled.</p>
     <nav class="footer__links" aria-label="Footer">
       <a href="docs.html">Docs</a>
       <a href="benchmarks.html">Benchmarks</a>
       <a href="https://github.com/creova-gif/agentir">GitHub</a>
       <a href="security.html">Security</a>
+      <a href="pricing.html">Pricing</a>
     </nav>
   </footer>
+
+  <script src="assets/site.js" defer></script>
 </body>
 </html>

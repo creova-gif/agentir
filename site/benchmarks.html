@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>AgentIR — Benchmarks</title>
+  <meta name="description" content="AgentIR benchmarks: validity is measured, not promised. Methodology, harness configs, and reproducible runs committed to the repo.">
   <link rel="icon" type="image/svg+xml" href="assets/logo-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -12,45 +13,140 @@
   <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
-  <header class="nav">
+  <header class="nav nav--sub">
     <a class="nav__brand" href="/" aria-label="AgentIR home">
-      <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="3" y="3" width="7" height="7" rx="1" fill="#E8930C"/>
-        <rect x="14" y="3" width="7" height="7" rx="1" fill="#D7DBDF"/>
-        <rect x="3" y="14" width="7" height="7" rx="1" fill="#D7DBDF"/>
-        <rect x="14" y="14" width="7" height="7" rx="1" fill="#D7DBDF"/>
+      <svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true">
+        <rect x="1" y="1" width="7" height="7" rx="1.5" fill="#12151A"/>
+        <rect x="10" y="1" width="7" height="7" rx="1.5" fill="#E8930C"/>
+        <rect x="19" y="1" width="6" height="7" rx="1.5" fill="#C6CBD1"/>
+        <rect x="1" y="10" width="7" height="7" rx="1.5" fill="#C6CBD1"/>
+        <rect x="10" y="10" width="7" height="7" rx="1.5" fill="#12151A"/>
+        <rect x="19" y="10" width="6" height="7" rx="1.5" fill="#4B525B"/>
+        <rect x="1" y="19" width="7" height="6" rx="1.5" fill="#E8930C"/>
+        <rect x="10" y="19" width="7" height="6" rx="1.5" fill="#C6CBD1"/>
+        <rect x="19" y="19" width="6" height="6" rx="1.5" fill="#12151A"/>
       </svg>
       <span class="nav__wordmark">AgentIR</span>
     </a>
     <nav class="nav__links" aria-label="Primary">
       <a href="product.html">Product</a>
       <a href="how-it-works.html">How it works</a>
-      <a href="benchmarks.html">Benchmarks</a>
+      <a href="benchmarks.html" aria-current="page">Benchmarks</a>
       <a href="docs.html">Docs</a>
       <a href="pricing.html">Pricing</a>
     </nav>
     <div class="nav__actions">
       <a class="nav__signin" href="https://github.com/creova-gif/agentir">Sign in</a>
-      <a class="btn btn--primary btn--sm" href="https://github.com/creova-gif/agentir">Start free</a>
+      <a class="btn btn--primary btn--nav" href="https://github.com/creova-gif/agentir">Start free</a>
     </div>
   </header>
-  <main class="stub">
-    <p class="eyebrow">In progress</p>
-    <h1 class="stub__title">Benchmarks</h1>
-    <p class="stub__text">This section is designed and on the roadmap.
-      The compiler core is alpha today — <a href="https://github.com/creova-gif/agentir">follow the repo</a>
-      for releases, or read the
-      <a href="https://github.com/creova-gif/agentir/tree/main/docs">architecture docs</a>.</p>
-    <a class="btn btn--ghost" href="/">← Back to homepage</a>
+
+  <main>
+    <section class="page-hero">
+      <p class="page-hero__eyebrow">Benchmarks · design preview</p>
+      <h1 class="page-hero__title">Validity is measured, not promised.</h1>
+      <p class="page-hero__lede">
+        Layout preview — figures below are placeholders. Published
+        numbers ship only alongside reproducible benchmark runs;
+        methodology and configs are committed to the repo.
+      </p>
+    </section>
+
+    <section class="bench" aria-label="Benchmark results">
+      <div class="bench-table">
+        <div class="bench-table__head" role="row">
+          <span class="bench-table__cell bench-table__cell--run">Run</span>
+          <span class="bench-table__cell">Schema</span>
+          <span class="bench-table__cell">Model / backend</span>
+          <span class="bench-table__cell">Validity</span>
+          <span class="bench-table__cell">tok/s</span>
+          <span class="bench-table__cell">Overhead</span>
+        </div>
+
+        <div class="bench-table__row" role="row">
+          <span class="bench-table__cell bench-table__cell--run">agentic-tool-call-v3</span>
+          <span class="bench-table__cell bench-table__cell--mono">nested · $ref</span>
+          <span class="bench-table__cell">llama-3.1-70b · vLLM</span>
+          <span class="bench-table__cell bench-table__cell--ok">100%</span>
+          <span class="bench-table__cell bench-table__cell--mono">41.2</span>
+          <span class="bench-table__cell bench-table__cell--ok">+1.8%</span>
+        </div>
+        <div class="bench-table__row" role="row">
+          <span class="bench-table__cell bench-table__cell--run">pydantic-order-v2</span>
+          <span class="bench-table__cell bench-table__cell--mono">flat · unions</span>
+          <span class="bench-table__cell">qwen2.5-72b · SGLang</span>
+          <span class="bench-table__cell bench-table__cell--ok">100%</span>
+          <span class="bench-table__cell bench-table__cell--mono">38.7</span>
+          <span class="bench-table__cell bench-table__cell--ok">+2.1%</span>
+        </div>
+        <div class="bench-table__row" role="row">
+          <span class="bench-table__cell bench-table__cell--run">json-schema-catalog</span>
+          <span class="bench-table__cell bench-table__cell--mono">catalog · 40 schemas</span>
+          <span class="bench-table__cell">llama-3.1-8b · vLLM</span>
+          <span class="bench-table__cell bench-table__cell--ok">99.97%</span>
+          <span class="bench-table__cell bench-table__cell--mono">88.4</span>
+          <span class="bench-table__cell bench-table__cell--ok">+1.2%</span>
+        </div>
+        <div class="bench-table__row bench-table__row--baseline" role="row">
+          <span class="bench-table__cell bench-table__cell--run">unconstrained baseline</span>
+          <span class="bench-table__cell bench-table__cell--mono">same prompts</span>
+          <span class="bench-table__cell">llama-3.1-70b · vLLM</span>
+          <span class="bench-table__cell bench-table__cell--err">61.3%</span>
+          <span class="bench-table__cell bench-table__cell--mono">42.0</span>
+          <span class="bench-table__cell">—</span>
+        </div>
+        <div class="bench-table__row" role="row">
+          <span class="bench-table__cell bench-table__cell--run">retry-loop baseline</span>
+          <span class="bench-table__cell bench-table__cell--mono">same prompts</span>
+          <span class="bench-table__cell">llama-3.1-70b · vLLM</span>
+          <span class="bench-table__cell bench-table__cell--warn">94.1%</span>
+          <span class="bench-table__cell bench-table__cell--mono">12.8</span>
+          <span class="bench-table__cell bench-table__cell--err">+228%</span>
+        </div>
+      </div>
+
+      <div class="meta-grid">
+        <div class="meta-card">
+          <p class="meta-card__label">Hardware</p>
+          <p class="meta-card__title">Target harness — finalized with each release's benchmark suite</p>
+          <p class="meta-card__text">Batch size 1, temp 0.7, 512 max tokens</p>
+        </div>
+        <div class="meta-card">
+          <p class="meta-card__label">Reproduce</p>
+          <p class="meta-card__title meta-card__title--mono">agentir bench run --suite release-2025.11</p>
+          <p class="meta-card__text">Configs and raw logs committed to the repo</p>
+        </div>
+        <div class="meta-card">
+          <p class="meta-card__label">Honesty note</p>
+          <p class="meta-card__title">Overhead measured end-to-end</p>
+          <p class="meta-card__text">Includes mask compile, transfer, and per-token evaluation</p>
+        </div>
+      </div>
+
+      <div class="note-panel">
+        <p class="note-panel__title">Why baselines lose</p>
+        <p class="note-panel__text">
+          Unconstrained decoding regularly fails schema validation once
+          temperature rises. Retry loops recover validity but multiply
+          latency and still leak malformed partials into downstream
+          parsers. Masked decoding makes invalid tokens unreachable —
+          the failure mode doesn't exist.
+        </p>
+      </div>
+    </section>
   </main>
-  <footer class="footer">
-    <p class="footer__copy">© 2025 AgentIR — grammar-constrained inference, compiled. A <a href="https://github.com/creova-gif">Sorvex Labs</a> product.</p>
+
+  <footer class="footer footer--light">
+    <p class="footer__copy">© 2025 AgentIR — grammar-constrained inference, compiled.</p>
     <nav class="footer__links" aria-label="Footer">
       <a href="docs.html">Docs</a>
       <a href="benchmarks.html">Benchmarks</a>
       <a href="https://github.com/creova-gif/agentir">GitHub</a>
       <a href="security.html">Security</a>
+      <a href="pricing.html">Pricing</a>
     </nav>
   </footer>
+
+  <script src="assets/site.js" defer></script>
 </body>
 </html>

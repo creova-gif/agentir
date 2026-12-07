@@ -8,13 +8,13 @@ implemented. Update this file whenever a screen ships or changes.
 | Route | Screen | Status |
 |---|---|---|
 | / | Homepage (hero, mask lattice, evidence cards, how-it-works, footer) | built — `site/index.html` |
-| /product, /features | Features overview — 6 capability cards + dark CTA | paper |
-| /how-it-works | Compile→mask→jump explainer w/ diagram | paper (spec board) |
-| /benchmarks | Public leaderboard, run detail, replay instructions | paper |
-| /docs | Docs & Technology — sidebar nav, pipeline explainer, code samples | paper |
-| /pricing | 3-tier (Open Core / Runtime / Enterprise) + commercial journey | paper |
+| /product | Features overview — 6 capability cards + dark CTA | built — `site/product.html` |
+| /how-it-works | Compile→mask→jump explainer w/ step lattices | built — `site/how-it-works.html` |
+| /benchmarks | Benchmark table + methodology cards (design-preview figures) | built — `site/benchmarks.html` |
+| /docs | Docs portal — sidebar, pipeline, code samples | built — `site/docs.html` |
+| /pricing | Pricing — Community/Hosted/Enterprise (preview tiers) | built — `site/pricing.html` |
 | /enterprise | VPC, SSO, SLA, audit | paper (spec board) |
-| /security | Trust page — data-flow diagram, controls grid, disclosure | paper |
+| /security | Trust page — data-flow diagram, controls grid | built — `site/security.html` |
 | /blog, /about, /contact | Standard | spec |
 | legal: /privacy, /terms | Standard | spec |
 

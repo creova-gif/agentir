@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>AgentIR — Security</title>
+  <meta name="description" content="AgentIR security: your schemas never leave your infrastructure. What the system stores, what it never sees, and the control surface.">
   <link rel="icon" type="image/svg+xml" href="assets/logo-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -12,13 +13,18 @@
   <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
-  <header class="nav">
+  <header class="nav nav--sub">
     <a class="nav__brand" href="/" aria-label="AgentIR home">
-      <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="3" y="3" width="7" height="7" rx="1" fill="#E8930C"/>
-        <rect x="14" y="3" width="7" height="7" rx="1" fill="#D7DBDF"/>
-        <rect x="3" y="14" width="7" height="7" rx="1" fill="#D7DBDF"/>
-        <rect x="14" y="14" width="7" height="7" rx="1" fill="#D7DBDF"/>
+      <svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true">
+        <rect x="1" y="1" width="7" height="7" rx="1.5" fill="#12151A"/>
+        <rect x="10" y="1" width="7" height="7" rx="1.5" fill="#E8930C"/>
+        <rect x="19" y="1" width="6" height="7" rx="1.5" fill="#C6CBD1"/>
+        <rect x="1" y="10" width="7" height="7" rx="1.5" fill="#C6CBD1"/>
+        <rect x="10" y="10" width="7" height="7" rx="1.5" fill="#12151A"/>
+        <rect x="19" y="10" width="6" height="7" rx="1.5" fill="#4B525B"/>
+        <rect x="1" y="19" width="7" height="6" rx="1.5" fill="#E8930C"/>
+        <rect x="10" y="19" width="7" height="6" rx="1.5" fill="#C6CBD1"/>
+        <rect x="19" y="19" width="6" height="6" rx="1.5" fill="#12151A"/>
       </svg>
       <span class="nav__wordmark">AgentIR</span>
     </a>
@@ -31,26 +37,97 @@
     </nav>
     <div class="nav__actions">
       <a class="nav__signin" href="https://github.com/creova-gif/agentir">Sign in</a>
-      <a class="btn btn--primary btn--sm" href="https://github.com/creova-gif/agentir">Start free</a>
+      <a class="btn btn--primary btn--nav" href="https://github.com/creova-gif/agentir">Start free</a>
     </div>
   </header>
-  <main class="stub">
-    <p class="eyebrow">In progress</p>
-    <h1 class="stub__title">Security</h1>
-    <p class="stub__text">This section is designed and on the roadmap.
-      The compiler core is alpha today — <a href="https://github.com/creova-gif/agentir">follow the repo</a>
-      for releases, or read the
-      <a href="https://github.com/creova-gif/agentir/tree/main/docs">architecture docs</a>.</p>
-    <a class="btn btn--ghost" href="/">← Back to homepage</a>
+
+  <main>
+    <section class="page-hero page-hero--narrow">
+      <p class="page-hero__eyebrow">Security</p>
+      <h1 class="page-hero__title">Your schemas never leave your infrastructure. Your prompts are none of our business.</h1>
+      <p class="page-hero__lede">
+        AgentIR is a compiler and a mask provider — it sits beside your
+        serving stack, not in the request path's trust boundary. This
+        page describes what the system actually does with data, not
+        aspirational claims.
+      </p>
+    </section>
+
+    <section class="sec-cards" aria-label="Data handling">
+      <div class="sec-card sec-card--store">
+        <p class="sec-card__label sec-card__label--ok">What we store</p>
+        <h2 class="sec-card__title">Compiled .air artifacts and workspace config</h2>
+        <p class="sec-card__text">Schema-derived bitmask tables. They contain no prompt text, no model outputs, no user data — just the language your schema allows.</p>
+      </div>
+      <div class="sec-card sec-card--never">
+        <p class="sec-card__label sec-card__label--err">What we never see</p>
+        <h2 class="sec-card__title">Prompts, completions, or model weights</h2>
+        <p class="sec-card__text">Mask evaluation runs inside your vLLM/SGLang process. Tokens flow model → sampler → client; AgentIR only supplies the allow-set per FSM state.</p>
+      </div>
+    </section>
+
+    <section class="sec-section">
+      <h2 class="docs-section__title">Control surface</h2>
+      <div class="control-grid">
+        <div class="control-card">
+          <h3 class="control-card__title">Self-hosted option</h3>
+          <p class="control-card__text">Run the compiler and mask service entirely inside your VPC. No telemetry leaves the boundary.</p>
+        </div>
+        <div class="control-card">
+          <h3 class="control-card__title">Scoped API keys</h3>
+          <p class="control-card__text">Per-workspace keys with rotation, expiry, and audit log of every compile/serve event.</p>
+        </div>
+        <div class="control-card">
+          <h3 class="control-card__title">Deterministic artifacts</h3>
+          <p class="control-card__text">.air files are content-addressed and reproducible — you can verify a served mask matches the schema you compiled.</p>
+        </div>
+        <div class="control-card">
+          <h3 class="control-card__title">No training, no logging of content</h3>
+          <p class="control-card__text">Schemas and masks are never used to train models. Request metadata logging is opt-in and documented.</p>
+        </div>
+        <div class="control-card">
+          <h3 class="control-card__title">TLS everywhere</h3>
+          <p class="control-card__text">All console and API traffic is TLS 1.2+. Artifacts are signed at compile time for integrity verification.</p>
+        </div>
+        <div class="control-card">
+          <h3 class="control-card__title">Responsible disclosure</h3>
+          <p class="control-card__text">Report vulnerabilities privately — we acknowledge within 2 business days and publish postmortems for confirmed issues.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="flow-panel" aria-label="Data flow">
+      <p class="flow-panel__label">Data flow — where your data actually goes</p>
+      <div class="flow-panel__steps">
+        <span class="flow-chip">your schema</span>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <span class="flow-chip">agentir compile</span>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <span class="flow-chip">.air artifact</span>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <span class="flow-chip flow-chip--hot">your vLLM / SGLang</span>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <span class="flow-chip">valid output</span>
+      </div>
+      <p class="flow-panel__text">
+        Every hop stays inside infrastructure you control. The hosted
+        console adds workspace management and artifact storage — never
+        inference traffic.
+      </p>
+    </section>
   </main>
-  <footer class="footer">
-    <p class="footer__copy">© 2025 AgentIR — grammar-constrained inference, compiled. A <a href="https://github.com/creova-gif">Sorvex Labs</a> product.</p>
+
+  <footer class="footer footer--light">
+    <p class="footer__copy">© 2025 AgentIR — grammar-constrained inference, compiled.</p>
     <nav class="footer__links" aria-label="Footer">
       <a href="docs.html">Docs</a>
       <a href="benchmarks.html">Benchmarks</a>
       <a href="https://github.com/creova-gif/agentir">GitHub</a>
       <a href="security.html">Security</a>
+      <a href="pricing.html">Pricing</a>
     </nav>
   </footer>
+
+  <script src="assets/site.js" defer></script>
 </body>
 </html>

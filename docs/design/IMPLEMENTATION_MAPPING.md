@@ -18,7 +18,13 @@ SCREEN_INVENTORY for stack decision) → Tailwind/CSS-var mapping per
 | Mask Debugger (`MD-*` frames) | /console/debugger/:artifact | FsmStatePanel, CandidateMask, TokenTimeline, AnsiHint | design only |
 | CLI (`YW-0`, `Z0-0`) | agentir CLI | AnsiTheme, ResultLine, FixHint, DoctorReport | design only |
 | Homepage (`MKT-*` frames, `1CC-0`, p-6-0) | / | `site/index.html` + `site/assets/{tokens,site}.css`, `site/assets/site.js` (MarketingNav, Hero, MaskLatticeDivider, EvidenceCard×3, HowItWorks×3, SiteFooter) | built (static HTML/CSS/JS, no framework) |
-| Pricing (`125-0`/`128-0`/`137-0`, p-7-0) | /pricing | PlanCard, FeatureList, CommercialJourney | design only |
+| Features (`1CN-0`, p-6-0) | /product | `site/product.html` — PageHero, FeatureCard×6, DarkCtaPanel, MiniLattice | built |
+| Benchmarks (`1CO-0`, p-6-0) | /benchmarks | `site/benchmarks.html` — BenchTable, MetaCard×3, NotePanel (figures are design-preview placeholders per artboard) | built |
+| Docs & Tech (`1U9-0`, p-6-0) | /docs | `site/docs.html` — DocsTopbar, DocsSidebar, Pipeline, CodeBlock, IntegrationCard | built |
+| Security (`1UA-0`, p-6-0) | /security | `site/security.html` — SecCards, ControlGrid, FlowPanel | built |
+| How it works (spec board `1CD-0`) | /how-it-works | `site/how-it-works.html` — StepCard×3 + StepLattice | built (spec-board fidelity, no dedicated artboard) |
+| Pricing (spec board `1CD-0`) | /pricing | `site/pricing.html` — PriceCard×3 (preview tiers; design had no pricing artboard) | built (preview) |
+| Pricing (`125-0`/`128-0`/`137-0`, p-7-0) | /pricing | PlanCard, FeatureList, CommercialJourney | design only — superseded by `site/pricing.html` preview pending real packaging |
 | Handoff/QA (p-8-0) | n/a | TokenExporter spec | design only |
 
 Node IDs are re-discovered per session via `get_basic_info` — see
