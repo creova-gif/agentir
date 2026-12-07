@@ -1,0 +1,48 @@
+# Changelog
+
+All notable changes to AgentIR. Format follows
+[Keep a Changelog](https://keepachangelog.com/); versioning is semver
+pre-1.0 (minor bumps may include breaking changes — check migration
+notes).
+
+## [Unreleased]
+
+### Added
+
+- `agentir doctor` — environment checks (core health, optional
+  tokenizer/artifact validation) with exit codes
+- `agentir inspect` — artifact metadata, tokenizer fingerprint,
+  mask-table coverage, and grammar IR tree
+- `agentir explain` — start-state allow/block counts against a bound
+  or supplied vocabulary
+- MCP server (`agentir-mcp`, `pip install 'agentir[mcp]'`) with tools
+  `agentir_validate_schema`, `agentir_compile_schema`,
+  `agentir_inspect_artifact`, `agentir_mask_preview`
+- `examples/` — dialect-valid sample schemas + Python walkthrough
+- Marketing site (`site/`, deployed on Vercel) — homepage, product,
+  how-it-works, benchmarks, docs, security, pricing
+
+### Changed
+
+- Python packaging: `mcp` is an optional extra (`agentir[mcp]`), not a
+  hard dependency
+
+## [0.1.0] — 2025-12
+
+Initial alpha:
+
+- Schema dialect v0 (`agentir-schema/0.1`): object/array/string/
+  integer/enum, `required`, `additionalProperties: false`, `$ref`
+  resolution, unions
+- Decode machine: lexeme-level FSM over the IR
+- Mask compiler: per-tokenizer bitmask provider (HF `tokenizer.json`)
+- Mask-table compiler: canonical-state enumeration → precomputed
+  bitmask tables in `.air` artifacts (cache, never a correctness dep)
+- `.air` artifact format v1: IR + optional tokenizer fingerprint
+  binding + optional mask table
+- PyO3 bindings: `compile`, `compile_artifact`, `session_from_artifact`,
+  `MaskSession` (`bitmask`, `allowed_ids`, `feed_ids`, `feed_text`,
+  `finish` → `IncompleteOutputError`)
+- HF `LogitsProcessor` wrapper (`agentir.logits.AgentIRLogitsProcessor`)
+- Verified on Qwen2.5 (151,665 tokens) and Mistral-7B (32,768 tokens)
+  vocabularies; identical canonical-state space across vocabs

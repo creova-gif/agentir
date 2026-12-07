@@ -140,6 +140,8 @@ python3 -m maturin build       # wheel build (mixed Rust/Python layout)
 ```
 
 Conventions and quality gates live in [`AGENTS.md`](AGENTS.md).
+See also [`CONTRIBUTING.md`](CONTRIBUTING.md),
+[`SECURITY.md`](SECURITY.md), and [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Acknowledgments
 
