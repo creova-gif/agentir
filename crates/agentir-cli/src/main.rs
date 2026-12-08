@@ -25,8 +25,24 @@ enum Command {
         #[arg(long)]
         artifact: Option<String>,
     },
-    /// Run the reproducible benchmark harness (Phase 3).
-    Bench,
+    /// Run the reproducible benchmark harness.
+    ///
+    /// Measures schema compile, vocab load, provider init, and per-step
+    /// mask latency by walking first-allowed tokens through the FSM.
+    Bench {
+        /// Path to a JSON-schema document (v0 dialect)
+        #[arg(long)]
+        schema: String,
+        /// tokenizer.json to bind the benchmark vocab
+        #[arg(long)]
+        tokenizer: String,
+        /// Decode steps to measure (default 32)
+        #[arg(long, default_value_t = 32)]
+        steps: usize,
+        /// Emit machine-readable JSON instead of a table
+        #[arg(long)]
+        json: bool,
+    },
     /// Compile a schema into a .air artifact.
     Compile {
         /// Path to a JSON-schema document (v0 dialect)
@@ -41,6 +57,15 @@ enum Command {
         /// --tokenizer). 0 = live-compute only (default).
         #[arg(long, default_value_t = 0)]
         mask_table_budget: usize,
+    },
+    /// Validate a schema against the v0 dialect without emitting an artifact.
+    /// Exit 0 = valid, 1 = invalid, 2 = unreadable.
+    Validate {
+        /// Path to a JSON-schema document
+        schema: String,
+        /// Emit machine-readable JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Inspect a compiled .air artifact: dialect, tokenizer binding,
     /// mask-table coverage, and the grammar IR tree.
@@ -72,13 +97,19 @@ fn main() {
             tokenizer,
             artifact,
         }) => doctor(tokenizer.as_deref(), artifact.as_deref()),
-        Some(Command::Bench) => println!("agentir bench: not yet implemented (Phase 3)"),
+        Some(Command::Bench {
+            schema,
+            tokenizer,
+            steps,
+            json,
+        }) => bench(&schema, &tokenizer, steps, json),
         Some(Command::Compile {
             schema,
             output,
             tokenizer,
             mask_table_budget,
         }) => compile(&schema, output.as_deref(), tokenizer.as_deref(), mask_table_budget),
+        Some(Command::Validate { schema, json }) => validate(&schema, json),
         Some(Command::Inspect { artifact }) => inspect(&artifact),
         Some(Command::Explain {
             artifact,
@@ -213,6 +244,74 @@ fn compile(
     }
 }
 
+fn validate(schema: &str, json_out: bool) {
+    let src = match std::fs::read_to_string(schema) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("agentir validate: cannot read {schema}: {e}");
+            std::process::exit(2);
+        }
+    };
+    match agentir_core::compile_schema(&src) {
+        Ok(node) => {
+            let (nodes, fields, enums) = ir_stats(&node);
+            if json_out {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "valid": true,
+                        "dialect": agentir_core::SCHEMA_DIALECT,
+                        "ir_nodes": nodes,
+                        "object_fields": fields,
+                        "enum_nodes": enums,
+                    })
+                );
+            } else {
+                println!("agentir validate: OK");
+                println!("  dialect:       {}", agentir_core::SCHEMA_DIALECT);
+                println!("  ir nodes:      {nodes}");
+                println!("  object fields: {fields}");
+                println!("  enum nodes:    {enums}");
+            }
+        }
+        Err(e) => {
+            if json_out {
+                println!(
+                    "{}",
+                    serde_json::json!({ "valid": false, "error": e.to_string() })
+                );
+            } else {
+                eprintln!("agentir validate: {e}");
+            }
+            std::process::exit(1);
+        }
+    }
+}
+
+fn ir_stats(node: &agentir_core::Node) -> (usize, usize, usize) {
+    use agentir_core::Node;
+    match node {
+        Node::Object { fields } => {
+            let mut n = 1;
+            let mut f = fields.len();
+            let mut e = 0;
+            for field in fields {
+                let (cn, cf, ce) = ir_stats(&field.ty);
+                n += cn;
+                f += cf;
+                e += ce;
+            }
+            (n, f, e)
+        }
+        Node::Array(inner) => {
+            let (n, f, e) = ir_stats(inner);
+            (n + 1, f, e)
+        }
+        Node::Enum(_) => (1, 0, 1),
+        _ => (1, 0, 0),
+    }
+}
+
 fn inspect(path: &str) {
     let artifact = match agentir_core::Artifact::load(path) {
         Ok(a) => a,
@@ -279,6 +378,106 @@ fn print_ir(node: &agentir_core::ir::Node, depth: usize) {
             println!("{pad}enum [{}]", names.join(", "));
         }
     }
+}
+
+fn bench(schema: &str, tokenizer: &str, steps: usize, json_out: bool) {
+    use std::time::Instant;
+
+    let src = match std::fs::read_to_string(schema) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("agentir bench: cannot read {schema}: {e}");
+            std::process::exit(2);
+        }
+    };
+
+    let t = Instant::now();
+    let node = match agentir_core::compile_schema(&src) {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("agentir bench: schema compile failed: {e}");
+            std::process::exit(1);
+        }
+    };
+    let schema_ms = t.elapsed().as_secs_f64() * 1e3;
+
+    let t = Instant::now();
+    let vocab = match agentir_core::HfVocab::from_file(tokenizer) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("agentir bench: tokenizer load failed: {e}");
+            std::process::exit(2);
+        }
+    };
+    let vocab_ms = t.elapsed().as_secs_f64() * 1e3;
+    let vocab_len = vocab.len();
+
+    let t = Instant::now();
+    let mut provider = agentir_core::MaskProvider::new(&node, vocab);
+    let provider_ms = t.elapsed().as_secs_f64() * 1e3;
+
+    // Per-step mask latency: mask() then feed the first allowed id.
+    // Walks real FSM states; stops early on dead-end (reported honestly).
+    let mut latencies: Vec<f64> = Vec::new();
+    let mut completed = 0usize;
+    for _ in 0..steps {
+        if provider.is_complete() {
+            break;
+        }
+        let t = Instant::now();
+        let first = provider.mask().iter_allowed().next();
+        latencies.push(t.elapsed().as_secs_f64() * 1e3);
+        match first {
+            Some(id) => {
+                if provider.feed_ids(&[id as u32]).is_err() {
+                    break;
+                }
+            }
+            None => break,
+        }
+        completed += 1;
+    }
+    latencies.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let pct = |p: f64| -> f64 {
+        if latencies.is_empty() {
+            0.0
+        } else {
+            latencies[((latencies.len() - 1) as f64 * p) as usize]
+        }
+    };
+
+    if json_out {
+        println!(
+            "{}",
+            serde_json::json!({
+                "schema": schema,
+                "tokenizer": tokenizer,
+                "vocab_size": vocab_len,
+                "schema_compile_ms": schema_ms,
+                "vocab_load_ms": vocab_ms,
+                "provider_init_ms": provider_ms,
+                "steps_completed": completed,
+                "mask_ms_p50": pct(0.50),
+                "mask_ms_p99": pct(0.99),
+                "mask_ms_max": latencies.last().copied().unwrap_or(0.0),
+            })
+        );
+        return;
+    }
+
+    println!("agentir bench");
+    println!("  schema:      {schema}");
+    println!("  tokenizer:   {tokenizer} ({} tokens)", vocab_len);
+    println!("  compile:     {schema_ms:.2} ms");
+    println!("  vocab load:  {vocab_ms:.2} ms");
+    println!("  provider:    {provider_ms:.2} ms");
+    println!(
+        "  mask/step:   p50 {:.3} ms · p99 {:.3} ms · max {:.3} ms ({} steps)",
+        pct(0.50),
+        pct(0.99),
+        latencies.last().copied().unwrap_or(0.0),
+        completed
+    );
 }
 
 fn explain(artifact_path: &str, token: Option<usize>, tokenizer: Option<&str>) {
