@@ -129,17 +129,19 @@ moats:
       - no telemetry by default
     implementation_status: research
     maturity: M1
-    evidence: ["repo is Apache-2.0; CLI runs fully local @ b50729a"]
-    research_dependencies: ["open-core boundary decision (docs/business)"]
+    evidence:
+      - "repo is Apache-2.0; CLI runs fully local @ b50729a"
+      - "docs/business/OPEN_CORE_BOUNDARY.md: decision memo — 4 options analyzed (A core-open/runtime-paid, B services-only, C workflow+evidence-paid, D defer) + hybrid recommendation (formats open, enterprise runtime/registry paid) + pricing skeleton; founder decision pending"
+    research_dependencies: [design-partner interviews for boundary validation]
     code_locations: [Cargo.toml workspace, crates/]
     ip_implications: open-core boundary must be set before commercial modules
     commercial_value: enterprise/sovereign segment
     evaluation_methodology: design-partner interviews (Phase 3+)
     benchmark_baseline: n/a
     acceptance_threshold: "M3: >=1 paying pilot in a regulated segment"
-    latest_verified_result: "no evidence yet"
-    remaining_risks: [undifferentiated if XGrammar ships equivalent local mode]
-    next_milestone: open-core boundary doc + pricing skeleton
+    latest_verified_result: "boundary decision memo committed; decision + interviews still pending (2026-12-10)"
+    remaining_risks: [undifferentiated if XGrammar ships equivalent local mode; premature boundary kills format adoption]
+    next_milestone: founder picks boundary (memo decision checklist) → declare intent in README → design-partner interviews
 
   - id: moat-E-brand-trust
     category: brand_trust
