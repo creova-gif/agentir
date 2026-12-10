@@ -197,9 +197,23 @@ Semantics:
 - **Evidence is data, not input.** Loaders tolerate `meta.executions`
   without validation — records never influence execution. A doc with
   50 accumulated records parses and runs identically.
-- **`status` is the verification claim.** v0 emits only `conformant`
-  for a mask-checked run that reached `terminate`; failed runs emit no
-  record (a future revision may record `failed` + reason).
+- **`status` is the verification claim.** Three values:
+  - `conformant` — mask-checked run reached `terminate`.
+  - `violated` — the run produced output the artifact rejected:
+    `error_kind` ∈ `masked` (a replayed/provider token outside the
+    live mask), `dead_end`, `incomplete_output`. This is the
+    auditable event the trail exists for.
+  - `failed` — infra faults, not conformance verdicts: `error_kind`
+    ∈ `tool`, `generator`, `mask_backend`, `stale_prefix`,
+    `artifact_corrupt`, `internal`.
+- **Failed runs are recorded too.** `Executor::failure_evidence(doc,
+  err, …)` emits a record from the executor's retained partial state:
+  `events` covers only nodes that completed, `failed_at` names the
+  node the run died in (the last `executed` entry with no matching
+  event), `error`/`error_kind` carry the cause, and `output` /
+  `output_hash` are null. `--evidence-out` writes a record on failure
+  exactly as on success. A trail that only records successes would be
+  self-serving.
 - **Lineage chain.** `doc_fingerprint` + per-event `artifact_hash`
   bind the record to the exact workflow and artifacts that produced
   it — an auditor can verify a record belongs to this document without

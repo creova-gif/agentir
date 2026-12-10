@@ -71,6 +71,10 @@ pub enum AwError {
     Tokenizer(#[from] crate::TokenizerError),
     #[error("generator failure: {0}")]
     Generator(String),
+    #[error(
+        "token {token} is MASKED at step {step} — the artifact rejects the emitted output"
+    )]
+    Masked { token: u32, step: usize },
     #[error("tool failure: {tool}: {reason}")]
     Tool { tool: String, reason: String },
 }

@@ -89,16 +89,19 @@ moats:
       - artifact versioning + hash chain supports lineage
       - agentir-exec/0.1 evidence records accumulate in meta.executions
         (doc_fingerprint + per-event artifact hashes = lineage chain)
+      - failed-run records: status violated|failed + failed_at/error_kind,
+        partial-event trail retained on the executor
     implementation_status: prototype
     maturity: M2
     evidence:
       - "ADR-0003: evidence records in meta.executions (decision + rationale)"
       - "RunResult::evidence emits deterministic agentir-exec/0.1 records; --evidence-out appends to doc copy"
       - "e2e verified: support-triage.awir run → 1 record, re-run on evidenced doc → 2 records accumulated (2026-12-10)"
+      - "Executor::failure_evidence + AwError::Masked: violating replay → status=violated, error_kind=masked, failed_at=gen, partial events preserved (e2e + 3 unit tests, 2026-12-10)"
     research_dependencies: []
     code_locations:
-      - crates/agentir-core/src/awexec.rs (RunResult::evidence)
-      - crates/agentir-core/src/awir.rs (doc_fingerprint)
+      - crates/agentir-core/src/awexec.rs (RunResult::evidence, Executor::failure_evidence)
+      - crates/agentir-core/src/awir.rs (doc_fingerprint, AwError::Masked)
       - crates/agentir-cli/src/main.rs (write_evidence, --evidence-out)
       - docs/architecture/AW_IR.md (meta.executions spec)
       - docs/adr/0003-execution-evidence-records.md
@@ -107,9 +110,9 @@ moats:
     evaluation_methodology: churn/retention on pilot customers
     benchmark_baseline: n/a
     acceptance_threshold: "M3: pilot customer cites switching cost unprompted"
-    latest_verified_result: "support-triage e2e: deterministic records, accumulated trail across re-runs (2026-12-10)"
+    latest_verified_result: "conformant + violated/failed records e2e-verified; violated replay writes masked-violation record (2026-12-10)"
     remaining_risks: [data portability obligations; must not hold data hostage]
-    next_milestone: evidence retention/compaction policy + failed-run records (status slot reserved)
+    next_milestone: evidence retention/compaction policy (unbounded meta.executions growth)
 
   - id: moat-D-counter-positioning
     category: counter_positioning

@@ -124,39 +124,7 @@ impl RunResult {
         run_id: Option<&str>,
         recorded_at: Option<&str>,
     ) -> serde_json::Value {
-        let artifact_hash = |id: &str| {
-            doc.artifact(id)
-                .and_then(|a| a.content_hash)
-                .map(|h| format!("{h:016x}"))
-        };
-        let events: Vec<serde_json::Value> = self
-            .trace
-            .iter()
-            .map(|t| {
-                let schema_artifact = doc.node(&t.node).and_then(|n| match &n.kind {
-                    AwNodeKind::LlmStep {
-                        schema_artifact, ..
-                    } => Some(schema_artifact.as_str()),
-                    AwNodeKind::ToolCall {
-                        args_schema_artifact: Some(id),
-                        ..
-                    } => Some(id.as_str()),
-                    _ => None,
-                });
-                serde_json::json!({
-                    "node": t.node,
-                    "kind": t.kind,
-                    "schema_artifact": schema_artifact,
-                    "artifact_hash": schema_artifact.and_then(artifact_hash),
-                    "tokens": t.token_ids.len(),
-                    "output": t.output,
-                    "output_hash": format!("{:016x}", fnv1a64(t.output.as_bytes())),
-                    "tool": t.tool,
-                    "kv_prefix": t.kv_prefix,
-                    "prefix_reused": t.prefix_reused,
-                })
-            })
-            .collect();
+        let events = evidence_events(doc, &self.trace);
         serde_json::json!({
             "record": "agentir-exec/0.1",
             "run_id": run_id,
@@ -172,6 +140,43 @@ impl RunResult {
             "output_hash": format!("{:016x}", fnv1a64(self.output.as_bytes())),
         })
     }
+}
+
+/// Per-event serialization shared by conformant and failed-run
+/// evidence records (`agentir-exec/0.1`).
+fn evidence_events(doc: &AwDoc, trace: &[TraceEvent]) -> Vec<serde_json::Value> {
+    let artifact_hash = |id: &str| {
+        doc.artifact(id)
+            .and_then(|a| a.content_hash)
+            .map(|h| format!("{h:016x}"))
+    };
+    trace
+        .iter()
+        .map(|t| {
+            let schema_artifact = doc.node(&t.node).and_then(|n| match &n.kind {
+                AwNodeKind::LlmStep {
+                    schema_artifact, ..
+                } => Some(schema_artifact.as_str()),
+                AwNodeKind::ToolCall {
+                    args_schema_artifact: Some(id),
+                    ..
+                } => Some(id.as_str()),
+                _ => None,
+            });
+            serde_json::json!({
+                "node": t.node,
+                "kind": t.kind,
+                "schema_artifact": schema_artifact,
+                "artifact_hash": schema_artifact.and_then(artifact_hash),
+                "tokens": t.token_ids.len(),
+                "output": t.output,
+                "output_hash": format!("{:016x}", fnv1a64(t.output.as_bytes())),
+                "tool": t.tool,
+                "kv_prefix": t.kv_prefix,
+                "prefix_reused": t.prefix_reused,
+            })
+        })
+        .collect()
 }
 
 /// `llm_step` output: produced text, emitted token ids, and the
@@ -196,6 +201,12 @@ pub struct Executor<'a, V: Vocab + 'static> {
     /// Optional cross-run prefix cache — share one `Arc` across
     /// `Executor`s/runs to model cross-turn KV-prefix reuse.
     shared_prefix_cache: Option<Arc<Mutex<PrefixCache>>>,
+    /// Events for nodes completed so far — retained on failure so
+    /// [`Executor::failure_evidence`] can record the partial trail.
+    trace: Vec<TraceEvent>,
+    /// Node ids visited so far, in order. The last entry is the node a
+    /// failed run died in (it has no matching trace event).
+    executed: Vec<String>,
 }
 
 impl<'a, V: Vocab + 'static> Executor<'a, V> {
@@ -213,6 +224,8 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
             max_step_tokens: 4096,
             prefix_cache: PrefixCache::default(),
             shared_prefix_cache: None,
+            trace: Vec::new(),
+            executed: Vec::new(),
         }
     }
 
@@ -226,6 +239,61 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
     pub fn with_prefix_cache(mut self, cache: Arc<Mutex<PrefixCache>>) -> Self {
         self.shared_prefix_cache = Some(cache);
         self
+    }
+
+    /// Execution-evidence record for a FAILED run — the same
+    /// `agentir-exec/0.1` schema as [`RunResult::evidence`], with
+    /// `status` reflecting the failure and `events` covering only the
+    /// nodes that completed before it. `failed_at` names the node the
+    /// run died in; `error`/`error_kind` carry the cause. A conformance
+    /// trail that only records successes would be self-serving — mask
+    /// violations are the auditable event this exists for.
+    ///
+    /// Call after [`Executor::run`] returns `Err`; the partial trace is
+    /// retained on the executor for exactly this purpose.
+    pub fn failure_evidence(
+        &self,
+        doc: &AwDoc,
+        err: &AwError,
+        run_id: Option<&str>,
+        recorded_at: Option<&str>,
+    ) -> serde_json::Value {
+        // Decode failures are conformance verdicts — the model emitted
+        // output the schema rejected. Everything else is infra.
+        let (status, error_kind) = match err {
+            AwError::Masked { .. } => ("violated", "masked"),
+            AwError::Decode(crate::DecodeError::DeadEnd { .. }) => {
+                ("violated", "dead_end")
+            }
+            AwError::Decode(crate::DecodeError::IncompleteOutput { .. }) => {
+                ("violated", "incomplete_output")
+            }
+            AwError::Decode(crate::DecodeError::BackendFailure(_)) => {
+                ("failed", "mask_backend")
+            }
+            AwError::Tool { .. } => ("failed", "tool"),
+            AwError::Generator(_) => ("failed", "generator"),
+            AwError::StalePrefix { .. } => ("failed", "stale_prefix"),
+            AwError::ArtifactCorrupt { .. } => ("failed", "artifact_corrupt"),
+            _ => ("failed", "internal"),
+        };
+        serde_json::json!({
+            "record": "agentir-exec/0.1",
+            "run_id": run_id,
+            "recorded_at": recorded_at,
+            "workflow_id": doc.workflow_id,
+            "workflow_version": doc.version,
+            "source_framework": doc.source_framework,
+            "doc_fingerprint": crate::awir::doc_fingerprint(doc),
+            "status": status,
+            "failed_at": self.executed.last(),
+            "error": err.to_string(),
+            "error_kind": error_kind,
+            "executed": self.executed,
+            "events": evidence_events(doc, &self.trace),
+            "output": null,
+            "output_hash": null,
+        })
     }
 
     /// Execute the workflow. Control flow must form a single chain —
@@ -246,8 +314,8 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
             .ok_or_else(|| AwError::IRInvalid("workflow has no entry node".into()))?;
 
         let mut outputs: HashMap<String, String> = HashMap::new();
-        let mut trace = Vec::new();
-        let mut executed = Vec::new();
+        self.trace.clear();
+        self.executed.clear();
         let mut current = entry.id.clone();
 
         loop {
@@ -255,7 +323,7 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
                 .doc
                 .node(&current)
                 .ok_or_else(|| AwError::IRInvalid(format!("missing node `{current}`")))?;
-            executed.push(node.id.clone());
+            self.executed.push(node.id.clone());
 
             let (kind_tag, output, token_ids, tool, prefix) = match &node.kind {
                 AwNodeKind::LlmStep {
@@ -298,7 +366,7 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
                         .as_ref()
                         .and_then(|id| outputs.get(id).cloned())
                         .unwrap_or_default();
-                    trace.push(TraceEvent {
+                    self.trace.push(TraceEvent {
                         node: node.id.clone(),
                         kind: "terminate",
                         token_ids: vec![],
@@ -309,8 +377,8 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
                     });
                     return Ok(RunResult {
                         output: out,
-                        trace,
-                        executed,
+                        trace: std::mem::take(&mut self.trace),
+                        executed: std::mem::take(&mut self.executed),
                     });
                 }
                 AwNodeKind::Branch { condition } => {
@@ -331,7 +399,7 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
                 Some((id, hit)) => (Some(id), hit),
                 None => (None, false),
             };
-            trace.push(TraceEvent {
+            self.trace.push(TraceEvent {
                 node: node.id.clone(),
                 kind: kind_tag,
                 token_ids,
@@ -648,5 +716,97 @@ mod tests {
             .with_prefix_cache(cache.clone());
         // B's g1 prompt differs from A's → StalePrefix on first step.
         assert!(matches!(ex_b.run(), Err(AwError::StalePrefix { .. })));
+    }
+
+    /// Generator that conforms on its first `llm_step` then goes rogue —
+    /// returns a token id the mask did NOT allow. The mask check, not
+    /// the generator's honesty, is what catches this.
+    struct RogueGen {
+        step: usize,
+    }
+    impl Generator for RogueGen {
+        fn begin_step(&mut self, _prompt: &str, _schema: &serde_json::Value) -> Result<(), AwError> {
+            self.step += 1;
+            Ok(())
+        }
+        fn pick(&mut self, allowed: &[u32]) -> Result<Option<u32>, AwError> {
+            if self.step >= 2 {
+                let rogue = (0..TOY.len() as u32)
+                    .find(|id| !allowed.contains(id))
+                    .expect("toy vocab must offer a masked token here");
+                return Ok(Some(rogue));
+            }
+            if let Some(&id) = allowed.iter().find(|&&id| TOY.text(id as usize) == Some("}")) {
+                return Ok(Some(id));
+            }
+            Ok(allowed.first().copied())
+        }
+    }
+
+    struct FailTools;
+    impl ToolRunner for FailTools {
+        fn call(&mut self, tool: &str, _args: &str) -> Result<String, AwError> {
+            Err(AwError::Tool {
+                tool: tool.into(),
+                reason: "boom".into(),
+            })
+        }
+    }
+
+    #[test]
+    fn mask_violation_produces_violated_evidence() {
+        let doc = parse_awir(&two_step_doc("same prompt", "same prompt")).unwrap();
+        let mut ex = Executor::new(&doc, TOY, Box::new(RogueGen { step: 0 }), Box::new(EchoTools));
+        let err = ex.run().unwrap_err();
+        assert!(matches!(
+            err,
+            AwError::Decode(crate::DecodeError::DeadEnd { .. })
+        ));
+        let e = ex.failure_evidence(&doc, &err, Some("run-x"), Some("999"));
+        assert_eq!(e["record"], "agentir-exec/0.1");
+        assert_eq!(e["status"], "violated");
+        assert_eq!(e["error_kind"], "dead_end");
+        assert_eq!(e["failed_at"], "g2");
+        assert_eq!(e["executed"], serde_json::json!(["g1", "g2"]));
+        // Only g1 completed — its event survives; g2 has none.
+        assert_eq!(e["events"].as_array().unwrap().len(), 1);
+        assert_eq!(e["events"][0]["node"], "g1");
+        assert!(e["output"].is_null());
+        assert_eq!(
+            e["doc_fingerprint"].as_str().unwrap(),
+            crate::awir::doc_fingerprint(&doc)
+        );
+    }
+
+    #[test]
+    fn masked_error_produces_violated_evidence() {
+        struct MaskedGen;
+        impl Generator for MaskedGen {
+            fn pick(&mut self, _allowed: &[u32]) -> Result<Option<u32>, AwError> {
+                Err(AwError::Masked { token: 3, step: 0 })
+            }
+        }
+        let doc = parse_awir(&awir_doc()).unwrap();
+        let mut ex = Executor::new(&doc, TOY, Box::new(MaskedGen), Box::new(EchoTools));
+        let err = ex.run().unwrap_err();
+        let e = ex.failure_evidence(&doc, &err, None, None);
+        assert_eq!(e["status"], "violated");
+        assert_eq!(e["error_kind"], "masked");
+        assert_eq!(e["failed_at"], "gen");
+        assert!(e["events"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn tool_failure_produces_failed_evidence() {
+        let doc = parse_awir(&awir_doc()).unwrap();
+        let mut ex = Executor::new(&doc, TOY, Box::new(FirstAllowed), Box::new(FailTools));
+        let err = ex.run().unwrap_err();
+        assert!(matches!(err, AwError::Tool { .. }));
+        let e = ex.failure_evidence(&doc, &err, None, None);
+        assert_eq!(e["status"], "failed");
+        assert_eq!(e["error_kind"], "tool");
+        assert_eq!(e["failed_at"], "call");
+        assert_eq!(e["events"].as_array().unwrap().len(), 1);
+        assert_eq!(e["events"][0]["node"], "gen");
     }
 }

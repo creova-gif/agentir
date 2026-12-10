@@ -704,10 +704,10 @@ impl agentir_core::Generator for ReplayGen {
         }
         let id = self.ids[self.pos];
         if !allowed.contains(&id) {
-            return Err(agentir_core::AwError::Generator(format!(
-                "replay token {id} is MASKED at step {} — the artifact rejects the scripted output",
-                self.pos
-            )));
+            return Err(agentir_core::AwError::Masked {
+                token: id,
+                step: self.pos,
+            });
         }
         self.pos += 1;
         Ok(Some(id))
@@ -1092,6 +1092,24 @@ fn awir_run(
             }
         }
         Err(e) => {
+            if let Some(out_path) = evidence_out {
+                // A conformance trail that only records successes is
+                // self-serving — failed/violated runs get records too.
+                let recorded_at = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let record = ex.failure_evidence(&doc, &e, None, Some(&recorded_at.to_string()));
+                match write_evidence(&src, record, out_path) {
+                    Ok(n) => eprintln!(
+                        "agentir awir run: evidence — {n} execution record(s) appended → {out_path}"
+                    ),
+                    Err(we) => {
+                        eprintln!("agentir awir run: evidence write failed: {we}");
+                        std::process::exit(2);
+                    }
+                }
+            }
             eprintln!("agentir awir run: {e}");
             std::process::exit(1);
         }
