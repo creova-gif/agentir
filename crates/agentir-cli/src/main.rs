@@ -166,6 +166,18 @@ enum AwirCmd {
         #[arg(long)]
         out: String,
     },
+    /// Export `meta.executions` to JSONL — one evidence record per line,
+    /// stamped with workflow_id + doc_fingerprint so an external audit
+    /// store can key trails across document versions. The doc itself is
+    /// unchanged; export is how evidence LEAVES the artifact (data
+    /// portability, never hostage).
+    ExportEvidence {
+        /// Path to a .awir document carrying evidence records
+        file: String,
+        /// Write JSONL here (required)
+        #[arg(long)]
+        out: String,
+    },
 }
 
 fn main() {
@@ -231,6 +243,7 @@ fn main() {
                 json,
             ),
             AwirCmd::Compact { file, keep, out } => awir_compact(&file, keep, &out),
+            AwirCmd::ExportEvidence { file, out } => awir_export_evidence(&file, &out),
         },
     }
 }
@@ -1192,4 +1205,53 @@ fn awir_compact(file: &str, keep: usize, out_path: &str) {
             "agentir awir compact: folded {folded} record(s) into a tombstone, kept {keep} → {out_path}"
         );
     }
+}
+
+/// `agentir awir export-evidence FILE --out trail.jsonl` — dump
+/// `meta.executions` to JSONL for external audit stores. Each line is
+/// the record verbatim plus `workflow_id` + `doc_fingerprint` (so the
+/// store can key the trail to the exact doc that produced it); a
+/// tombstone (`agentir-exec-compaction/0.1`) exports like any other
+/// entry — compacted history stays visible.
+fn awir_export_evidence(file: &str, out_path: &str) {
+    let src = std::fs::read_to_string(file).unwrap_or_else(|e| {
+        eprintln!("agentir awir export-evidence: cannot read {file}: {e}");
+        std::process::exit(2);
+    });
+    let v: serde_json::Value = serde_json::from_str(&src).unwrap_or_else(|e| {
+        eprintln!("agentir awir export-evidence: source doc not JSON: {e}");
+        std::process::exit(2);
+    });
+    let doc = agentir_core::parse_awir(&src).unwrap_or_else(|e| {
+        eprintln!("agentir awir export-evidence: {e}");
+        std::process::exit(2);
+    });
+    let execs = v
+        .pointer("/meta/executions")
+        .and_then(|e| e.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if execs.is_empty() {
+        eprintln!("agentir awir export-evidence: {file} has no meta.executions records");
+        std::process::exit(2);
+    }
+    let fingerprint = agentir_core::awir::doc_fingerprint(&doc);
+    let mut lines = String::new();
+    for rec in &execs {
+        let mut r = rec.clone();
+        if let Some(o) = r.as_object_mut() {
+            o.insert("workflow_id".into(), serde_json::json!(doc.workflow_id));
+            o.insert("doc_fingerprint".into(), serde_json::json!(fingerprint));
+        }
+        lines.push_str(&serde_json::to_string(&r).unwrap_or_default());
+        lines.push('\n');
+    }
+    std::fs::write(out_path, lines).unwrap_or_else(|e| {
+        eprintln!("agentir awir export-evidence: write {out_path}: {e}");
+        std::process::exit(2);
+    });
+    println!(
+        "agentir awir export-evidence: {} record(s) → {out_path}",
+        execs.len()
+    );
 }

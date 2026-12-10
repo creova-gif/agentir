@@ -237,3 +237,10 @@ Semantics:
   tombstones (counts fold forward). Auditors needing full detail keep
   the pre-compaction doc — compaction is opt-in, never automatic, and
   never in-place.
+- **Export / portability.** `agentir awir export-evidence FILE --out
+  trail.jsonl` dumps `meta.executions` to JSONL — one record per line,
+  each stamped with `workflow_id` + `doc_fingerprint` so an external
+  audit store keys the trail to the exact document version. Tombstones
+  export like records (compacted history stays visible). Evidence
+  lives in the doc but is never hostage to it — this is the data-
+  portability path the switching-cost story depends on.
