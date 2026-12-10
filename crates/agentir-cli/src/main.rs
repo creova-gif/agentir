@@ -1004,7 +1004,8 @@ fn awir_run(
                         serde_json::json!({
                             "node": t.node, "kind": t.kind,
                             "tokens": t.token_ids.len(), "output": t.output,
-                            "tool": t.tool,
+                            "tool": t.tool, "kv_prefix": t.kv_prefix,
+                            "prefix_reused": t.prefix_reused,
                         })
                     })
                     .collect();
@@ -1021,8 +1022,18 @@ fn awir_run(
                 println!("agentir awir run: {}", doc.workflow_id);
                 for t in &res.trace {
                     let tool = t.tool.as_deref().map(|s| format!(" tool={s}")).unwrap_or_default();
+                    let prefix = t
+                        .kv_prefix
+                        .as_deref()
+                        .map(|p| {
+                            format!(
+                                " prefix={p}({})",
+                                if t.prefix_reused { "hit" } else { "miss" }
+                            )
+                        })
+                        .unwrap_or_default();
                     println!(
-                        "  {:<12} {:<10} tokens={:<4} out={}{tool}",
+                        "  {:<12} {:<10} tokens={:<4} out={}{}{}",
                         t.node,
                         t.kind,
                         t.token_ids.len(),
@@ -1030,7 +1041,9 @@ fn awir_run(
                             format!("{}…", &t.output[..60])
                         } else {
                             t.output.clone()
-                        }
+                        },
+                        tool,
+                        prefix
                     );
                 }
                 println!("  output: {}", res.output);

@@ -26,12 +26,16 @@ moats:
       - token-level mask provider (compute_mask, table-driven)
       - AW-IR workflow format + reference executor (awir.rs/awexec.rs)
       - "`agentir awir run --replay` mask-checked conformance path"
+      - "awir run --model: OpenAI-compatible generation, output re-encoded and every token mask-verified"
+      - "KV-prefix accounting: PrefixCache, cross-run hit/miss, StalePrefix"
     implementation_status: prototype
     maturity: M2
     evidence:
-      - "cargo test --workspace: all green @ b50729a"
+      - "cargo test --workspace: all green @ HEAD"
       - "awir run examples/support-triage.awir --replay: draft->route->done OK"
       - "invalid scripted tool name rejected at token 7 (MASKED)"
+      - "awir run --model vs mock /chat/completions: conforming OK; schema-violating output rejected (MASKED)"
+      - "PrefixConflict at load + StalePrefix across shared-cache runs (unit tests)"
     research_dependencies: [KV-prefix reuse across turns, speculative decoding interplay]
     code_locations: ["crates/agentir-core/src/{schema,machine,table,mask,artifact,awir,awexec}.rs"]
     ip_implications: AW-IR format + artifact chain potentially patentable; review before public spec freeze
@@ -40,8 +44,8 @@ moats:
     benchmark_baseline: none yet — needs XGrammar/outlines comparison harness
     acceptance_threshold: "M3: published benchmark, pinned env, committed results, re-run script"
     latest_verified_result: "e2e AW-IR run passes; 0 fabricated-claim violations"
-    remaining_risks: [no real-model generation path yet, branch/parallel exec unsupported]
-    next_milestone: provider adapter (Generator impl over OpenAI-compatible endpoint)
+    remaining_risks: [branch/parallel exec unsupported, generate-then-verify is weaker than decode-time constraint on unguided endpoints]
+    next_milestone: real-provider smoke test (vLLM/SGLang guided decoding) + runtime-plugin placement
 
   - id: moat-B-proprietary-resources
     category: proprietary_resources

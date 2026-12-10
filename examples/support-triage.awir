@@ -10,7 +10,7 @@
   "kv_prefixes": [
     {
       "id": "triage-prefix",
-      "hash": "fnv1a:demo"
+      "hash": "fnv1a:ca7f6ac54b9d2c72"
     }
   ],
   "schema_artifacts": [

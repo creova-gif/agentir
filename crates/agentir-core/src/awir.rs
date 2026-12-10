@@ -33,6 +33,20 @@ pub enum AwError {
     ArtifactMissing { node: String, id: String },
     #[error("node `{node}` references missing kv_prefix `{id}`")]
     PrefixInvalid { node: String, id: String },
+    #[error(
+        "kv_prefix `{prefix}` is claimed by llm_steps with different prompt content — \
+         a shared KV prefix requires identical prefix tokens"
+    )]
+    PrefixConflict { prefix: String },
+    #[error(
+        "kv_prefix `{prefix}` diverged at runtime: cached content hash {cached:#x}, \
+         step presents {got:#x} — refusing to reuse stale KV"
+    )]
+    StalePrefix {
+        prefix: String,
+        cached: u64,
+        got: u64,
+    },
     #[error("schema_artifact `{id}` content hash mismatch (expected {expected}, got {got})")]
     ArtifactCorrupt {
         id: String,
@@ -401,6 +415,45 @@ pub fn parse_awir(source: &str) -> Result<AwDoc, AwError> {
         }
     }
 
+    // KV-prefix group consistency: nodes sharing a prefix id must present
+    // identical prompt content — anything else means the annotation claims
+    // KV reuse that cannot be correct. Also verify `fnv1a:<hex>` declared
+    // hashes against the prompt they bind (warning only: hash semantics
+    // are provisional until the runtime integration lands).
+    {
+        let mut by_prefix: HashMap<&str, Vec<&str>> = HashMap::new();
+        for n in &nodes {
+            if let AwNodeKind::LlmStep {
+                prompt,
+                kv_prefix: Some(p),
+                ..
+            } = &n.kind
+            {
+                by_prefix.entry(p.as_str()).or_default().push(prompt.as_str());
+            }
+        }
+        for (pid, prompts) in &by_prefix {
+            if prompts.iter().any(|p| *p != prompts[0]) {
+                return Err(AwError::PrefixConflict {
+                    prefix: (*pid).to_string(),
+                });
+            }
+            let declared = kv_prefixes.iter().find(|k| k.id == *pid);
+            if let Some(k) = declared {
+                if let Some(hex) = k.hash.strip_prefix("fnv1a:") {
+                    if let Ok(expected) = u64::from_str_radix(hex, 16) {
+                        let got = fnv1a64(prompts[0].as_bytes());
+                        if got != expected {
+                            warnings.push(format!(
+                                "kv_prefix `{pid}` declares fnv1a hash {expected:016x} but bound prompt hashes to {got:016x}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Content-hash verification for hashed artifacts.
     for sa in &schema_artifacts {
         if let Some(expected) = sa.content_hash {
@@ -438,6 +491,17 @@ pub fn content_hash(value: &serde_json::Value) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     s.hash(&mut h);
     h.finish()
+}
+
+/// FNV-1a 64-bit hash — the `fnv1a:<hex>` binding used by `kv_prefixes`
+/// and suitable for non-adversarial content addressing.
+pub fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
 }
 
 fn parse_hash_hex(s: &str) -> Option<u64> {

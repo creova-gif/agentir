@@ -79,7 +79,9 @@ the executor grows into them in Phase 2b.
 | `schema_artifact`/`kv_prefix` ref missing | `ArtifactMissing` / `PrefixInvalid` |
 | Artifact content-hash mismatch | `ArtifactCorrupt`  |
 | Executor hits `branch`/`parallel_join` | `IRUnsupported` |
-| Prefix group diverges mid-chain| `StalePrefix` (runtime) |
+| llm_steps share `kv_prefix` id with different prompts | `PrefixConflict` (load) |
+| `kv_prefix` content diverges across runs sharing a `PrefixCache` | `StalePrefix` (runtime) |
+| Declared `fnv1a:` prefix hash ≠ prompt hash | warning (non-fatal) |
 
 ## Executor placement (Phase-2 decision A-1)
 
@@ -91,10 +93,28 @@ both hooks exist but are unstable APIs. The executor is trait-seamed
 (`Generator`, `ToolRunner`) so a runtime plugin can supply real decoding
 later without format changes.
 
-KV-prefix reuse is annotated (`kv_prefixes[]` + node refs) and validated,
-but v0 does not yet perform cross-turn prefix reuse — that is the
-prototype half of the Phase-2 gate and lands with the first runtime
-integration.
+## KV-prefix semantics (v0 prototype)
+
+`kv_prefixes[]` declares shareable prefix IDs; `llm_step.kv_prefix`
+references one. v0 binds prefix *content* to the step's `prompt` text,
+hashed FNV-1a (`fnv1a:<hex>` — the `hash` field may declare the expected
+value; mismatch is a load-time warning, not fatal, since hash semantics
+are provisional).
+
+Rules enforced today:
+
+- All `llm_step`s referencing one prefix id MUST have identical prompts
+  → otherwise `PrefixConflict` at load.
+- The executor accounts every prefix use in a [`PrefixCache`]
+  (hit/miss counters, trace field `prefix_reused`). Sharing one cache
+  across `run()` calls via `Executor::with_prefix_cache` models
+  **cross-turn reuse**: turn N+1 hits what turn N registered.
+- Same prefix id + different content under a shared cache →
+  `StalePrefix` — the executor refuses to reuse KV that does not match.
+
+This is the accounting/verification half of the Phase-2
+cross-turn-reuse gate; actual KV-cache reuse inside a serving runtime
+lands with the runtime-plugin integration (ADR-0002).
 
 ## Generation drivers (`awir run`)
 

@@ -9,9 +9,52 @@
 //! execution through [`ToolRunner`]. A runtime plugin (vLLM/SGLang) can
 //! implement these traits without format changes.
 
-use crate::awir::{AwDoc, AwError, AwNode, AwNodeKind, EdgeKind};
+use crate::awir::{fnv1a64, AwDoc, AwError, AwNode, AwNodeKind, EdgeKind};
 use crate::{Artifact, Vocab};
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+/// Cross-run KV-prefix accounting — the prototype half of the
+/// cross-turn reuse gate (MASTER_PLAN §10, Phase 2).
+///
+/// v0 semantics: a step's prefix content is its `prompt` text, hashed
+/// with FNV-1a. A [`PrefixCache`] shared across `run()` calls (via
+/// [`Executor::with_prefix_cache`]) models cross-turn reuse — turn N+1
+/// hits the prefix turn N registered. Identical id + different content
+/// is a hard [`AwError::StalePrefix`]: the executor refuses to reuse
+/// KV that does not match.
+#[derive(Debug, Default)]
+pub struct PrefixCache {
+    seen: HashMap<String, u64>,
+    /// Same id + same content seen before.
+    pub hits: u64,
+    /// First-time prefix registrations.
+    pub misses: u64,
+}
+
+impl PrefixCache {
+    /// Record use of `prefix` bound to content hash `h`.
+    /// `Ok(true)` = hit, `Ok(false)` = miss; `Err` = same id, different
+    /// content ([`AwError::StalePrefix`]).
+    pub fn record(&mut self, prefix: &str, h: u64) -> Result<bool, AwError> {
+        match self.seen.get(prefix) {
+            Some(&cached) if cached != h => Err(AwError::StalePrefix {
+                prefix: prefix.to_string(),
+                cached,
+                got: h,
+            }),
+            Some(_) => {
+                self.hits += 1;
+                Ok(true)
+            }
+            None => {
+                self.seen.insert(prefix.to_string(), h);
+                self.misses += 1;
+                Ok(false)
+            }
+        }
+    }
+}
 
 /// One recorded step of a workflow execution — the observability surface.
 #[derive(Debug, Clone)]
@@ -24,6 +67,11 @@ pub struct TraceEvent {
     pub output: String,
     /// Tool name for `tool_call` nodes.
     pub tool: Option<String>,
+    /// KV-prefix id for `llm_step` nodes that declare one.
+    pub kv_prefix: Option<String>,
+    /// Whether this step's prefix content was already registered in the
+    /// prefix cache (a KV-reuse hit).
+    pub prefix_reused: bool,
 }
 
 /// Supplies the next token id during constrained generation.
@@ -65,6 +113,11 @@ pub struct RunResult {
     pub executed: Vec<String>,
 }
 
+/// `llm_step` output: produced text, emitted token ids, and the
+/// KV-prefix use record — `Some((prefix_id, was_cache_hit))` when the
+/// node declares a `kv_prefix`.
+type LlmStepOutput = (String, Vec<u32>, Option<(String, bool)>);
+
 /// Reference executor. Owns no I/O; all effects go through the traits.
 ///
 /// `vocab` must be `'static` because `MaskProvider` boxes it — pass a
@@ -77,6 +130,11 @@ pub struct Executor<'a, V: Vocab + 'static> {
     generator: Box<dyn Generator>,
     tools: Box<dyn ToolRunner>,
     max_step_tokens: usize,
+    /// Per-run prefix accounting (used when no shared cache is set).
+    prefix_cache: PrefixCache,
+    /// Optional cross-run prefix cache — share one `Arc` across
+    /// `Executor`s/runs to model cross-turn KV-prefix reuse.
+    shared_prefix_cache: Option<Arc<Mutex<PrefixCache>>>,
 }
 
 impl<'a, V: Vocab + 'static> Executor<'a, V> {
@@ -92,11 +150,20 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
             generator,
             tools,
             max_step_tokens: 4096,
+            prefix_cache: PrefixCache::default(),
+            shared_prefix_cache: None,
         }
     }
 
     pub fn with_max_step_tokens(mut self, n: usize) -> Self {
         self.max_step_tokens = n;
+        self
+    }
+
+    /// Share a [`PrefixCache`] across runs — the cross-turn KV-prefix
+    /// reuse prototype. Hits/misses accumulate on the shared cache.
+    pub fn with_prefix_cache(mut self, cache: Arc<Mutex<PrefixCache>>) -> Self {
+        self.shared_prefix_cache = Some(cache);
         self
     }
 
@@ -129,14 +196,15 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
                 .ok_or_else(|| AwError::IRInvalid(format!("missing node `{current}`")))?;
             executed.push(node.id.clone());
 
-            let (kind_tag, output, token_ids, tool) = match &node.kind {
+            let (kind_tag, output, token_ids, tool, prefix) = match &node.kind {
                 AwNodeKind::LlmStep {
                     schema_artifact,
                     prompt,
-                    ..
+                    kv_prefix,
                 } => {
-                    let (text, ids) = self.run_llm_step(node, schema_artifact, prompt)?;
-                    ("llm_step", text, ids, None)
+                    let (text, ids, pfx) =
+                        self.run_llm_step(node, schema_artifact, prompt, kv_prefix.as_deref())?;
+                    ("llm_step", text, ids, None, pfx)
                 }
                 AwNodeKind::ToolCall {
                     tool,
@@ -162,7 +230,7 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
                             reason: other.to_string(),
                         },
                     })?;
-                    ("tool_call", out, vec![], Some(tool.clone()))
+                    ("tool_call", out, vec![], Some(tool.clone()), None)
                 }
                 AwNodeKind::Terminate { output_from } => {
                     let out = output_from
@@ -175,6 +243,8 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
                         token_ids: vec![],
                         output: out.clone(),
                         tool: None,
+                        kv_prefix: None,
+                        prefix_reused: false,
                     });
                     return Ok(RunResult {
                         output: out,
@@ -196,12 +266,18 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
                 }
             };
 
+            let (kv_prefix, prefix_reused) = match prefix {
+                Some((id, hit)) => (Some(id), hit),
+                None => (None, false),
+            };
             trace.push(TraceEvent {
                 node: node.id.clone(),
                 kind: kind_tag,
                 token_ids,
                 output: output.clone(),
                 tool,
+                kv_prefix,
+                prefix_reused,
             });
             outputs.insert(node.id.clone(), output);
 
@@ -224,12 +300,14 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
         }
     }
 
+    /// Returns [`LlmStepOutput`].
     fn run_llm_step(
         &mut self,
         node: &AwNode,
         schema_artifact: &str,
         prompt: &str,
-    ) -> Result<(String, Vec<u32>), AwError> {
+        kv_prefix: Option<&str>,
+    ) -> Result<LlmStepOutput, AwError> {
         let sa = self
             .doc
             .artifact(schema_artifact)
@@ -246,6 +324,24 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
         let schema_json = artifact.ir.to_json_schema();
         let mut provider = artifact.provider(self.vocab).map_err(AwError::Tokenizer)?;
         self.generator.begin_step(prompt, &schema_json)?;
+
+        // KV-prefix accounting: v0 binds prefix content to the prompt
+        // text (FNV-1a). Same id + different content = StalePrefix.
+        let prefix_use = match kv_prefix {
+            Some(pid) => {
+                let h = fnv1a64(prompt.as_bytes());
+                let hit = if let Some(shared) = &self.shared_prefix_cache {
+                    let mut g = shared
+                        .lock()
+                        .map_err(|_| AwError::Generator("prefix cache poisoned".into()))?;
+                    g.record(pid, h)?
+                } else {
+                    self.prefix_cache.record(pid, h)?
+                };
+                Some((pid.to_string(), hit))
+            }
+            None => None,
+        };
 
         // Feed the prompt as context — unconstrained prefix. The schema
         // FSM starts fresh; prompt tokens are not part of the document.
@@ -270,7 +366,7 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
         // when BPE merges span token boundaries.
         let produced = self.vocab.decode(&ids_out);
         let _ = node;
-        Ok((produced, ids_out))
+        Ok((produced, ids_out, prefix_use))
     }
 }
 
@@ -379,5 +475,70 @@ mod tests {
         let gen_out = &res.trace[0].output;
         let v: serde_json::Value = serde_json::from_str(gen_out).unwrap();
         assert!(v.get("x").is_some());
+    }
+
+    /// Two llm_steps sharing a kv_prefix id must present identical
+    /// prompts (parse-time PrefixConflict otherwise).
+    fn two_step_doc(prompt_a: &str, prompt_b: &str) -> String {
+        let air = air_value(
+            r#"{"type":"object","properties":{"x":{"type":"integer"}},"required":["x"]}"#,
+        );
+        let h = hash_artifact(&air);
+        let pfx_hash = format!("fnv1a:{:016x}", fnv1a64(prompt_a.as_bytes()));
+        format!(
+            r#"{{"awir_version":"0.1","workflow_id":"t","version":"0.1.0",
+            "kv_prefixes":[{{"id":"p1","hash":"{pfx_hash}"}}],
+            "schema_artifacts":[{{"id":"sa1","sha256":"{h}","artifact":{}}}],
+            "nodes":[
+              {{"id":"g1","type":"llm_step","schema_artifact":"sa1","prompt":"{prompt_a}","kv_prefix":"p1"}},
+              {{"id":"g2","type":"llm_step","schema_artifact":"sa1","prompt":"{prompt_b}","kv_prefix":"p1"}},
+              {{"id":"call","type":"tool_call","tool":"lookup","input_from":"g2"}},
+              {{"id":"end","type":"terminate","output_from":"call"}}
+            ],
+            "edges":[
+              {{"from":"g1","to":"g2"}},
+              {{"from":"g2","to":"call"}},
+              {{"from":"call","to":"end"}}
+            ]}}"#,
+            serde_json::to_string(&air).unwrap()
+        )
+    }
+
+    #[test]
+    fn shared_kv_prefix_second_step_is_hit() {
+        let doc = parse_awir(&two_step_doc("same prompt", "same prompt")).unwrap();
+        let mut ex = Executor::new(&doc, TOY, Box::new(FirstAllowed), Box::new(EchoTools));
+        let res = ex.run().unwrap();
+        assert_eq!(res.trace[0].kv_prefix.as_deref(), Some("p1"));
+        assert!(!res.trace[0].prefix_reused);
+        assert!(res.trace[1].prefix_reused);
+    }
+
+    #[test]
+    fn divergent_prompts_under_one_prefix_are_rejected() {
+        let err = parse_awir(&two_step_doc("prompt a", "prompt b")).unwrap_err();
+        assert!(matches!(err, AwError::PrefixConflict { .. }));
+    }
+
+    #[test]
+    fn shared_cache_flags_stale_prefix_across_runs() {
+        // Two different workflow docs claim the same prefix id with
+        // different content — legal individually, conflicting under a
+        // shared cross-turn cache.
+        let cache = Arc::new(Mutex::new(PrefixCache::default()));
+        let doc_a = parse_awir(&two_step_doc("turn one", "turn one")).unwrap();
+        let doc_b = parse_awir(&two_step_doc("turn two", "turn two")).unwrap();
+        // Doc B has a different prompt → different content hash under
+        // the same prefix id. Build a single-step variant of B so its
+        // own nodes don't conflict: reuse two_step_doc but prompts are
+        // identical within B, so parse passes; the cross-doc divergence
+        // is what the shared cache must catch.
+        let mut ex_a = Executor::new(&doc_a, TOY, Box::new(FirstAllowed), Box::new(EchoTools))
+            .with_prefix_cache(cache.clone());
+        ex_a.run().unwrap();
+        let mut ex_b = Executor::new(&doc_b, TOY, Box::new(FirstAllowed), Box::new(EchoTools))
+            .with_prefix_cache(cache.clone());
+        // B's g1 prompt differs from A's → StalePrefix on first step.
+        assert!(matches!(ex_b.run(), Err(AwError::StalePrefix { .. })));
     }
 }
