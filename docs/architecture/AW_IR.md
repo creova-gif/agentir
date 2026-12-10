@@ -139,6 +139,20 @@ Decode fidelity note: executor output text uses joint BPE decode
 (`Vocab::decode`), not per-token concatenation — merges spanning token
 boundaries (e.g. absorbed spaces) decode correctly.
 
+Provider notes (measured against Ollama qwen3.5, 2026-12-10):
+- **Reasoning models burn `max_tokens` thinking before content.** A
+  `finish_reason: length` response yields empty `message.content` —
+  the adapter fails honestly (`provider returned empty content`),
+  never a silent pass. Budget step tokens generously for thinking
+  models, or prefer non-thinking models for structured steps.
+- The harness sends a structured-output system prompt plus the step
+  prompt — provider "guidance" is instruction-level. The mask check
+  verifies what the model actually emitted regardless of what the
+  provider was asked to do; that is the verification claim.
+- Verified e2e: `response_format=json_schema` and `none` both produced
+  schema-conforming tool calls; every emitted token re-encoded and
+  mask-checked, `finish()` accepted (moat-A evidence).
+
 ## Execution evidence (`meta.executions`, `agentir-exec/0.1`)
 
 A run can append an evidence record to the document's `meta.executions`

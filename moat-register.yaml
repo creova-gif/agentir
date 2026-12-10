@@ -35,6 +35,7 @@ moats:
       - "awir run examples/support-triage.awir --replay: draft->route->done OK"
       - "invalid scripted tool name rejected at token 7 (MASKED)"
       - "awir run --model vs mock /chat/completions: conforming OK; schema-violating output rejected (MASKED)"
+      - "REAL PROVIDER: qwen3.5 via Ollama /v1 + response_format=json_schema — 30 tokens emitted, all mask-verified, finish() accepted, evidence record appended (2026-12-10)"
       - "PrefixConflict at load + StalePrefix across shared-cache runs (unit tests)"
     research_dependencies: [KV-prefix reuse across turns, speculative decoding interplay]
     code_locations: ["crates/agentir-core/src/{schema,machine,table,mask,artifact,awir,awexec}.rs"]
@@ -43,9 +44,9 @@ moats:
     evaluation_methodology: conformance rate vs unconstrained baseline; retry/token-cost delta
     benchmark_baseline: none yet — needs XGrammar/outlines comparison harness
     acceptance_threshold: "M3: published benchmark, pinned env, committed results, re-run script"
-    latest_verified_result: "e2e AW-IR run passes; 0 fabricated-claim violations"
+    latest_verified_result: "e2e AW-IR run passes; real-provider smoke (Ollama qwen3.5) conformant; 0 fabricated-claim violations"
     remaining_risks: [branch/parallel exec unsupported, generate-then-verify is weaker than decode-time constraint on unguided endpoints]
-    next_milestone: real-provider smoke test (vLLM/SGLang guided decoding) + runtime-plugin placement
+    next_milestone: runtime-plugin placement — decode-time constraint inside a serving stack (vLLM/SGLang logits hook) vs client-side verify
 
   - id: moat-B-proprietary-resources
     category: proprietary_resources
