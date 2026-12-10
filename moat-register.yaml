@@ -60,11 +60,15 @@ moats:
       - AW-IR v0 document format with schema_artifacts + KV-prefix annotations
       - artifact hashing (fnv1a recorded in doc; sha256 for artifacts)
       - examples/support-triage.awir reference workflow
+      - benchmarks/workflows/ corpus: 3 synthetic docs (nested, kv-prefix, enum)
+        + deterministic regen script + replays
+      - agentir.hash_artifact Python binding for corpus/importer tooling
     implementation_status: prototype
     maturity: M2
     evidence:
       - "docs/architecture/AW_IR.md"
       - "examples/support-triage.awir validates via `agentir awir validate`"
+      - "benchmarks/workflows/: invoice-audit + order-lookup replay-verified (63/20 tokens mask-checked); kv-handoff validated; MANIFEST.md documents provenance + standalone-space-marker decode finding (2026-12-10)"
     research_dependencies: [cross-framework importers (LangGraph/CrewAI/AutoGen -> AW-IR)]
     code_locations: [crates/agentir-core/src/awir.rs, docs/architecture/AW_IR.md]
     ip_implications: format spec + canonicalization (canon.rs) are copyrightable; dataset rights TBD
@@ -72,9 +76,9 @@ moats:
     evaluation_methodology: import fidelity tests per framework
     benchmark_baseline: none yet
     acceptance_threshold: "M3: >=2 framework importers round-trip losslessly"
-    latest_verified_result: "raw source_framework fallback path works with warning"
+    latest_verified_result: "first corpus committed + replay-verified (2026-12-10)"
     remaining_risks: [format is v0, pre-freeze; no external adopters]
-    next_milestone: moat-register.yaml itself + first benchmark dataset
+    next_milestone: first framework importer (LangGraph -> AW-IR round-trip) + design-partner workflow capture
 
   - id: moat-C-switching-costs
     category: switching_costs

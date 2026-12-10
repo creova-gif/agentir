@@ -17,3 +17,4 @@ crate-type = ["cdylib"]
 [dependencies]
 agentir-core = { path = "../agentir-core" }
 pyo3 = { workspace = true, features = ["extension-module", "abi3-py310"] }
+serde_json.workspace = true

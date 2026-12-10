@@ -151,6 +151,18 @@ fn compile_artifact(schema_json: &str, air_path: &str) -> PyResult<()> {
         .map_err(|e| pyo3::exceptions::PyOSError::new_err(format!("write {air_path}: {e}")))
 }
 
+/// Hash a serialized `.air` artifact JSON — the `sha256` field
+/// writers attach to AW-IR `schema_artifacts` entries (same
+/// `hash_artifact` convention the Rust CLI uses; non-cryptographic
+/// integrity/lineage hash, not a signature).
+#[pyfunction]
+fn hash_artifact(artifact_json: &str) -> PyResult<String> {
+    let v: serde_json::Value = serde_json::from_str(artifact_json).map_err(|e| {
+        pyo3::exceptions::PyValueError::new_err(format!("artifact JSON parse: {e}"))
+    })?;
+    Ok(agentir_core::awir::hash_artifact(&v))
+}
+
 /// Open a `.air` artifact against a tokenizer.json → decode session.
 /// Raises TokenizerError if the artifact's vocab binding doesn't match.
 #[pyfunction]
@@ -166,6 +178,7 @@ fn agentir(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<MaskSession>()?;
     m.add_function(wrap_pyfunction!(compile, m)?)?;
     m.add_function(wrap_pyfunction!(compile_artifact, m)?)?;
+    m.add_function(wrap_pyfunction!(hash_artifact, m)?)?;
     m.add_function(wrap_pyfunction!(session_from_artifact, m)?)?;
     m.add("SchemaError", m.py().get_type::<SchemaError>())?;
     m.add("TokenizerError", m.py().get_type::<TokenizerError>())?;

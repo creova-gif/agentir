@@ -1,0 +1,91 @@
+{
+  "awir_version": "0.1",
+  "edges": [
+    {
+      "from": "lookup",
+      "to": "fetch"
+    },
+    {
+      "from": "fetch",
+      "to": "done"
+    }
+  ],
+  "meta": {
+    "provenance": "synthetic hand-authored corpus (no PII)",
+    "purpose": "enum+integer constrained schema; single llm_step replay-safe workflow"
+  },
+  "nodes": [
+    {
+      "id": "lookup",
+      "prompt": "Produce the order lookup arguments.",
+      "schema_artifact": "order-args",
+      "type": "llm_step"
+    },
+    {
+      "id": "fetch",
+      "input_from": "lookup",
+      "tool": "orders_api",
+      "type": "tool_call"
+    },
+    {
+      "id": "done",
+      "output_from": "fetch",
+      "type": "terminate"
+    }
+  ],
+  "schema_artifacts": [
+    {
+      "artifact": {
+        "air_version": 1,
+        "dialect": "agentir-schema/0.1",
+        "ir": {
+          "fields": [
+            {
+              "name": "channel",
+              "required": true,
+              "ty": {
+                "kind": "enum",
+                "values": [
+                  {
+                    "type": "str",
+                    "value": "web"
+                  },
+                  {
+                    "type": "str",
+                    "value": "phone"
+                  },
+                  {
+                    "type": "str",
+                    "value": "email"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "order_id",
+              "required": true,
+              "ty": {
+                "kind": "string"
+              }
+            },
+            {
+              "name": "priority",
+              "required": true,
+              "ty": {
+                "kind": "integer"
+              }
+            }
+          ],
+          "kind": "object"
+        },
+        "mask_table": null,
+        "tokenizer": null
+      },
+      "id": "order-args",
+      "sha256": "1ba1ebe95b3890dd"
+    }
+  ],
+  "source_framework": "raw",
+  "version": "0.1.0",
+  "workflow_id": "order-lookup"
+}
