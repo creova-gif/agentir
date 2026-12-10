@@ -164,8 +164,9 @@ vs `"1"` divergence, enum string prefixes.
   walk-policy hit rate is now 100% (1,536/1,536, zero live computes).
 - `compute_mask` fallback cost remains O(vocab) per uncovered state —
   Arc-shared IR children + borrow-based admissibility + rayon
-  parallel scan (≥4,096-token vocabs) bound it to ~tens of ms on a
-  32k vocab; further reduction is the residual engineering item.
+  parallel scan (≥4,096-token vocabs) measured p50 52µs / p95 252µs
+  on a 32k vocab (RESULTS.md 2026-12-10); scaling at 128k+ vocabs is
+  the residual engineering item.
 - Multi-byte UTF-8 split across token boundary: cursor is byte-level so
   it's handled, but `HfVocab` per-token decode has the known v0
   limitation (documented in tokenizer.rs).

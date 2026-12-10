@@ -108,11 +108,12 @@ trajectory artifact shared by both engines).
 
 **Remaining honest gaps:**
 - `compute_mask` fallback is still O(vocab × simulate) per uncovered
-  state — now bounded to ~tens of ms on a 32k vocab (Arc-shared IR
-  children killed the per-token deep clone; rayon parallelizes the
-  scan on vocabs ≥4,096; `pending_ok` admissibility is borrow-based).
-  Uncovered states should be rare: the decoded-prefix quotient made
-  escaped-string states enumerable.
+  state, but measured at **p50 52µs / p95 252µs on the 32k vocab**
+  (live-compile path, no table — every step pays a full compute).
+  Arc-shared IR children killed the per-token deep clone; rayon
+  parallelizes the scan on vocabs ≥4,096; `pending_ok` admissibility
+  is borrow-based. Uncovered states should be rare: the
+  decoded-prefix quotient made escaped-string states enumerable.
 - Table compile cost: 971 states for this schema+vocab (one-time,
   `--mask-table-budget 50000`, ~7.8 MB artifact).
 - Session open ≈ 0.2–1.1 s (artifact + tokenizer load) vs xgrammar
