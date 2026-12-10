@@ -309,10 +309,7 @@ impl Artifact {
                 repr.dialect
             )));
         }
-        let mask_table = repr
-            .mask_table
-            .map(|v| table_from_json(&v))
-            .transpose()?;
+        let mask_table = repr.mask_table.map(|v| table_from_json(&v)).transpose()?;
         Ok(Self {
             ir: value_to_node(&repr.ir, 0)?,
             dialect: repr.dialect,
@@ -343,11 +340,7 @@ impl Artifact {
                     actual: format!("vocab#{}", vocab.len()),
                 });
             }
-            return Ok(MaskProvider::with_table(
-                &self.ir,
-                vocab,
-                table_index(t),
-            ));
+            return Ok(MaskProvider::with_table(&self.ir, vocab, table_index(t)));
         }
         Ok(MaskProvider::new(&self.ir, vocab))
     }
@@ -423,9 +416,10 @@ mod tests {
     fn corrupt_mask_table_rejected() {
         let (a, _) = Artifact::compile_with_table(SCHEMA, &TinyVocab, 8).unwrap();
         let mut v: Value = serde_json::from_slice(&a.to_bytes().unwrap()).unwrap();
-        v.as_object_mut()
-            .unwrap()
-            .insert("mask_table".into(), json!({"encoding":"bogus","entries":[]}));
+        v.as_object_mut().unwrap().insert(
+            "mask_table".into(),
+            json!({"encoding":"bogus","entries":[]}),
+        );
         let bytes = serde_json::to_vec(&v).unwrap();
         assert!(matches!(
             Artifact::from_bytes(&bytes),

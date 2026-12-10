@@ -85,11 +85,7 @@ pub trait Generator {
     /// artifact was compiled from ([`crate::ir::Node::to_json_schema`]).
     /// Generators that call remote models use this hook to issue the
     /// request; token-at-a-time generators can ignore it.
-    fn begin_step(
-        &mut self,
-        _prompt: &str,
-        _schema: &serde_json::Value,
-    ) -> Result<(), AwError> {
+    fn begin_step(&mut self, _prompt: &str, _schema: &serde_json::Value) -> Result<(), AwError> {
         Ok(())
     }
 
@@ -352,12 +348,10 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
             if provider.is_complete() {
                 break;
             }
-            let allowed: Vec<u32> = provider
-                .mask()
-                .iter_allowed()
-                .map(|i| i as u32)
-                .collect();
-            let Some(id) = self.generator.pick(&allowed)? else { break };
+            let allowed: Vec<u32> = provider.mask().iter_allowed().map(|i| i as u32).collect();
+            let Some(id) = self.generator.pick(&allowed)? else {
+                break;
+            };
             provider.feed_ids(&[id])?;
             ids_out.push(id);
         }

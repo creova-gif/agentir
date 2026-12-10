@@ -32,8 +32,11 @@ python3 -m maturin build --release
 pip install target/wheels/agentir-*.whl
 ```
 
-> `agentir` is not on PyPI yet — install from source as above. A
-> `pip install agentir` release is planned once the API stabilizes.
+> `agentir` is not on PyPI yet. Once a `v*` tag is pushed, GitHub
+> Releases carry prebuilt CLI binaries (macOS/Linux/Windows) and an
+> abi3 wheel (`cp310-abi3`, Python ≥3.10, all platforms) — see
+> `.github/workflows/release.yml`. Until then, install from source
+> as above.
 
 Runnable examples live in [`examples/`](examples/) — sample schemas and
 a Python walkthrough (`python examples/quickstart.py schema.json tokenizer.json`).

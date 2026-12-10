@@ -125,7 +125,11 @@ pub fn compile_table(
 
 /// Lookup index for runtime: canonical key → mask.
 pub fn table_index(table: &MaskTable) -> HashMap<u64, Mask> {
-    table.entries.iter().map(|e| (e.key, e.mask.clone())).collect()
+    table
+        .entries
+        .iter()
+        .map(|e| (e.key, e.mask.clone()))
+        .collect()
 }
 
 // ----- Artifact encoding (`mask_table` wire format) -----
@@ -204,7 +208,9 @@ pub fn table_from_json(v: &Value) -> Result<MaskTable, ArtifactError> {
     let mut entries = Vec::with_capacity(entries_v.len());
     let mut seen = HashSet::new();
     for e in entries_v {
-        let eo = e.as_object().ok_or_else(|| bad("entry must be an object"))?;
+        let eo = e
+            .as_object()
+            .ok_or_else(|| bad("entry must be an object"))?;
         let fp = eo
             .get("fp")
             .and_then(Value::as_u64)
@@ -249,11 +255,9 @@ mod tests {
             10
         }
         fn text(&self, id: usize) -> Option<&str> {
-            [
-                "{", "}", "[", "]", ",", ":", "\"", "\"a\"", "\"b\"", "1",
-            ]
-            .get(id)
-            .copied()
+            ["{", "}", "[", "]", ",", ":", "\"", "\"a\"", "\"b\"", "1"]
+                .get(id)
+                .copied()
         }
     }
 
@@ -268,7 +272,11 @@ mod tests {
         );
         let t = compile_table(&n, &ToyVocab, 100).unwrap();
         assert!(!t.budget_exceeded);
-        assert!(t.explored > 3, "expected several states, got {}", t.explored);
+        assert!(
+            t.explored > 3,
+            "expected several states, got {}",
+            t.explored
+        );
         // Start state must allow `{`.
         let start = t.entries.iter().find(|e| {
             // find entry whose mask allows "{" (id 0) and "\"" pieces

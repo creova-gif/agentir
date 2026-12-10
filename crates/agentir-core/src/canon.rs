@@ -310,7 +310,11 @@ mod tests {
         lx3.feed(b"12").unwrap();
         let (m3, _) = at_int();
         // "1" and "12" are both ordinary AnyInt prefixes → same class.
-        assert_eq!(k1, canonical_key(&m3, &lx3), "AnyInt prefixes must collapse");
+        assert_eq!(
+            k1,
+            canonical_key(&m3, &lx3),
+            "AnyInt prefixes must collapse"
+        );
     }
 
     #[test]

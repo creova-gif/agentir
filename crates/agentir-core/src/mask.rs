@@ -35,9 +35,7 @@ pub trait Vocab: Send + Sync {
     /// boundaries (e.g. a space absorbed into a merge) — tokenizers
     /// with joint decoding should override this.
     fn decode(&self, ids: &[u32]) -> String {
-        ids.iter()
-            .filter_map(|&i| self.text(i as usize))
-            .collect()
+        ids.iter().filter_map(|&i| self.text(i as usize)).collect()
     }
     /// Provided for clippy::len_without_is_empty.
     fn is_empty(&self) -> bool {
@@ -141,11 +139,7 @@ impl MaskProvider {
     /// Provider with a precomputed mask table (from a `.air` artifact).
     /// Table entries are consulted by canonical state key before the
     /// live computation path — same masks, O(1) instead of O(vocab).
-    pub fn with_table(
-        root: &Node,
-        vocab: impl Vocab + 'static,
-        table: HashMap<u64, Mask>,
-    ) -> Self {
+    pub fn with_table(root: &Node, vocab: impl Vocab + 'static, table: HashMap<u64, Mask>) -> Self {
         let mut p = Self::new(root, vocab);
         p.table = table;
         p
@@ -258,11 +252,7 @@ pub(crate) fn compute_mask(vocab: &dyn Vocab, machine: &Machine, lexer: &Lexer) 
 
 /// Would feeding `text` keep the document viable? On success returns
 /// the advanced (machine, lexer) pair — used by mask-table enumeration.
-pub(crate) fn advance(
-    machine: &Machine,
-    lexer: &Lexer,
-    text: &str,
-) -> Option<(Machine, Lexer)> {
+pub(crate) fn advance(machine: &Machine, lexer: &Lexer, text: &str) -> Option<(Machine, Lexer)> {
     let mut lx = lexer.clone();
     let mut m = machine.clone();
     let lexemes = lx.feed(text.as_bytes()).ok()?;

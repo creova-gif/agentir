@@ -169,7 +169,12 @@ fn main() {
             output,
             tokenizer,
             mask_table_budget,
-        }) => compile(&schema, output.as_deref(), tokenizer.as_deref(), mask_table_budget),
+        }) => compile(
+            &schema,
+            output.as_deref(),
+            tokenizer.as_deref(),
+            mask_table_budget,
+        ),
         Some(Command::Validate { schema, json }) => validate(&schema, json),
         Some(Command::Inspect { artifact }) => inspect(&artifact),
         Some(Command::Explain {
@@ -242,12 +247,7 @@ fn doctor(tokenizer: Option<&str>, artifact: Option<&str>) {
     }
 }
 
-fn compile(
-    schema: &str,
-    output: Option<&str>,
-    tokenizer: Option<&str>,
-    mask_table_budget: usize,
-) {
+fn compile(schema: &str, output: Option<&str>, tokenizer: Option<&str>, mask_table_budget: usize) {
     let src = match std::fs::read_to_string(schema) {
         Ok(s) => s,
         Err(e) => {
@@ -618,7 +618,10 @@ fn explain(artifact_path: &str, token: Option<usize>, tokenizer: Option<&str>) {
         }
         Some(id) => {
             let allowed = provider.mask().iter_allowed().any(|i| i == id);
-            println!("token {id}: {} at document start", if allowed { "ALLOWED" } else { "BLOCKED" });
+            println!(
+                "token {id}: {} at document start",
+                if allowed { "ALLOWED" } else { "BLOCKED" }
+            );
             println!("note: per-position reasons land with the mask debugger (Phase 4)");
         }
     }
@@ -637,7 +640,9 @@ impl agentir_core::Generator for FirstAllowedGen {
     fn pick(&mut self, allowed: &[u32]) -> Result<Option<u32>, agentir_core::AwError> {
         let mut best: Option<(u8, usize, u32)> = None;
         for &id in allowed {
-            let Some(t) = self.vocab.text(id as usize) else { continue };
+            let Some(t) = self.vocab.text(id as usize) else {
+                continue;
+            };
             // Skip whitespace, escapes (`\` opens a pending escape lexeme),
             // and non-ASCII (multi-byte splits can false-reject) — the
             // demo generator must never strand the lexer mid-lexeme.
@@ -741,7 +746,12 @@ fn awir_validate(file: &str, json_out: bool) {
                 println!("agentir awir validate: OK");
                 println!("  workflow:   {} v{}", doc.workflow_id, doc.version);
                 println!("  framework:  {}", doc.source_framework);
-                println!("  nodes:      {} ({} llm, {} tool)", doc.nodes.len(), llm, tools);
+                println!(
+                    "  nodes:      {} ({} llm, {} tool)",
+                    doc.nodes.len(),
+                    llm,
+                    tools
+                );
                 println!(
                     "  artifacts:  {} schema_artifacts, {} kv_prefixes",
                     doc.schema_artifacts.len(),
@@ -754,7 +764,10 @@ fn awir_validate(file: &str, json_out: bool) {
         }
         Err(e) => {
             if json_out {
-                println!("{}", serde_json::json!({"valid": false, "error": e.to_string()}));
+                println!(
+                    "{}",
+                    serde_json::json!({"valid": false, "error": e.to_string()})
+                );
             } else {
                 eprintln!("agentir awir validate: {e}");
             }
@@ -1021,7 +1034,11 @@ fn awir_run(
             } else {
                 println!("agentir awir run: {}", doc.workflow_id);
                 for t in &res.trace {
-                    let tool = t.tool.as_deref().map(|s| format!(" tool={s}")).unwrap_or_default();
+                    let tool = t
+                        .tool
+                        .as_deref()
+                        .map(|s| format!(" tool={s}"))
+                        .unwrap_or_default();
                     let prefix = t
                         .kv_prefix
                         .as_deref()

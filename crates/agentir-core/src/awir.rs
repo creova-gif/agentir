@@ -195,9 +195,13 @@ enum RawNodeKind {
         args_schema_artifact: Option<String>,
         input_from: Option<String>,
     },
-    Branch { condition: String },
+    Branch {
+        condition: String,
+    },
     ParallelJoin,
-    Terminate { output_from: Option<String> },
+    Terminate {
+        output_from: Option<String>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -217,8 +221,7 @@ struct RawEdge {
 
 /// Parse and statically validate an `.awir` JSON document.
 pub fn parse_awir(source: &str) -> Result<AwDoc, AwError> {
-    let raw: RawDoc =
-        serde_json::from_str(source).map_err(|e| AwError::Parse(e.to_string()))?;
+    let raw: RawDoc = serde_json::from_str(source).map_err(|e| AwError::Parse(e.to_string()))?;
 
     let major = raw.awir_version.split('.').next().unwrap_or("");
     if major != "0" {
@@ -272,7 +275,10 @@ pub fn parse_awir(source: &str) -> Result<AwDoc, AwError> {
         .kv_prefixes
         .unwrap_or_default()
         .into_iter()
-        .map(|p| KvPrefix { id: p.id, hash: p.hash })
+        .map(|p| KvPrefix {
+            id: p.id,
+            hash: p.hash,
+        })
         .collect();
     let declared_prefixes: HashSet<&str> = kv_prefixes.iter().map(|p| p.id.as_str()).collect();
 
@@ -286,8 +292,10 @@ pub fn parse_awir(source: &str) -> Result<AwDoc, AwError> {
             air: a.artifact,
         })
         .collect();
-    let declared_artifacts: HashMap<&str, &SchemaArtifact> =
-        schema_artifacts.iter().map(|a| (a.id.as_str(), a)).collect();
+    let declared_artifacts: HashMap<&str, &SchemaArtifact> = schema_artifacts
+        .iter()
+        .map(|a| (a.id.as_str(), a))
+        .collect();
 
     // Reference resolution.
     for n in &nodes {
@@ -361,7 +369,9 @@ pub fn parse_awir(source: &str) -> Result<AwDoc, AwError> {
             } else {
                 &e.from
             };
-            return Err(AwError::IRInvalid(format!("edge references unknown node `{missing}`")));
+            return Err(AwError::IRInvalid(format!(
+                "edge references unknown node `{missing}`"
+            )));
         };
         let kind = match e.kind.as_deref() {
             None | Some("control") => EdgeKind::Control,
@@ -429,7 +439,10 @@ pub fn parse_awir(source: &str) -> Result<AwDoc, AwError> {
                 ..
             } = &n.kind
             {
-                by_prefix.entry(p.as_str()).or_default().push(prompt.as_str());
+                by_prefix
+                    .entry(p.as_str())
+                    .or_default()
+                    .push(prompt.as_str());
             }
         }
         for (pid, prompts) in &by_prefix {
@@ -591,8 +604,7 @@ mod tests {
 
     #[test]
     fn rejects_version_skew() {
-        let d = doc(r#"{"id":"a","type":"terminate"}"#, "")
-            .replace("\"0.1\"", "\"1.0\"");
+        let d = doc(r#"{"id":"a","type":"terminate"}"#, "").replace("\"0.1\"", "\"1.0\"");
         assert!(matches!(parse_awir(&d), Err(AwError::VersionSkew(_))));
     }
 
