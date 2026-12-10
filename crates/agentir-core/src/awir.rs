@@ -1,0 +1,579 @@
+//! AW-IR v0 — Agent Workflow IR artifact format (docs/architecture/AW_IR.md).
+//!
+//! Parse + static validation only; execution lives in `awexec`.
+//! Unknown/unsupported constructs are hard errors with node paths —
+//! never silent approximation (MASTER_PLAN §10).
+
+use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+
+/// Supported AW-IR format version. Loaders reject other majors.
+pub const AWIR_VERSION: &str = "0.1";
+
+/// Known `source_framework` values; anything else falls back to `raw`
+/// with a warning surfaced via [`AwDoc::framework_warnings`].
+pub const KNOWN_FRAMEWORKS: &[&str] = &["raw", "langchain", "llamaindex", "crewai", "autogen"];
+
+#[derive(Debug, thiserror::Error)]
+pub enum AwError {
+    #[error("unsupported awir_version `{0}` (this build supports 0.x)")]
+    VersionSkew(String),
+    #[error("malformed .awir document: {0}")]
+    Parse(String),
+    #[error("unsupported node type `{ty}` at {path}")]
+    IRUnsupported { ty: String, path: String },
+    #[error("control-flow cycle detected involving node `{0}`")]
+    IRCycle(String),
+    #[error("edge references unknown node `{0}`")]
+    IRInvalid(String),
+    #[error("duplicate node id `{0}`")]
+    DuplicateId(String),
+    #[error("node `{node}` references missing schema_artifact `{id}`")]
+    ArtifactMissing { node: String, id: String },
+    #[error("node `{node}` references missing kv_prefix `{id}`")]
+    PrefixInvalid { node: String, id: String },
+    #[error("schema_artifact `{id}` content hash mismatch (expected {expected}, got {got})")]
+    ArtifactCorrupt {
+        id: String,
+        expected: String,
+        got: String,
+    },
+    #[error("schema artifact `{id}` is not a valid .air document: {source}")]
+    ArtifactInvalid {
+        id: String,
+        #[source]
+        source: crate::ArtifactError,
+    },
+    #[error("schema compile failed for artifact `{id}`: {source}")]
+    SchemaCompile {
+        id: String,
+        #[source]
+        source: crate::SchemaError,
+    },
+    #[error("{0}")]
+    Decode(#[from] crate::DecodeError),
+    #[error("{0}")]
+    Tokenizer(#[from] crate::TokenizerError),
+    #[error("generator failure: {0}")]
+    Generator(String),
+    #[error("tool failure: {tool}: {reason}")]
+    Tool { tool: String, reason: String },
+}
+
+/// A parsed, statically-validated AW-IR document.
+#[derive(Debug)]
+pub struct AwDoc {
+    pub workflow_id: String,
+    pub version: String,
+    pub source_framework: String,
+    pub verification: String,
+    pub kv_prefixes: Vec<KvPrefix>,
+    pub schema_artifacts: Vec<SchemaArtifact>,
+    pub nodes: Vec<AwNode>,
+    pub edges: Vec<AwEdge>,
+    /// Non-fatal issues (e.g. unknown framework collapsed to `raw`).
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct KvPrefix {
+    pub id: String,
+    pub hash: String,
+}
+
+/// A compiled `.air` artifact embedded in the document, content-hashed.
+#[derive(Debug)]
+pub struct SchemaArtifact {
+    pub id: String,
+    /// Non-cryptographic content hash (DefaultHasher hex) — integrity,
+    /// not a signature. `None` = unhashed (accepted with warning).
+    pub content_hash: Option<u64>,
+    /// The `.air` JSON envelope, verbatim.
+    pub air: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EdgeKind {
+    Control,
+    Data,
+}
+
+#[derive(Debug)]
+pub struct AwEdge {
+    pub from: String,
+    pub to: String,
+    pub kind: EdgeKind,
+}
+
+#[derive(Debug)]
+pub enum AwNodeKind {
+    /// Constrained LLM generation step.
+    LlmStep {
+        schema_artifact: String,
+        prompt: String,
+        kv_prefix: Option<String>,
+    },
+    /// Deterministic tool invocation.
+    ToolCall {
+        tool: String,
+        args_schema_artifact: Option<String>,
+        input_from: Option<String>,
+    },
+    /// Conditional control flow (v0: parses, executor rejects).
+    Branch { condition: String },
+    /// Fan-out/fan-in (v0: parses, executor rejects).
+    ParallelJoin,
+    /// Workflow end; emits the final output.
+    Terminate { output_from: Option<String> },
+}
+
+#[derive(Debug)]
+pub struct AwNode {
+    pub id: String,
+    pub kind: AwNodeKind,
+}
+
+// ----- parsing -----
+
+#[derive(Deserialize)]
+struct RawDoc {
+    awir_version: String,
+    workflow_id: String,
+    version: String,
+    source_framework: Option<String>,
+    meta: Option<RawMeta>,
+    kv_prefixes: Option<Vec<RawKvPrefix>>,
+    schema_artifacts: Option<Vec<RawSchemaArtifact>>,
+    nodes: Vec<RawNode>,
+    edges: Option<Vec<RawEdge>>,
+}
+
+#[derive(Deserialize)]
+struct RawMeta {
+    verification: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawKvPrefix {
+    id: String,
+    hash: String,
+}
+
+#[derive(Deserialize)]
+struct RawSchemaArtifact {
+    id: String,
+    #[serde(rename = "sha256")]
+    hash: Option<String>,
+    artifact: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum RawNodeKind {
+    LlmStep {
+        schema_artifact: String,
+        prompt: String,
+        kv_prefix: Option<String>,
+    },
+    ToolCall {
+        tool: String,
+        args_schema_artifact: Option<String>,
+        input_from: Option<String>,
+    },
+    Branch { condition: String },
+    ParallelJoin,
+    Terminate { output_from: Option<String> },
+}
+
+#[derive(Deserialize)]
+struct RawNode {
+    id: String,
+    #[serde(flatten)]
+    kind: RawNodeKind,
+}
+
+#[derive(Deserialize)]
+struct RawEdge {
+    from: String,
+    to: String,
+    #[serde(default)]
+    kind: Option<String>,
+}
+
+/// Parse and statically validate an `.awir` JSON document.
+pub fn parse_awir(source: &str) -> Result<AwDoc, AwError> {
+    let raw: RawDoc =
+        serde_json::from_str(source).map_err(|e| AwError::Parse(e.to_string()))?;
+
+    let major = raw.awir_version.split('.').next().unwrap_or("");
+    if major != "0" {
+        return Err(AwError::VersionSkew(raw.awir_version));
+    }
+
+    let mut warnings = Vec::new();
+    let source_framework = raw.source_framework.unwrap_or_else(|| "raw".into());
+    let source_framework = if KNOWN_FRAMEWORKS.contains(&source_framework.as_str()) {
+        source_framework
+    } else {
+        warnings.push(format!(
+            "unknown source_framework `{source_framework}`; treating as `raw`"
+        ));
+        "raw".to_string()
+    };
+
+    let mut seen = HashSet::new();
+    let mut nodes = Vec::with_capacity(raw.nodes.len());
+    for n in raw.nodes {
+        if !seen.insert(n.id.clone()) {
+            return Err(AwError::DuplicateId(n.id));
+        }
+        let kind = match n.kind {
+            RawNodeKind::LlmStep {
+                schema_artifact,
+                prompt,
+                kv_prefix,
+            } => AwNodeKind::LlmStep {
+                schema_artifact,
+                prompt,
+                kv_prefix,
+            },
+            RawNodeKind::ToolCall {
+                tool,
+                args_schema_artifact,
+                input_from,
+            } => AwNodeKind::ToolCall {
+                tool,
+                args_schema_artifact,
+                input_from,
+            },
+            RawNodeKind::Branch { condition } => AwNodeKind::Branch { condition },
+            RawNodeKind::ParallelJoin => AwNodeKind::ParallelJoin,
+            RawNodeKind::Terminate { output_from } => AwNodeKind::Terminate { output_from },
+        };
+        nodes.push(AwNode { id: n.id, kind });
+    }
+
+    let kv_prefixes: Vec<KvPrefix> = raw
+        .kv_prefixes
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| KvPrefix { id: p.id, hash: p.hash })
+        .collect();
+    let declared_prefixes: HashSet<&str> = kv_prefixes.iter().map(|p| p.id.as_str()).collect();
+
+    let schema_artifacts: Vec<SchemaArtifact> = raw
+        .schema_artifacts
+        .unwrap_or_default()
+        .into_iter()
+        .map(|a| SchemaArtifact {
+            id: a.id,
+            content_hash: a.hash.as_deref().and_then(parse_hash_hex),
+            air: a.artifact,
+        })
+        .collect();
+    let declared_artifacts: HashMap<&str, &SchemaArtifact> =
+        schema_artifacts.iter().map(|a| (a.id.as_str(), a)).collect();
+
+    // Reference resolution.
+    for n in &nodes {
+        match &n.kind {
+            AwNodeKind::LlmStep {
+                schema_artifact,
+                kv_prefix,
+                ..
+            } => {
+                if !declared_artifacts.contains_key(schema_artifact.as_str()) {
+                    return Err(AwError::ArtifactMissing {
+                        node: n.id.clone(),
+                        id: schema_artifact.clone(),
+                    });
+                }
+                if let Some(p) = kv_prefix {
+                    if !declared_prefixes.contains(p.as_str()) {
+                        return Err(AwError::PrefixInvalid {
+                            node: n.id.clone(),
+                            id: p.clone(),
+                        });
+                    }
+                }
+            }
+            AwNodeKind::ToolCall {
+                args_schema_artifact,
+                input_from,
+                ..
+            } => {
+                if let Some(sa) = args_schema_artifact {
+                    if !declared_artifacts.contains_key(sa.as_str()) {
+                        return Err(AwError::ArtifactMissing {
+                            node: n.id.clone(),
+                            id: sa.clone(),
+                        });
+                    }
+                }
+                if let Some(src) = input_from {
+                    if !seen.contains(src.as_str()) {
+                        return Err(AwError::IRInvalid(format!(
+                            "node `{}` input_from unknown node `{src}`",
+                            n.id
+                        )));
+                    }
+                }
+            }
+            AwNodeKind::Terminate {
+                output_from: Some(src),
+            } if !seen.contains(src.as_str()) => {
+                return Err(AwError::IRInvalid(format!(
+                    "node `{}` output_from unknown node `{src}`",
+                    n.id
+                )));
+            }
+            _ => {}
+        }
+    }
+    // Edges: endpoints exist, kind valid.
+    let mut edges = Vec::new();
+    let mut control_pairs: Vec<(usize, usize)> = Vec::new();
+    let id_to_idx: HashMap<&str, usize> = nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.id.as_str(), i))
+        .collect();
+    for e in raw.edges.unwrap_or_default() {
+        let (Some(&fi), Some(&ti)) = (id_to_idx.get(e.from.as_str()), id_to_idx.get(e.to.as_str()))
+        else {
+            let missing = if id_to_idx.contains_key(e.from.as_str()) {
+                &e.to
+            } else {
+                &e.from
+            };
+            return Err(AwError::IRInvalid(format!("edge references unknown node `{missing}`")));
+        };
+        let kind = match e.kind.as_deref() {
+            None | Some("control") => EdgeKind::Control,
+            Some("data") => EdgeKind::Data,
+            Some(other) => {
+                return Err(AwError::IRUnsupported {
+                    ty: format!("edge kind `{other}`"),
+                    path: format!("{}->{}", e.from, e.to),
+                })
+            }
+        };
+        if kind == EdgeKind::Control {
+            control_pairs.push((fi, ti));
+        }
+        edges.push(AwEdge {
+            from: e.from,
+            to: e.to,
+            kind,
+        });
+    }
+
+    // Iterative DFS three-color cycle check on control edges.
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+    for (f, t) in control_pairs {
+        adj[f].push(t);
+    }
+    let mut state = vec![0u8; nodes.len()]; // 0=unvisited, 1=in-stack, 2=done
+    for start in 0..nodes.len() {
+        if state[start] != 0 {
+            continue;
+        }
+        let mut stack: Vec<(usize, usize)> = vec![(start, 0)];
+        state[start] = 1;
+        while let Some((node, idx)) = stack.last_mut() {
+            let node = *node;
+            if *idx < adj[node].len() {
+                let next = adj[node][*idx];
+                *idx += 1;
+                match state[next] {
+                    1 => return Err(AwError::IRCycle(nodes[next].id.clone())),
+                    2 => {}
+                    _ => {
+                        state[next] = 1;
+                        stack.push((next, 0));
+                    }
+                }
+            } else {
+                state[node] = 2;
+                stack.pop();
+            }
+        }
+    }
+
+    // Content-hash verification for hashed artifacts.
+    for sa in &schema_artifacts {
+        if let Some(expected) = sa.content_hash {
+            let got = content_hash(&sa.air);
+            if got != expected {
+                return Err(AwError::ArtifactCorrupt {
+                    id: sa.id.clone(),
+                    expected: format!("{expected:016x}"),
+                    got: format!("{got:016x}"),
+                });
+            }
+        }
+    }
+
+    Ok(AwDoc {
+        workflow_id: raw.workflow_id,
+        version: raw.version,
+        source_framework,
+        verification: raw
+            .meta
+            .and_then(|m| m.verification)
+            .unwrap_or_else(|| "tested".into()),
+        kv_prefixes,
+        schema_artifacts,
+        nodes,
+        edges,
+        warnings,
+    })
+}
+
+/// Non-cryptographic content hash over a JSON value's canonical
+/// serialization (serde_json maps are BTreeMap-ordered → deterministic).
+pub fn content_hash(value: &serde_json::Value) -> u64 {
+    let s = serde_json::to_string(value).unwrap_or_default();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.hash(&mut h);
+    h.finish()
+}
+
+fn parse_hash_hex(s: &str) -> Option<u64> {
+    u64::from_str_radix(s.trim_start_matches("0x"), 16).ok()
+}
+
+/// Hash a schema-artifact JSON value for writers (CLI `awir` tooling).
+pub fn hash_artifact(air: &serde_json::Value) -> String {
+    format!("{:016x}", content_hash(air))
+}
+
+/// Artifact lookup by id.
+impl AwDoc {
+    pub fn artifact(&self, id: &str) -> Option<&SchemaArtifact> {
+        self.schema_artifacts.iter().find(|a| a.id == id)
+    }
+    pub fn node(&self, id: &str) -> Option<&AwNode> {
+        self.nodes.iter().find(|n| n.id == id)
+    }
+    /// Control-edge successors of a node, in declaration order.
+    pub fn successors(&self, id: &str) -> Vec<&AwNode> {
+        self.edges
+            .iter()
+            .filter(|e| e.kind == EdgeKind::Control && e.from == id)
+            .filter_map(|e| self.node(&e.to))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc(nodes: &str, extra: &str) -> String {
+        format!(
+            r#"{{"awir_version":"0.1","workflow_id":"t","version":"0.1.0",
+            "nodes":[{nodes}]{extra}}}"#
+        )
+    }
+
+    fn air_stub() -> String {
+        // Minimal valid .air envelope shape is not required for parse
+        // validation — artifact bodies are opaque at this layer.
+        r#"{"air_version":"AIR1","dialect":"agentir-schema/0.1","ir":{"kind":"string"},"tokenizer":null,"mask_table":null}"#.into()
+    }
+
+    #[test]
+    fn parses_minimal_chain() {
+        let air = air_stub();
+        let d = doc(
+            &format!(
+                r#"{{"id":"a","type":"llm_step","schema_artifact":"sa1","prompt":"hi"}},
+                {{"id":"b","type":"terminate","output_from":"a"}}"#
+            ),
+            &format!(
+                r#","schema_artifacts":[{{"id":"sa1","artifact":{air}}}],
+                "edges":[{{"from":"a","to":"b"}}]"#
+            ),
+        );
+        let doc = parse_awir(&d).unwrap();
+        assert_eq!(doc.nodes.len(), 2);
+        assert_eq!(doc.successors("a")[0].id, "b");
+    }
+
+    #[test]
+    fn rejects_cycle() {
+        let air = air_stub();
+        let d = doc(
+            r#"{"id":"a","type":"terminate"},{"id":"b","type":"terminate"}"#,
+            &format!(
+                r#","schema_artifacts":[{{"id":"sa1","artifact":{air}}}],
+                "edges":[{{"from":"a","to":"b"}},{{"from":"b","to":"a"}}]"#
+            ),
+        );
+        assert!(matches!(parse_awir(&d), Err(AwError::IRCycle(_))));
+    }
+
+    #[test]
+    fn rejects_missing_artifact_ref() {
+        let d = doc(
+            r#"{"id":"a","type":"llm_step","schema_artifact":"nope","prompt":"x"}"#,
+            "",
+        );
+        assert!(matches!(
+            parse_awir(&d),
+            Err(AwError::ArtifactMissing { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_version_skew() {
+        let d = doc(r#"{"id":"a","type":"terminate"}"#, "")
+            .replace("\"0.1\"", "\"1.0\"");
+        assert!(matches!(parse_awir(&d), Err(AwError::VersionSkew(_))));
+    }
+
+    #[test]
+    fn unknown_framework_falls_back_with_warning() {
+        let air = air_stub();
+        let d = doc(
+            r#"{"id":"a","type":"terminate"}"#,
+            &format!(
+                r#","source_framework":"not-a-framework","schema_artifacts":[{{"id":"sa1","artifact":{air}}}]"#
+            ),
+        );
+        let doc = parse_awir(&d).unwrap();
+        assert_eq!(doc.source_framework, "raw");
+        assert_eq!(doc.warnings.len(), 1);
+    }
+
+    #[test]
+    fn hash_mismatch_detected() {
+        let air = air_stub();
+        let d = doc(
+            r#"{"id":"a","type":"terminate"}"#,
+            &format!(
+                r#","schema_artifacts":[{{"id":"sa1","sha256":"deadbeef","artifact":{air}}}]"#
+            ),
+        );
+        assert!(matches!(
+            parse_awir(&d),
+            Err(AwError::ArtifactCorrupt { .. })
+        ));
+    }
+
+    #[test]
+    fn hash_roundtrip() {
+        let v: serde_json::Value = serde_json::from_str(&air_stub()).unwrap();
+        let h = hash_artifact(&v);
+        let d = doc(
+            r#"{"id":"a","type":"terminate"}"#,
+            &format!(
+                r#","schema_artifacts":[{{"id":"sa1","sha256":"{h}","artifact":{}}}]"#,
+                serde_json::to_string(&v).unwrap()
+            ),
+        );
+        assert!(parse_awir(&d).is_ok());
+    }
+}

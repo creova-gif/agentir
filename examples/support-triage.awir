@@ -1,0 +1,106 @@
+{
+  "awir_version": "0.1",
+  "workflow_id": "support-triage",
+  "version": "0.1.0",
+  "source_framework": "raw",
+  "meta": {
+    "verification": "tested",
+    "compiled_at": "2026-12-08T00:00:00Z"
+  },
+  "kv_prefixes": [
+    {
+      "id": "triage-prefix",
+      "hash": "fnv1a:demo"
+    }
+  ],
+  "schema_artifacts": [
+    {
+      "id": "triage-args",
+      "artifact": {
+        "air_version": 1,
+        "dialect": "agentir-schema/0.1",
+        "ir": {
+          "fields": [
+            {
+              "name": "arguments",
+              "required": true,
+              "ty": {
+                "fields": [
+                  {
+                    "name": "limit",
+                    "required": false,
+                    "ty": {
+                      "kind": "integer"
+                    }
+                  },
+                  {
+                    "name": "query",
+                    "required": true,
+                    "ty": {
+                      "kind": "string"
+                    }
+                  }
+                ],
+                "kind": "object"
+              }
+            },
+            {
+              "name": "name",
+              "required": true,
+              "ty": {
+                "kind": "enum",
+                "values": [
+                  {
+                    "type": "str",
+                    "value": "search"
+                  },
+                  {
+                    "type": "str",
+                    "value": "get_weather"
+                  },
+                  {
+                    "type": "str",
+                    "value": "create_ticket"
+                  }
+                ]
+              }
+            }
+          ],
+          "kind": "object"
+        },
+        "tokenizer": null,
+        "mask_table": null
+      }
+    }
+  ],
+  "nodes": [
+    {
+      "id": "draft",
+      "type": "llm_step",
+      "schema_artifact": "triage-args",
+      "prompt": "Draft a support-ticket triage object.",
+      "kv_prefix": "triage-prefix"
+    },
+    {
+      "id": "route",
+      "type": "tool_call",
+      "tool": "route_ticket",
+      "input_from": "draft"
+    },
+    {
+      "id": "done",
+      "type": "terminate",
+      "output_from": "route"
+    }
+  ],
+  "edges": [
+    {
+      "from": "draft",
+      "to": "route"
+    },
+    {
+      "from": "route",
+      "to": "done"
+    }
+  ]
+}

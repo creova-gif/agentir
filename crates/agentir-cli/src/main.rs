@@ -84,6 +84,48 @@ enum Command {
         #[arg(long)]
         tokenizer: Option<String>,
     },
+    /// AW-IR workflow artifacts: validate or execute a .awir document.
+    Awir {
+        #[command(subcommand)]
+        cmd: AwirCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum AwirCmd {
+    /// Validate a .awir document: version, graph DAG-ness, reference
+    /// resolution, artifact content hashes. No execution.
+    Validate {
+        /// Path to a .awir document
+        file: String,
+        /// Emit machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Execute a .awir workflow with the reference executor.
+    ///
+    /// Generation uses a deterministic first-allowed-token policy (a
+    /// pipeline smoke test, NOT a model). Tools are mocked (echo).
+    /// Requires --tokenizer for the vocab the schema artifacts bind to.
+    Run {
+        /// Path to a .awir document
+        file: String,
+        /// tokenizer.json providing the vocab
+        #[arg(long)]
+        tokenizer: String,
+        /// Per-step token budget (default 512)
+        #[arg(long, default_value_t = 512)]
+        max_tokens: usize,
+        /// Replay mode: path to a JSON file with the text each llm_step
+        /// should produce (string, or array of strings per step). Every
+        /// replayed token is checked against the live mask — a conformance
+        /// check proving the artifact constrains correctly. NOT generation.
+        #[arg(long)]
+        replay: Option<String>,
+        /// Emit the execution trace as JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() {
@@ -116,6 +158,16 @@ fn main() {
             token,
             tokenizer,
         }) => explain(&artifact, token, tokenizer.as_deref()),
+        Some(Command::Awir { cmd }) => match cmd {
+            AwirCmd::Validate { file, json } => awir_validate(&file, json),
+            AwirCmd::Run {
+                file,
+                tokenizer,
+                max_tokens,
+                replay,
+                json,
+            } => awir_run(&file, &tokenizer, max_tokens, replay.as_deref(), json),
+        },
     }
 }
 
@@ -533,6 +585,267 @@ fn explain(artifact_path: &str, token: Option<usize>, tokenizer: Option<&str>) {
             let allowed = provider.mask().iter_allowed().any(|i| i == id);
             println!("token {id}: {} at document start", if allowed { "ALLOWED" } else { "BLOCKED" });
             println!("note: per-position reasons land with the mask debugger (Phase 4)");
+        }
+    }
+}
+
+// ----- AW-IR -----
+
+/// Deterministic demo generator: prefers closing lexemes (`"`, `}`, `]`)
+/// then shortest non-whitespace tokens, then lowest id — biased toward
+/// reaching accept states on real vocabs. This is a pipeline smoke test
+/// — NOT a model. A real runtime plugs in via the `Generator` trait.
+struct FirstAllowedGen {
+    vocab: &'static agentir_core::HfVocab,
+}
+impl agentir_core::Generator for FirstAllowedGen {
+    fn pick(&mut self, allowed: &[u32]) -> Result<Option<u32>, agentir_core::AwError> {
+        let mut best: Option<(u8, usize, u32)> = None;
+        for &id in allowed {
+            let Some(t) = self.vocab.text(id as usize) else { continue };
+            // Skip whitespace, escapes (`\` opens a pending escape lexeme),
+            // and non-ASCII (multi-byte splits can false-reject) — the
+            // demo generator must never strand the lexer mid-lexeme.
+            if t.trim().is_empty() || t.contains('\\') || !t.is_ascii() {
+                continue;
+            }
+            // `"` first: it is the only token guaranteed to close an
+            // open string (in-string states allow everything, so `]`/`}`
+            // there are content, not closers). `}`/`]` next for container
+            // ends; openers last so containers complete before nesting.
+            let rank = if t == "\"" {
+                0
+            } else if t == "}" {
+                1
+            } else if t == "]" {
+                2
+            } else if t.starts_with(['{', '[']) {
+                4
+            } else {
+                3
+            };
+            let key = (rank, t.len(), id);
+            if best.is_none_or(|b| key < b) {
+                best = Some(key);
+            }
+        }
+        Ok(best.map(|b| b.2).or_else(|| allowed.first().copied()))
+    }
+}
+
+/// Echo tool runner for `awir run` demos — NOT a real tool backend.
+struct EchoTools;
+impl agentir_core::ToolRunner for EchoTools {
+    fn call(&mut self, tool: &str, args_json: &str) -> Result<String, agentir_core::AwError> {
+        Ok(format!("{tool}({args_json})"))
+    }
+}
+
+/// Replay generator: emits a pre-encoded token sequence, verifying each
+/// id against the live allowed-mask. This is a conformance check — it
+/// proves the artifact admits exactly the intended document — not a
+/// generative model.
+struct ReplayGen {
+    ids: Vec<u32>,
+    pos: usize,
+}
+impl agentir_core::Generator for ReplayGen {
+    fn pick(&mut self, allowed: &[u32]) -> Result<Option<u32>, agentir_core::AwError> {
+        if self.pos >= self.ids.len() {
+            return Ok(None);
+        }
+        let id = self.ids[self.pos];
+        if !allowed.contains(&id) {
+            return Err(agentir_core::AwError::Generator(format!(
+                "replay token {id} is MASKED at step {} — the artifact rejects the scripted output",
+                self.pos
+            )));
+        }
+        self.pos += 1;
+        Ok(Some(id))
+    }
+}
+
+fn awir_validate(file: &str, json_out: bool) {
+    let src = match std::fs::read_to_string(file) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("agentir awir validate: cannot read {file}: {e}");
+            std::process::exit(2);
+        }
+    };
+    match agentir_core::parse_awir(&src) {
+        Ok(doc) => {
+            let llm = doc
+                .nodes
+                .iter()
+                .filter(|n| matches!(n.kind, agentir_core::AwNodeKind::LlmStep { .. }))
+                .count();
+            let tools = doc
+                .nodes
+                .iter()
+                .filter(|n| matches!(n.kind, agentir_core::AwNodeKind::ToolCall { .. }))
+                .count();
+            if json_out {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "valid": true,
+                        "workflow_id": doc.workflow_id,
+                        "version": doc.version,
+                        "source_framework": doc.source_framework,
+                        "verification": doc.verification,
+                        "nodes": doc.nodes.len(),
+                        "llm_steps": llm,
+                        "tool_calls": tools,
+                        "schema_artifacts": doc.schema_artifacts.len(),
+                        "warnings": doc.warnings,
+                    })
+                );
+            } else {
+                println!("agentir awir validate: OK");
+                println!("  workflow:   {} v{}", doc.workflow_id, doc.version);
+                println!("  framework:  {}", doc.source_framework);
+                println!("  nodes:      {} ({} llm, {} tool)", doc.nodes.len(), llm, tools);
+                println!(
+                    "  artifacts:  {} schema_artifacts, {} kv_prefixes",
+                    doc.schema_artifacts.len(),
+                    doc.kv_prefixes.len()
+                );
+                for w in &doc.warnings {
+                    println!("  warning:    {w}");
+                }
+            }
+        }
+        Err(e) => {
+            if json_out {
+                println!("{}", serde_json::json!({"valid": false, "error": e.to_string()}));
+            } else {
+                eprintln!("agentir awir validate: {e}");
+            }
+            std::process::exit(1);
+        }
+    }
+}
+
+fn awir_run(file: &str, tokenizer: &str, max_tokens: usize, replay: Option<&str>, json_out: bool) {
+    let src = match std::fs::read_to_string(file) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("agentir awir run: cannot read {file}: {e}");
+            std::process::exit(2);
+        }
+    };
+    let doc = match agentir_core::parse_awir(&src) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("agentir awir run: {e}");
+            std::process::exit(1);
+        }
+    };
+    let vocab = match agentir_core::HfVocab::from_file(tokenizer) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("agentir awir run: tokenizer load failed: {e}");
+            std::process::exit(2);
+        }
+    };
+    // MaskProvider boxes the vocab ('static) — leak once per process;
+    // a CLI run is single-shot so this is bounded and intentional.
+    let vocab: &'static agentir_core::HfVocab = Box::leak(Box::new(vocab));
+
+    let generator: Box<dyn agentir_core::Generator> = match replay {
+        Some(path) => {
+            let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
+                eprintln!("agentir awir run: cannot read replay file {path}: {e}");
+                std::process::exit(2);
+            });
+            // Replay file: a JSON string, or an array of strings (one per
+            // llm_step in execution order; last entry repeats).
+            let docs: Vec<String> = match serde_json::from_str::<serde_json::Value>(&text) {
+                Ok(serde_json::Value::Array(a)) => a
+                    .iter()
+                    .map(|v| v.as_str().unwrap_or_default().to_string())
+                    .collect(),
+                _ => vec![text.trim().to_string()],
+            };
+            if docs.is_empty() || docs.iter().all(|d| d.is_empty()) {
+                eprintln!("agentir awir run: replay file produced no documents");
+                std::process::exit(2);
+            }
+            // v0: replay covers a single llm_step (multi-step replay needs
+            // per-step id queues — Phase 2b).
+            let llm_steps = doc
+                .nodes
+                .iter()
+                .filter(|n| matches!(n.kind, agentir_core::AwNodeKind::LlmStep { .. }))
+                .count();
+            if llm_steps != 1 {
+                eprintln!(
+                    "agentir awir run: --replay supports workflows with exactly 1 llm_step (found {llm_steps}); multi-step replay lands in Phase 2b"
+                );
+                std::process::exit(2);
+            }
+            let ids = vocab.encode(&docs[0]).unwrap_or_else(|e| {
+                eprintln!("agentir awir run: replay encode failed: {e}");
+                std::process::exit(2);
+            });
+            eprintln!(
+                "agentir awir run: replay mode — {} tokens for llm_step, mask-checked",
+                ids.len()
+            );
+            Box::new(ReplayGen { ids, pos: 0 })
+        }
+        None => Box::new(FirstAllowedGen { vocab }),
+    };
+    let mut ex = agentir_core::Executor::new(&doc, vocab, generator, Box::new(EchoTools))
+        .with_max_step_tokens(max_tokens);
+
+    match ex.run() {
+        Ok(res) => {
+            if json_out {
+                let trace: Vec<serde_json::Value> = res
+                    .trace
+                    .iter()
+                    .map(|t| {
+                        serde_json::json!({
+                            "node": t.node, "kind": t.kind,
+                            "tokens": t.token_ids.len(), "output": t.output,
+                            "tool": t.tool,
+                        })
+                    })
+                    .collect();
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "workflow_id": doc.workflow_id,
+                        "output": res.output,
+                        "executed": res.executed,
+                        "trace": trace,
+                    })
+                );
+            } else {
+                println!("agentir awir run: {}", doc.workflow_id);
+                for t in &res.trace {
+                    let tool = t.tool.as_deref().map(|s| format!(" tool={s}")).unwrap_or_default();
+                    println!(
+                        "  {:<12} {:<10} tokens={:<4} out={}{tool}",
+                        t.node,
+                        t.kind,
+                        t.token_ids.len(),
+                        if t.output.len() > 60 {
+                            format!("{}…", &t.output[..60])
+                        } else {
+                            t.output.clone()
+                        }
+                    );
+                }
+                println!("  output: {}", res.output);
+            }
+        }
+        Err(e) => {
+            eprintln!("agentir awir run: {e}");
+            std::process::exit(1);
         }
     }
 }

@@ -1,0 +1,97 @@
+# AW-IR v0 — Agent Workflow IR artifact format
+
+Status: **v0 implemented** (parse + validate + reference executor).
+Provisional per `docs/product/MASTER_PLAN.md` §10; expected 2–3 breaking
+revisions before stabilization (MASTER_PLAN §17 risk table).
+
+AW-IR is the workflow-layer artifact: a portable, versioned description of
+an agent workload — LLM steps, tool calls, control flow, and the compiled
+`.air` schema artifacts that constrain each generative step. Single-schema
+`.air` artifacts remain the leaf format; AW-IR is the graph that composes
+them.
+
+## Envelope
+
+`.awir` files are JSON documents:
+
+```json
+{
+  "awir_version": "0.1",
+  "workflow_id": "support-triage",
+  "version": "0.1.0",
+  "source_framework": "raw",
+  "meta": {
+    "verification": "tested",
+    "compiled_at": "2026-12-08T00:00:00Z",
+    "tokenizer": "optional label"
+  },
+  "kv_prefixes": [{ "id": "p1", "hash": "fnv1a:..." }],
+  "schema_artifacts": [
+    { "id": "sa1", "sha256": "content-hash", "artifact": { "...": ".air JSON" } }
+  ],
+  "nodes": [ ... ],
+  "edges": [ ... ]
+}
+```
+
+- `awir_version` — semver, currently `"0.1"`. Loaders MUST reject unknown
+  major versions (`VersionSkew`).
+- `source_framework` — known enum (`raw`, `langchain`, `llamaindex`,
+  `crewai`, `autogen`) or `raw`; unknown strings compile to `raw` with a
+  warning, never a silent mis-parse (MASTER_PLAN §10).
+- `meta.verification` — `tested` | `verified` | `certified`. v0 emits only
+  `tested`; `verified` requires the Phase-3 harness; `certified` is
+  aspirational and treated as `tested` by loaders.
+- `sha256` fields carry a non-cryptographic content hash (DefaultHasher,
+  same primitive as `vocab_fingerprint`) — integrity check, not a
+  signature. Named `sha256` for forward-compat; v0 is honest that it is
+  not SHA-256.
+
+## Nodes
+
+| `type`         | Purpose                                            | Key fields |
+|----------------|----------------------------------------------------|------------|
+| `llm_step`     | Constrained generation step                        | `schema_artifact` (ref), `prompt`, `kv_prefix` (opt) |
+| `tool_call`    | Deterministic tool invocation                      | `tool`, `args_schema_artifact` (opt), `input_from` |
+| `branch`       | Conditional control flow                           | `condition`, `cases[]` |
+| `parallel_join`| Fan-out/fan-in                                     | `branches[]` |
+| `terminate`    | Workflow end; emits final output                   | `output_from` |
+
+v0 executor supports the **sequential chain** `llm_step → tool_call → … →
+terminate`. `branch` and `parallel_join` parse and validate but the
+executor rejects them with `IRUnsupported` — the format reserves them;
+the executor grows into them in Phase 2b.
+
+## Edges
+
+`{"from": "<node_id>", "to": "<node_id>", "kind": "control" | "data"}`.
+`control` edges form the execution DAG; `data` edges annotate value flow
+(`input_from`/`output_from` are sugar resolved to `data` edges at load).
+
+## Validation (compile/load time, never silent)
+
+| Check                          | Error              |
+|--------------------------------|--------------------|
+| `awir_version` major ≠ 0       | `VersionSkew`      |
+| Unknown node `type`            | `IRUnsupported`    |
+| Cycle in control edges         | `IRCycle`          |
+| Edge endpoint not in `nodes`   | `IRInvalid`        |
+| `schema_artifact`/`kv_prefix` ref missing | `ArtifactMissing` / `PrefixInvalid` |
+| Artifact content-hash mismatch | `ArtifactCorrupt`  |
+| Executor hits `branch`/`parallel_join` | `IRUnsupported` |
+| Prefix group diverges mid-chain| `StalePrefix` (runtime) |
+
+## Executor placement (Phase-2 decision A-1)
+
+Decision: **in-process reference executor** (`agentir_core::awexec`) for
+v0. Rationale: the Phase-2 gate requires one workload end-to-end via the
+artifact; runtime-plugin placement (vLLM/SGLang hooks) is Phase-4 scope and
+the runtime-control probe (`docs/research/runtime-control-probe.md`) shows
+both hooks exist but are unstable APIs. The executor is trait-seamed
+(`Generator`, `ToolRunner`) so a runtime plugin can supply real decoding
+later without format changes.
+
+KV-prefix reuse is annotated (`kv_prefixes[]` + node refs) and validated,
+but v0 does not yet perform cross-turn prefix reuse — that is the
+prototype half of the Phase-2 gate and lands with the first runtime
+integration.

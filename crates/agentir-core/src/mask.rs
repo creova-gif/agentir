@@ -36,6 +36,17 @@ pub trait Vocab: Send + Sync {
     }
 }
 
+/// Shared references are vocabs too — lets callers pass `&'static V`
+/// into APIs that box the vocab (`MaskProvider`, `Artifact::provider`).
+impl<V: Vocab + ?Sized> Vocab for &V {
+    fn len(&self) -> usize {
+        (**self).len()
+    }
+    fn text(&self, id: usize) -> Option<&str> {
+        (**self).text(id)
+    }
+}
+
 /// Bitmask over vocab ids. Bit `i` set = token `i` may be sampled.
 #[derive(Debug, Clone)]
 pub struct Mask {

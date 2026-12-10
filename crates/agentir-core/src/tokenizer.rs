@@ -12,6 +12,7 @@ use crate::mask::Vocab;
 /// Vocabulary backed by an HF `tokenizers` tokenizer.
 pub struct HfVocab {
     texts: Vec<Option<String>>,
+    tok: tokenizers::Tokenizer,
 }
 
 impl HfVocab {
@@ -50,7 +51,20 @@ impl HfVocab {
                 _ => texts.push(None),
             }
         }
-        Ok(Self { texts })
+        Ok(Self {
+            texts,
+            tok: tok.clone(),
+        })
+    }
+
+    /// Encode text to token ids (no special tokens added). Used by the
+    /// `awir run --replay` conformance path — the inverse of the decode
+    /// direction `Vocab::text` serves.
+    pub fn encode(&self, text: &str) -> Result<Vec<u32>, TokenizerError> {
+        self.tok
+            .encode(text, false)
+            .map(|e| e.get_ids().to_vec())
+            .map_err(|e| TokenizerError::Load(format!("encode failed: {e}")))
     }
 }
 

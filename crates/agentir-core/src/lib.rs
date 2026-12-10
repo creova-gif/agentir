@@ -8,6 +8,8 @@
 //! artifact/compiler/runtime contract (eng review D13, ADR-0001).
 
 pub mod artifact;
+pub mod awexec;
+pub mod awir;
 pub mod canon;
 pub mod error;
 pub mod ir;
@@ -19,6 +21,8 @@ pub mod table;
 pub mod tokenizer;
 
 pub use artifact::{vocab_fingerprint, Artifact, AIR_MAGIC, AIR_VERSION, SCHEMA_DIALECT};
+pub use awexec::{Executor, Generator, RunResult, ToolRunner, TraceEvent};
+pub use awir::{parse_awir, AwDoc, AwError, AwNode, AwNodeKind, EdgeKind, SchemaArtifact};
 pub use canon::canonical_key;
 pub use error::{ArtifactError, DecodeError, IrError, SchemaError, TokenizerError};
 pub use ir::{lower, Field, Node};
