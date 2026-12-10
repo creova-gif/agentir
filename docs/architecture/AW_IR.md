@@ -138,3 +138,55 @@ The `Generator` trait has three drivers today:
 Decode fidelity note: executor output text uses joint BPE decode
 (`Vocab::decode`), not per-token concatenation — merges spanning token
 boundaries (e.g. absorbed spaces) decode correctly.
+
+## Execution evidence (`meta.executions`, `agentir-exec/0.1`)
+
+A run can append an evidence record to the document's `meta.executions`
+array — the document accumulates its own conformance trail (moat-C:
+verified workflow history + artifact lineage). `agentir awir run
+--evidence-out OUT.awir` writes a copy of the source doc with the new
+record appended; the input file is never modified, and prior records
+survive verbatim (JSON-level merge).
+
+```json
+"meta": {
+  "executions": [{
+    "record": "agentir-exec/0.1",
+    "run_id": "optional caller string",
+    "recorded_at": "optional caller string (executor owns no clock)",
+    "workflow_id": "support-triage",
+    "workflow_version": "0.1.0",
+    "source_framework": "raw",
+    "doc_fingerprint": "16-hex — canonical workflow+graph hash",
+    "status": "conformant",
+    "executed": ["draft", "route", "done"],
+    "events": [{
+      "node": "draft", "kind": "llm_step",
+      "schema_artifact": "triage-args",
+      "artifact_hash": "16-hex or null (unhashed artifact)",
+      "tokens": 22, "output": "...", "output_hash": "fnv1a-64 hex",
+      "tool": null, "kv_prefix": "p1", "prefix_reused": true
+    }],
+    "output": "...",
+    "output_hash": "fnv1a-64 hex"
+  }]
+}
+```
+
+Semantics:
+
+- **Deterministic core.** `RunResult::evidence(doc, run_id,
+  recorded_at)` is a pure function of the doc + trace; identical runs
+  produce identical records except caller-supplied identity/time
+  fields. Hashes are fnv1a-64 / DefaultHasher — integrity and lineage,
+  not signatures (same convention as `sha256` fields).
+- **Evidence is data, not input.** Loaders tolerate `meta.executions`
+  without validation — records never influence execution. A doc with
+  50 accumulated records parses and runs identically.
+- **`status` is the verification claim.** v0 emits only `conformant`
+  for a mask-checked run that reached `terminate`; failed runs emit no
+  record (a future revision may record `failed` + reason).
+- **Lineage chain.** `doc_fingerprint` + per-event `artifact_hash`
+  bind the record to the exact workflow and artifacts that produced
+  it — an auditor can verify a record belongs to this document without
+  trusting the writer.

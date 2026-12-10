@@ -526,6 +526,26 @@ pub fn hash_artifact(air: &serde_json::Value) -> String {
     format!("{:016x}", content_hash(air))
 }
 
+/// Stable document fingerprint for execution-evidence records: hashes
+/// the canonical tuple of workflow identity + bound artifacts +
+/// graph structure — two byte-different serializations of the same
+/// workflow share a fingerprint. Non-cryptographic (integrity, not
+/// signatures); 16-hex-digit string like `hash_artifact`.
+pub fn doc_fingerprint(doc: &AwDoc) -> String {
+    let v = serde_json::json!({
+        "workflow_id": doc.workflow_id,
+        "version": doc.version,
+        "source_framework": doc.source_framework,
+        "artifacts": doc.schema_artifacts.iter().map(|a| serde_json::json!({
+            "id": a.id,
+            "content_hash": a.content_hash.map(|h| format!("{h:016x}")),
+        })).collect::<Vec<_>>(),
+        "nodes": doc.nodes.iter().map(|n| &n.id).collect::<Vec<_>>(),
+        "edges": doc.edges.iter().map(|e| format!("{}->{}:{:?}", e.from, e.to, e.kind)).collect::<Vec<_>>(),
+    });
+    format!("{:016x}", content_hash(&v))
+}
+
 /// Artifact lookup by id.
 impl AwDoc {
     pub fn artifact(&self, id: &str) -> Option<&SchemaArtifact> {

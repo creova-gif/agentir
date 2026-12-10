@@ -109,6 +109,71 @@ pub struct RunResult {
     pub executed: Vec<String>,
 }
 
+impl RunResult {
+    /// Execution-evidence record (`agentir-exec/0.1`) — the
+    /// conformance/lineage unit callers append to `meta.executions`
+    /// in the AW-IR document (spec: docs/architecture/AW_IR.md).
+    ///
+    /// Deterministic: identical runs produce identical records except
+    /// for the caller-supplied `run_id`/`recorded_at`. The executor
+    /// owns no I/O, so wall-clock identity is the caller's job.
+    /// Hashes are fnv1a-64 — integrity/lineage, not signatures.
+    pub fn evidence(
+        &self,
+        doc: &AwDoc,
+        run_id: Option<&str>,
+        recorded_at: Option<&str>,
+    ) -> serde_json::Value {
+        let artifact_hash = |id: &str| {
+            doc.artifact(id)
+                .and_then(|a| a.content_hash)
+                .map(|h| format!("{h:016x}"))
+        };
+        let events: Vec<serde_json::Value> = self
+            .trace
+            .iter()
+            .map(|t| {
+                let schema_artifact = doc.node(&t.node).and_then(|n| match &n.kind {
+                    AwNodeKind::LlmStep {
+                        schema_artifact, ..
+                    } => Some(schema_artifact.as_str()),
+                    AwNodeKind::ToolCall {
+                        args_schema_artifact: Some(id),
+                        ..
+                    } => Some(id.as_str()),
+                    _ => None,
+                });
+                serde_json::json!({
+                    "node": t.node,
+                    "kind": t.kind,
+                    "schema_artifact": schema_artifact,
+                    "artifact_hash": schema_artifact.and_then(artifact_hash),
+                    "tokens": t.token_ids.len(),
+                    "output": t.output,
+                    "output_hash": format!("{:016x}", fnv1a64(t.output.as_bytes())),
+                    "tool": t.tool,
+                    "kv_prefix": t.kv_prefix,
+                    "prefix_reused": t.prefix_reused,
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "record": "agentir-exec/0.1",
+            "run_id": run_id,
+            "recorded_at": recorded_at,
+            "workflow_id": doc.workflow_id,
+            "workflow_version": doc.version,
+            "source_framework": doc.source_framework,
+            "doc_fingerprint": crate::awir::doc_fingerprint(doc),
+            "status": "conformant",
+            "executed": self.executed,
+            "events": events,
+            "output": self.output,
+            "output_hash": format!("{:016x}", fnv1a64(self.output.as_bytes())),
+        })
+    }
+}
+
 /// `llm_step` output: produced text, emitted token ids, and the
 /// KV-prefix use record — `Some((prefix_id, was_cache_hit))` when the
 /// node declares a `kv_prefix`.
@@ -443,6 +508,55 @@ mod tests {
         assert_eq!(res.trace[0].kind, "llm_step");
         assert!(!res.trace[0].token_ids.is_empty());
         assert_eq!(res.trace[1].tool.as_deref(), Some("lookup"));
+    }
+
+    #[test]
+    fn evidence_record_is_deterministic_and_linked() {
+        let doc = parse_awir(&awir_doc()).unwrap();
+        let run = || {
+            Executor::new(&doc, TOY, Box::new(FirstAllowed), Box::new(EchoTools))
+                .run()
+                .unwrap()
+        };
+        let e1 = run().evidence(&doc, None, None);
+        let e2 = run().evidence(&doc, None, None);
+        assert_eq!(e1, e2, "same run must produce identical evidence");
+        assert_eq!(e1["record"], "agentir-exec/0.1");
+        assert_eq!(e1["status"], "conformant");
+        assert_eq!(e1["executed"], serde_json::json!(["gen", "call", "end"]));
+        // Lineage: doc fingerprint + per-event artifact hashes.
+        assert_eq!(
+            e1["doc_fingerprint"].as_str().unwrap(),
+            crate::awir::doc_fingerprint(&doc)
+        );
+        let gen = &e1["events"][0];
+        assert_eq!(gen["schema_artifact"], "sa1");
+        assert!(gen["artifact_hash"].is_string());
+        assert!(gen["output_hash"].is_string());
+        assert_eq!(
+            gen["output_hash"].as_str().unwrap(),
+            format!(
+                "{:016x}",
+                crate::awir::fnv1a64(gen["output"].as_str().unwrap().as_bytes())
+            )
+        );
+        // Caller-supplied fields surface; hashes stay identical.
+        let e3 = run().evidence(&doc, Some("run-7"), Some("1733"));
+        assert_eq!(e3["run_id"], "run-7");
+        assert_eq!(e3["doc_fingerprint"], e1["doc_fingerprint"]);
+    }
+
+    #[test]
+    fn meta_executions_parse_tolerantly() {
+        // Prior evidence records in the doc are data, not inputs —
+        // parse must neither reject nor mangle them.
+        let mut v: serde_json::Value = serde_json::from_str(&awir_doc()).unwrap();
+        v["meta"] = serde_json::json!({
+            "verification": "verified",
+            "executions": [{"record": "agentir-exec/0.1", "status": "conformant"}],
+        });
+        let doc = parse_awir(&v.to_string()).unwrap();
+        assert_eq!(doc.verification, "verified");
     }
 
     #[test]

@@ -141,6 +141,12 @@ enum AwirCmd {
         /// or `none` (plain chat completion)
         #[arg(long, default_value = "json_schema", value_parser = ["json_schema", "none"])]
         response_format: String,
+        /// Write a copy of the input document with the run's
+        /// `agentir-exec/0.1` evidence record appended to
+        /// `meta.executions` — the doc accumulates its conformance
+        /// trail (moat-C). The input file is never modified.
+        #[arg(long)]
+        evidence_out: Option<String>,
         /// Emit the execution trace as JSON
         #[arg(long)]
         json: bool,
@@ -193,6 +199,7 @@ fn main() {
                 endpoint,
                 api_key_env,
                 response_format,
+                evidence_out,
                 json,
             } => awir_run(
                 &file,
@@ -205,6 +212,7 @@ fn main() {
                     api_key_env: &api_key_env,
                     response_format: &response_format,
                 },
+                evidence_out.as_deref(),
                 json,
             ),
         },
@@ -896,6 +904,7 @@ fn awir_run(
     max_tokens: usize,
     replay: Option<&str>,
     provider: ProviderOpts<'_>,
+    evidence_out: Option<&str>,
     json_out: bool,
 ) {
     let src = match std::fs::read_to_string(file) {
@@ -1009,6 +1018,22 @@ fn awir_run(
 
     match ex.run() {
         Ok(res) => {
+            if let Some(out_path) = evidence_out {
+                let recorded_at = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let record = res.evidence(&doc, None, Some(&recorded_at.to_string()));
+                match write_evidence(&src, record, out_path) {
+                    Ok(n) => eprintln!(
+                        "agentir awir run: evidence — {n} execution record(s) appended → {out_path}"
+                    ),
+                    Err(e) => {
+                        eprintln!("agentir awir run: evidence write failed: {e}");
+                        std::process::exit(2);
+                    }
+                }
+            }
             if json_out {
                 let trace: Vec<serde_json::Value> = res
                     .trace
@@ -1071,4 +1096,35 @@ fn awir_run(
             std::process::exit(1);
         }
     }
+}
+
+/// Append an `agentir-exec` record to `meta.executions` of the source
+/// document and write the merged copy — JSON-level merge so prior
+/// records and unmodeled meta fields survive verbatim. Returns the
+/// total record count after appending.
+fn write_evidence(
+    src: &str,
+    record: serde_json::Value,
+    out_path: &str,
+) -> Result<usize, String> {
+    let mut v: serde_json::Value =
+        serde_json::from_str(src).map_err(|e| format!("source doc not JSON: {e}"))?;
+    let meta = v
+        .as_object_mut()
+        .ok_or("source doc is not a JSON object")?
+        .entry("meta")
+        .or_insert_with(|| serde_json::json!({}));
+    let execs = meta
+        .as_object_mut()
+        .ok_or("`meta` is not an object")?
+        .entry("executions")
+        .or_insert_with(|| serde_json::json!([]));
+    let arr = execs
+        .as_array_mut()
+        .ok_or("`meta.executions` exists but is not an array")?;
+    arr.push(record);
+    let n = arr.len();
+    let out = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
+    std::fs::write(out_path, out).map_err(|e| format!("write {out_path}: {e}"))?;
+    Ok(n)
 }

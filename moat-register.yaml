@@ -86,19 +86,29 @@ moats:
     capabilities:
       - deterministic replay (--replay) enables audit-grade reruns
       - artifact versioning + hash chain supports lineage
-    implementation_status: research
-    maturity: M1
-    evidence: ["no evidence yet — design only"]
-    research_dependencies: [trace/evidence store schema]
-    code_locations: []
-    ip_implications: none yet
+      - agentir-exec/0.1 evidence records accumulate in meta.executions
+        (doc_fingerprint + per-event artifact hashes = lineage chain)
+    implementation_status: prototype
+    maturity: M2
+    evidence:
+      - "ADR-0003: evidence records in meta.executions (decision + rationale)"
+      - "RunResult::evidence emits deterministic agentir-exec/0.1 records; --evidence-out appends to doc copy"
+      - "e2e verified: support-triage.awir run → 1 record, re-run on evidenced doc → 2 records accumulated (2026-12-10)"
+    research_dependencies: []
+    code_locations:
+      - crates/agentir-core/src/awexec.rs (RunResult::evidence)
+      - crates/agentir-core/src/awir.rs (doc_fingerprint)
+      - crates/agentir-cli/src/main.rs (write_evidence, --evidence-out)
+      - docs/architecture/AW_IR.md (meta.executions spec)
+      - docs/adr/0003-execution-evidence-records.md
+    ip_implications: evidence schema + lineage chain is the lock-in asset; keep format documented but portable
     commercial_value: retention; enterprise tier hook
     evaluation_methodology: churn/retention on pilot customers
     benchmark_baseline: n/a
     acceptance_threshold: "M3: pilot customer cites switching cost unprompted"
-    latest_verified_result: "no evidence yet"
+    latest_verified_result: "support-triage e2e: deterministic records, accumulated trail across re-runs (2026-12-10)"
     remaining_risks: [data portability obligations; must not hold data hostage]
-    next_milestone: execution-trace schema in AW-IR meta
+    next_milestone: evidence retention/compaction policy + failed-run records (status slot reserved)
 
   - id: moat-D-counter-positioning
     category: counter_positioning
