@@ -552,10 +552,8 @@ mod tests {
     fn parses_minimal_chain() {
         let air = air_stub();
         let d = doc(
-            &format!(
-                r#"{{"id":"a","type":"llm_step","schema_artifact":"sa1","prompt":"hi"}},
-                {{"id":"b","type":"terminate","output_from":"a"}}"#
-            ),
+            r#"{"id":"a","type":"llm_step","schema_artifact":"sa1","prompt":"hi"},
+                {"id":"b","type":"terminate","output_from":"a"}"#,
             &format!(
                 r#","schema_artifacts":[{{"id":"sa1","artifact":{air}}}],
                 "edges":[{{"from":"a","to":"b"}}]"#

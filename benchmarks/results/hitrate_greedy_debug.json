@@ -1,0 +1,49 @@
+{
+  "benchmark": "mask_compare_greedy",
+  "schema": "examples/tool_call.schema.json",
+  "tokenizer": "/tmp/mistral-tokenizer.json",
+  "vocab_size": 32000,
+  "max_steps": 512,
+  "repeats": 3,
+  "agentir": {
+    "init_s": 0.2796291660051793,
+    "vocab": 32000,
+    "mask_api": "mask_words",
+    "artifact": "/tmp/tc.air",
+    "policy": "greedy",
+    "steps_completed": 512,
+    "finish_ok": false,
+    "cliff_steps_over_1ms": 0,
+    "step_latency": {
+      "n": 1536,
+      "mean_us": 69.814,
+      "p50_us": 68.375,
+      "p95_us": 74.458,
+      "p99_us": 82.416,
+      "max_us": 357.541
+    },
+    "error": "IncompleteOutputError: 1 expectation(s) unresolved",
+    "table_hits": 1536,
+    "live_computes": 0,
+    "table_hit_rate": 1.0
+  },
+  "xgrammar": {
+    "compile_s": 0.003169000003254041,
+    "tokenizer_info_s": 0.04386587500630412,
+    "vocab": 32000,
+    "steps_completed": 512,
+    "finish_ok": false,
+    "step_latency": {
+      "n": 1536,
+      "mean_us": 35.405,
+      "p50_us": 34.041,
+      "p95_us": 39.333,
+      "p99_us": 43.125,
+      "max_us": 834.75
+    },
+    "error": null
+  },
+  "agentir_mean_us": 69.814,
+  "xgrammar_mean_us": 35.405,
+  "ratio_agentir_over_xgrammar": 1.97
+}

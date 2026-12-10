@@ -118,6 +118,10 @@ pub struct MaskProvider {
     /// Precomputed masks keyed by canonical state key (mask-table
     /// lookup path). Misses fall through to `compute_mask`.
     table: HashMap<u64, Mask>,
+    /// Observability counters: table lookups that hit, and live
+    /// `compute_mask` calls (cache misses). Cache hits count as neither.
+    table_hits: u64,
+    live_computes: u64,
 }
 
 impl MaskProvider {
@@ -129,6 +133,8 @@ impl MaskProvider {
             lexer: Lexer::new(),
             cache: HashMap::new(),
             table: HashMap::new(),
+            table_hits: 0,
+            live_computes: 0,
         }
     }
 
@@ -148,6 +154,17 @@ impl MaskProvider {
     /// Vocab size covered by masks from this provider.
     pub fn vocab_len(&self) -> usize {
         self.vocab.len()
+    }
+
+    /// Mask lookups served by the precomputed table.
+    pub fn table_hits(&self) -> u64 {
+        self.table_hits
+    }
+
+    /// Live `compute_mask` calls — canonical states absent from the
+    /// table (and not already session-cached). The expensive path.
+    pub fn live_computes(&self) -> u64 {
+        self.live_computes
     }
 
     /// End-of-generation check (plan §17.7 `IncompleteOutput` contract):
@@ -203,9 +220,11 @@ impl MaskProvider {
     pub fn mask(&mut self) -> &Mask {
         let key = self.state_key();
         if let Some(m) = self.table.get(&key) {
+            self.table_hits += 1;
             return m;
         }
         if !self.cache.contains_key(&key) {
+            self.live_computes += 1;
             let m = compute_mask(&*self.vocab, &self.machine, &self.lexer);
             self.cache.insert(key, m);
         }

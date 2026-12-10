@@ -149,6 +149,15 @@ vs `"1"` divergence, enum string prefixes.
   demands it).
 - Escape-raw `Exact` states can still explode on adversarial vocabs;
   budget cap + coverage reporting is the guard.
+- **Confirmed coverage gap (2026-10-10, benchmarks/RESULTS.md):** skipping
+  `Exact` states means their *successors* are never enumerated either —
+  any runtime path through an escape inside a constrained string lands
+  on canonical keys absent from the table and misses until the string
+  closes. Adversarial-but-legal walks measured ~44–55% miss rate;
+  realistic completion-seeking trajectories measured 100% hit rate
+  (2,560/2,560 steps, zero live computes). Mitigations to evaluate:
+  enumerate successors of Exact states under a bounded escape budget,
+  or quotient Exact raws by decoded-prefix class instead of raw bytes.
 - Multi-byte UTF-8 split across token boundary: cursor is byte-level so
   it's handled, but `HfVocab` per-token decode has the known v0
   limitation (documented in tokenizer.rs).

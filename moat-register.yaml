@@ -195,14 +195,14 @@ moats:
     implementation_status: prototype
     maturity: M1
     evidence:
-      - "benchmarks/RESULTS.md + results/*.json: agentir table-hit p50 0.7us vs xgrammar ~33us/step; BUT compute_mask fallback cliff — 56% of random-walk steps >1ms (mean 12ms vs xgrammar 45us). Honest gap, not a win."
-    research_dependencies: [canonical_key quotient soundness for futures; faster compute_mask fallback]
+      - "benchmarks/RESULTS.md + results/*.json (updated 2026-10-10): greedy trajectory, release build, 2560 steps — agentir 37.3us/step vs xgrammar 35.0us/step (1.07x), table hit rate 100%, zero live computes. Adversarial walk still ~44% hit rate / ~12ms mean — escape-successor coverage gap documented."
+    research_dependencies: [escape-successor enumeration or bounded Exact-state budget; faster compute_mask fallback]
     code_locations: ["crates/agentir-core/src/{table,mask,canon}.rs", "benchmarks/mask_compare.py"]
     ip_implications: table compression/encoding possibly novel
     commercial_value: inference-cost reduction = pricing headroom
-    evaluation_methodology: mask-latency vs vocab-size curve; memory per artifact; real-trajectory replay (TODO)
+    evaluation_methodology: mask-latency vs vocab-size curve; memory per artifact; trajectory-policy benchmark (walk vs greedy)
     benchmark_baseline: "xgrammar 0.2.9, same schema+tokenizer, 2560 steps, release build — benchmarks/RESULTS.md"
     acceptance_threshold: "M3: mask overhead <2% of decode step at 128k vocab AND no >10x tail vs baseline on covered states"
-    latest_verified_result: "table-hit median beats baseline ~50x; fallback cliff is the blocker — see RESULTS.md"
-    remaining_risks: [table memory may explode for large grammars, quotient under-coverage suspected]
-    next_milestone: close canonical-key coverage gap or bound compute_mask cost; replay-real-trajectories bench variant
+    latest_verified_result: "parity with xgrammar on realistic trajectory (1.07x mean, 100% table hits); adversarial-walk fallback cliff remains — RESULTS.md update 2026-10-10"
+    remaining_risks: [table memory may explode for large grammars, escape-successor coverage gap confirmed for adversarial trajectories]
+    next_milestone: enumerate escape-successor keys or quotient Exact raws by decoded-prefix; bound compute_mask cost; real-model trajectory replay

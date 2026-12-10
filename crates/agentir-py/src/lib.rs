@@ -111,6 +111,18 @@ impl MaskSession {
     fn feed_text(&mut self, text: &str) -> PyResult<()> {
         self.inner.feed_text(text).map_err(decode_err)
     }
+
+    /// Mask lookups served by the precomputed mask table (artifact
+    /// sessions only; 0 for live-compile sessions).
+    fn table_hits(&self) -> u64 {
+        self.inner.table_hits()
+    }
+
+    /// Live `compute_mask` calls — canonical states absent from the
+    /// table. Each costs O(vocab); the expensive path.
+    fn live_computes(&self) -> u64 {
+        self.inner.live_computes()
+    }
 }
 
 /// Compile a schema against a tokenizer.json → decode session.

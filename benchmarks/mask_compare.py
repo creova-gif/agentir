@@ -72,11 +72,17 @@ def pick_greedy(tok, allowed):
 def pick_walk(step, allowed):
     """Deterministic pseudo-random walk — diverse FSM states, no
     completion bias. Mask-legal by construction (picks only from the
-    allowed set), so the FSM always has a continuation."""
+    allowed set), so the FSM always has a continuation.
+
+    NOTE: this policy deliberately explores adversarial states (escape
+    sequences inside constrained strings, dead prefixes) that real
+    model output almost never produces — it is a worst-case coverage
+    probe, not a realistic-traffic model. See RESULTS.md."""
     return allowed[(step * 37 + 11) % len(allowed)]
 
 
-def bench_agentir(schema_src, tok_path, hf_tok, max_steps, repeats, artifact=None):
+def bench_agentir(schema_src, tok_path, hf_tok, max_steps, repeats,
+                  artifact=None, policy="walk"):
     import agentir
     import numpy as np
 
@@ -90,12 +96,15 @@ def bench_agentir(schema_src, tok_path, hf_tok, max_steps, repeats, artifact=Non
     init_s = time.perf_counter() - t0
     vocab = sess.vocab_size()
     has_words = hasattr(sess, "mask_words")
+    has_stats = hasattr(sess, "table_hits")
 
     all_ts = []
     steps_done = 0
     finished = False
     err = None
     cliff = 0  # steps >1ms — proxy for live compute_mask fallback
+    table_hits = 0
+    live_computes = 0
     for _ in range(repeats):
         sess = open_session()
         ts = []
@@ -114,7 +123,10 @@ def bench_agentir(schema_src, tok_path, hf_tok, max_steps, repeats, artifact=Non
                     allowed = sess.allowed_ids()
                 if len(allowed) == 0:
                     break
-                tid = int(allowed[(step * 37 + 11) % len(allowed)])
+                if policy == "greedy":
+                    tid = int(pick_greedy(hf_tok, allowed))
+                else:
+                    tid = int(allowed[(step * 37 + 11) % len(allowed)])
                 sess.feed_ids([tid])
                 dt = (time.perf_counter_ns() - t) / 1e9
                 ts.append(dt)
@@ -125,17 +137,28 @@ def bench_agentir(schema_src, tok_path, hf_tok, max_steps, repeats, artifact=Non
             finished = True
         except Exception as e:  # noqa: BLE001 - report, don't hide
             err = f"{type(e).__name__}: {e}"
+        if has_stats:
+            table_hits += sess.table_hits()
+            live_computes += sess.live_computes()
         all_ts.extend(ts)
         steps_done = max(steps_done, len(ts))
-    return {"init_s": init_s, "vocab": vocab,
-            "mask_api": "mask_words" if has_words else "allowed_ids",
-            "artifact": artifact,
-            "steps_completed": steps_done, "finish_ok": finished,
-            "cliff_steps_over_1ms": cliff,
-            "step_latency": summarize(all_ts), "error": err}
+    out = {"init_s": init_s, "vocab": vocab,
+           "mask_api": "mask_words" if has_words else "allowed_ids",
+           "artifact": artifact, "policy": policy,
+           "steps_completed": steps_done, "finish_ok": finished,
+           "cliff_steps_over_1ms": cliff,
+           "step_latency": summarize(all_ts), "error": err}
+    if has_stats:
+        out["table_hits"] = table_hits
+        out["live_computes"] = live_computes
+        out["table_hit_rate"] = (
+            round(table_hits / (table_hits + live_computes), 4)
+            if table_hits + live_computes else None)
+    return out
 
 
-def bench_xgrammar(schema_obj, tok_hf, hf_tok, vocab_size, max_steps, repeats):
+def bench_xgrammar(schema_obj, tok_hf, hf_tok, vocab_size, max_steps,
+                   repeats, policy="walk"):
     import numpy as np
     import xgrammar as xg
 
@@ -165,7 +188,10 @@ def bench_xgrammar(schema_obj, tok_hf, hf_tok, vocab_size, max_steps, repeats):
                 allowed = np.nonzero(bits)[0]
                 if len(allowed) == 0:
                     break
-                tid = int(allowed[(step * 37 + 11) % len(allowed)])
+                if policy == "greedy":
+                    tid = int(pick_greedy(hf_tok, allowed))
+                else:
+                    tid = int(allowed[(step * 37 + 11) % len(allowed)])
                 if not matcher.accept_token(tid):
                     err = f"accept_token({tid}) rejected after bitmask allowed it"
                     break
@@ -188,6 +214,10 @@ def main():
     ap.add_argument("--tokenizer", required=True)
     ap.add_argument("--max-steps", type=int, default=512)
     ap.add_argument("--repeats", type=int, default=5)
+    ap.add_argument("--policy", choices=["walk", "greedy"], default="walk",
+                    help="walk = adversarial pseudo-random (worst-case "
+                         "coverage probe); greedy = closer-biased "
+                         "completion (more realistic trajectory)")
     ap.add_argument("--artifact", default=None,
                     help="bench a compiled .air (with mask table) via "
                          "session_from_artifact instead of live compile")
@@ -209,7 +239,7 @@ def main():
         "repeats": args.repeats,
         "agentir": bench_agentir(
             schema_src, args.tokenizer, hf_tok, args.max_steps,
-            args.repeats, artifact=args.artifact),
+            args.repeats, artifact=args.artifact, policy=args.policy),
     }
 
     try:
@@ -217,7 +247,8 @@ def main():
         tok_hf = PreTrainedTokenizerFast(tokenizer_file=args.tokenizer)
         result["xgrammar"] = bench_xgrammar(
             schema_obj, tok_hf, hf_tok,
-            result["agentir"]["vocab"], args.max_steps, args.repeats)
+            result["agentir"]["vocab"], args.max_steps, args.repeats,
+            policy=args.policy)
     except Exception as e:  # noqa: BLE001
         result["xgrammar"] = {"error": f"{type(e).__name__}: {e}"}
 
