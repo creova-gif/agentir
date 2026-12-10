@@ -30,6 +30,15 @@ pub trait Vocab: Send + Sync {
     fn len(&self) -> usize;
     /// Decoded text of token `id`, or `None` if it must always be masked.
     fn text(&self, id: usize) -> Option<&str>;
+    /// Decode a token-id sequence to text. The default concatenates
+    /// per-token texts, which is wrong when BPE merges span token
+    /// boundaries (e.g. a space absorbed into a merge) — tokenizers
+    /// with joint decoding should override this.
+    fn decode(&self, ids: &[u32]) -> String {
+        ids.iter()
+            .filter_map(|&i| self.text(i as usize))
+            .collect()
+    }
     /// Provided for clippy::len_without_is_empty.
     fn is_empty(&self) -> bool {
         self.len() == 0
@@ -44,6 +53,9 @@ impl<V: Vocab + ?Sized> Vocab for &V {
     }
     fn text(&self, id: usize) -> Option<&str> {
         (**self).text(id)
+    }
+    fn decode(&self, ids: &[u32]) -> String {
+        (**self).decode(ids)
     }
 }
 

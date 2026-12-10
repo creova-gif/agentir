@@ -95,3 +95,26 @@ KV-prefix reuse is annotated (`kv_prefixes[]` + node refs) and validated,
 but v0 does not yet perform cross-turn prefix reuse — that is the
 prototype half of the Phase-2 gate and lands with the first runtime
 integration.
+
+## Generation drivers (`awir run`)
+
+The `Generator` trait has three drivers today:
+
+- **Replay** (`--replay`): scripted token ids, each checked against the
+  live mask — a conformance proof, not generation.
+- **Model** (`--model` + `--endpoint`): one OpenAI-compatible
+  `/chat/completions` request per `llm_step`. With
+  `--response-format json_schema` (default) the endpoint receives the
+  step's JSON Schema (reconstructed losslessly from the `.air` IR via
+  `Node::to_json_schema`) as a `response_format` constraint; the
+  returned text is re-encoded through the bound vocab and **every
+  token is mask-checked** — generate-then-verify. The artifact remains
+  the authority: any token the model emits that the schema forbids
+  fails the run. `--response-format none` sends a plain completion
+  with the schema inlined in the prompt.
+- **First-allowed** (default, no `--model`): deterministic
+  pipeline smoke test — NOT a model.
+
+Decode fidelity note: executor output text uses joint BPE decode
+(`Vocab::decode`), not per-token concatenation — merges spanning token
+boundaries (e.g. absorbed spaces) decode correctly.

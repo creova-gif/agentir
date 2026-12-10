@@ -76,4 +76,13 @@ impl Vocab for HfVocab {
     fn text(&self, id: usize) -> Option<&str> {
         self.texts.get(id)?.as_deref()
     }
+
+    /// Joint BPE decode — per-token `text()` concatenation loses
+    /// characters when merges span token boundaries. Falls back to
+    /// concatenation if the tokenizer rejects the id sequence.
+    fn decode(&self, ids: &[u32]) -> String {
+        self.tok
+            .decode(ids, false)
+            .unwrap_or_else(|_| ids.iter().filter_map(|&i| self.text(i as usize)).collect())
+    }
 }

@@ -120,8 +120,27 @@ enum AwirCmd {
         /// should produce (string, or array of strings per step). Every
         /// replayed token is checked against the live mask — a conformance
         /// check proving the artifact constrains correctly. NOT generation.
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["model", "endpoint"])]
         replay: Option<String>,
+        /// Generate with a real model via an OpenAI-compatible
+        /// /chat/completions endpoint. Requires --tokenizer matching the
+        /// served model's vocab. Output is re-encoded and every token is
+        /// mask-checked — generation is verified, not assumed.
+        #[arg(long)]
+        model: Option<String>,
+        /// Base URL of the OpenAI-compatible API (e.g.
+        /// https://api.openai.com/v1, http://localhost:8000/v1)
+        #[arg(long, default_value = "https://api.openai.com/v1")]
+        endpoint: String,
+        /// Env var holding the API key (empty/unset = no auth header,
+        /// e.g. local vLLM/SGLang)
+        #[arg(long, default_value = "OPENAI_API_KEY")]
+        api_key_env: String,
+        /// Structured-output mode sent to the endpoint:
+        /// `json_schema` (default, OpenAI/vLLM/SGLang structured outputs)
+        /// or `none` (plain chat completion)
+        #[arg(long, default_value = "json_schema", value_parser = ["json_schema", "none"])]
+        response_format: String,
         /// Emit the execution trace as JSON
         #[arg(long)]
         json: bool,
@@ -165,8 +184,24 @@ fn main() {
                 tokenizer,
                 max_tokens,
                 replay,
+                model,
+                endpoint,
+                api_key_env,
+                response_format,
                 json,
-            } => awir_run(&file, &tokenizer, max_tokens, replay.as_deref(), json),
+            } => awir_run(
+                &file,
+                &tokenizer,
+                max_tokens,
+                replay.as_deref(),
+                ProviderOpts {
+                    model: model.as_deref(),
+                    endpoint: &endpoint,
+                    api_key_env: &api_key_env,
+                    response_format: &response_format,
+                },
+                json,
+            ),
         },
     }
 }
@@ -728,7 +763,128 @@ fn awir_validate(file: &str, json_out: bool) {
     }
 }
 
-fn awir_run(file: &str, tokenizer: &str, max_tokens: usize, replay: Option<&str>, json_out: bool) {
+/// HTTP generator: one chat-completion request per `llm_step`, then the
+/// returned text is re-encoded through the same vocab and every token is
+/// verified against the live mask — identical conformance checking to
+/// [`ReplayGen`], but with a real model producing the document.
+///
+/// This is generate-then-verify, not decode-time constraint: the
+/// endpoint may constrain via `response_format` (json_schema mode), but
+/// AgentIR's artifact remains the authority — any token the model emits
+/// that the schema forbids fails the run.
+struct HttpGen {
+    client: reqwest::blocking::Client,
+    url: String,
+    model: String,
+    api_key: Option<String>,
+    vocab: &'static agentir_core::HfVocab,
+    response_format: String,
+    max_tokens: usize,
+    ids: std::collections::VecDeque<u32>,
+}
+
+impl agentir_core::Generator for HttpGen {
+    fn begin_step(
+        &mut self,
+        prompt: &str,
+        schema: &serde_json::Value,
+    ) -> Result<(), agentir_core::AwError> {
+        let user = if self.response_format == "json_schema" {
+            format!("{prompt}\n\nOutput a single JSON document and nothing else.")
+        } else {
+            format!(
+                "{prompt}\n\nOutput a single JSON document that validates against this JSON Schema, and nothing else:\n{}",
+                serde_json::to_string(schema).unwrap_or_else(|_| "{}".into())
+            )
+        };
+        let mut body = serde_json::json!({
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": "You are a structured-output engine. Emit only the JSON document — no prose, no markdown fences."},
+                {"role": "user", "content": user},
+            ],
+            "temperature": 0.0,
+            "max_tokens": self.max_tokens,
+        });
+        if self.response_format == "json_schema" {
+            body["response_format"] = serde_json::json!({
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "agentir_output",
+                    "schema": schema,
+                    "strict": true,
+                }
+            });
+        }
+        let mut req = self.client.post(&self.url).json(&body);
+        if let Some(key) = &self.api_key {
+            req = req.bearer_auth(key);
+        }
+        let resp = req.send().map_err(|e| {
+            agentir_core::AwError::Generator(format!("provider request failed: {e}"))
+        })?;
+        let status = resp.status();
+        let payload: serde_json::Value = resp.json().map_err(|e| {
+            agentir_core::AwError::Generator(format!("provider response parse failed: {e}"))
+        })?;
+        if !status.is_success() {
+            return Err(agentir_core::AwError::Generator(format!(
+                "provider HTTP {status}: {}",
+                payload
+                    .get("error")
+                    .map(|e| e.to_string())
+                    .unwrap_or_else(|| payload.to_string())
+            )));
+        }
+        let content = payload
+            .pointer("/choices/0/message/content")
+            .and_then(|c| c.as_str())
+            .ok_or_else(|| {
+                agentir_core::AwError::Generator(
+                    "provider response missing choices[0].message.content".into(),
+                )
+            })?;
+        let ids = self.vocab.encode(content).map_err(|e| {
+            agentir_core::AwError::Generator(format!("provider output encode failed: {e}"))
+        })?;
+        if ids.is_empty() {
+            return Err(agentir_core::AwError::Generator(
+                "provider returned empty content".into(),
+            ));
+        }
+        self.ids = ids.into_iter().collect();
+        Ok(())
+    }
+
+    fn pick(&mut self, allowed: &[u32]) -> Result<Option<u32>, agentir_core::AwError> {
+        let Some(id) = self.ids.pop_front() else {
+            return Ok(None);
+        };
+        if !allowed.contains(&id) {
+            return Err(agentir_core::AwError::Generator(format!(
+                "provider token {id} is MASKED — model output violates the schema artifact"
+            )));
+        }
+        Ok(Some(id))
+    }
+}
+
+/// Provider connection settings for `awir run --model`.
+struct ProviderOpts<'a> {
+    model: Option<&'a str>,
+    endpoint: &'a str,
+    api_key_env: &'a str,
+    response_format: &'a str,
+}
+
+fn awir_run(
+    file: &str,
+    tokenizer: &str,
+    max_tokens: usize,
+    replay: Option<&str>,
+    provider: ProviderOpts<'_>,
+    json_out: bool,
+) {
     let src = match std::fs::read_to_string(file) {
         Ok(s) => s,
         Err(e) => {
@@ -796,7 +952,44 @@ fn awir_run(file: &str, tokenizer: &str, max_tokens: usize, replay: Option<&str>
             );
             Box::new(ReplayGen { ids, pos: 0 })
         }
-        None => Box::new(FirstAllowedGen { vocab }),
+        None => match provider.model {
+            Some(model) => {
+                let client = reqwest::blocking::Client::builder()
+                    .timeout(std::time::Duration::from_secs(600))
+                    .build()
+                    .unwrap_or_else(|e| {
+                        eprintln!("agentir awir run: HTTP client init failed: {e}");
+                        std::process::exit(2);
+                    });
+                let api_key = std::env::var(provider.api_key_env)
+                    .ok()
+                    .filter(|k| !k.is_empty());
+                if api_key.is_none() && !provider.api_key_env.is_empty() {
+                    eprintln!(
+                        "agentir awir run: note — ${} unset; sending request without auth (ok for local servers)",
+                        provider.api_key_env
+                    );
+                }
+                eprintln!(
+                    "agentir awir run: model mode — {model} @ {} (response_format={}), output mask-verified",
+                    provider.endpoint, provider.response_format
+                );
+                Box::new(HttpGen {
+                    client,
+                    url: format!(
+                        "{}/chat/completions",
+                        provider.endpoint.trim_end_matches('/')
+                    ),
+                    model: model.to_string(),
+                    api_key,
+                    vocab,
+                    response_format: provider.response_format.to_string(),
+                    max_tokens,
+                    ids: std::collections::VecDeque::new(),
+                })
+            }
+            None => Box::new(FirstAllowedGen { vocab }),
+        },
     };
     let mut ex = agentir_core::Executor::new(&doc, vocab, generator, Box::new(EchoTools))
         .with_max_step_tokens(max_tokens);

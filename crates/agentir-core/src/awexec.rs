@@ -32,6 +32,19 @@ pub struct TraceEvent {
 /// return an id from it (or signal completion). This is the seam a real
 /// runtime (vLLM logits processor, SGLang grammar backend) plugs into.
 pub trait Generator {
+    /// Called once before each `llm_step`'s pick loop. `prompt` is the
+    /// node's prompt text; `schema` is the JSON Schema the step's
+    /// artifact was compiled from ([`crate::ir::Node::to_json_schema`]).
+    /// Generators that call remote models use this hook to issue the
+    /// request; token-at-a-time generators can ignore it.
+    fn begin_step(
+        &mut self,
+        _prompt: &str,
+        _schema: &serde_json::Value,
+    ) -> Result<(), AwError> {
+        Ok(())
+    }
+
     /// Pick the next token from `allowed` ids. Return `None` to stop
     /// (treated as EOS; `MaskProvider::finish` still validates).
     fn pick(&mut self, allowed: &[u32]) -> Result<Option<u32>, AwError>;
@@ -230,13 +243,14 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
             id: sa.id.clone(),
             source: e,
         })?;
+        let schema_json = artifact.ir.to_json_schema();
         let mut provider = artifact.provider(self.vocab).map_err(AwError::Tokenizer)?;
+        self.generator.begin_step(prompt, &schema_json)?;
 
         // Feed the prompt as context — unconstrained prefix. The schema
         // FSM starts fresh; prompt tokens are not part of the document.
         let _ = prompt; // v0: prompt is metadata for the runtime; constrained output starts at the FSM root.
 
-        let mut produced = String::new();
         let mut ids_out = Vec::new();
         for _ in 0..self.max_step_tokens {
             if provider.is_complete() {
@@ -250,11 +264,11 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
             let Some(id) = self.generator.pick(&allowed)? else { break };
             provider.feed_ids(&[id])?;
             ids_out.push(id);
-            if let Some(t) = self.vocab.text(id as usize) {
-                produced.push_str(t);
-            }
         }
         provider.finish()?;
+        // Joint decode: per-token text() concatenation corrupts output
+        // when BPE merges span token boundaries.
+        let produced = self.vocab.decode(&ids_out);
         let _ = node;
         Ok((produced, ids_out))
     }
