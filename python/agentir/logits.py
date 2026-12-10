@@ -74,7 +74,15 @@ class AgentIRLogitsProcessor:
         self._feed_new_ids(input_ids)
         if self.session.is_complete():
             return scores
-        allowed = self._allowed_bool_mask().to(device=scores.device)
+        allowed = self._allowed_bool_mask()
+        # Models may pad the LM head beyond the tokenizer's real vocab
+        # (Qwen2.5: 151,936 logits vs 151,665 token ids). Padding ids are
+        # never valid output — extend the mask with False.
+        target = scores.size(-1)
+        if allowed.numel() < target:
+            pad = torch.zeros(target - allowed.numel(), dtype=torch.bool)
+            allowed = torch.cat([allowed, pad])
+        allowed = allowed.to(device=scores.device)
         neg = torch.finfo(scores.dtype).min
         # (vocab,) broadcasts over (batch, vocab); v0 is batch=1 anyway.
         return scores.masked_fill(~allowed, neg)

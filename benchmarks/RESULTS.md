@@ -196,3 +196,26 @@ agentir compile examples/tool_call.schema.json -o /tmp/tc.air \
     --artifact /tmp/tc.air --max-steps 512 --repeats 5 \
     --out benchmarks/results/<name>.json
 ```
+
+## Decode-time constraint on a real model (2026-12-10)
+
+`benchmarks/decode_time.py` — `AgentIRLogitsProcessor` inside HF
+`generate()` on **Qwen2.5-0.5B-Instruct** (988MB fp32, local, greedy):
+
+- Constrained output: ` {"name":"Bob","age":41,"city":"Paris"}<|endoftext|>`
+  — every step mask-applied; `session.finish()` OK; schema-conforming
+  (correct keys, integer age, enum city).
+- Fixed an integration bug found by the run: models pad the LM head
+  beyond tokenizer vocab (Qwen2.5: 151,936 logits vs 151,665 ids) —
+  `logits.py` now pads the allowed-mask with False for tail ids.
+- **Semantic finding (honest):** inside a bounded string (object key,
+  enum value) the mask admits any string-content token — candidate
+  pruning fires only at the closing quote. A weak model that starts a
+  wrong key cannot recover and stalls mid-string until budget end
+  (`finish()` → `IncompleteOutput` — honest failure, never silent).
+  Observed live: an unprompted 0.5B emitted `"response_type'` as a key
+  and dead-ended; with the schema in the prompt it conformed perfectly.
+  *Implication:* decode-time constraint guarantees structure, not
+  string content — candidate-prefix pruning inside bounded strings is
+  a named improvement (would turn "stuck until budget" into "forced
+  back onto a viable key").
