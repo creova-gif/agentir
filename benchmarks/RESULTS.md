@@ -139,6 +139,27 @@ vocab scan via rayon above 4,096 tokens.
 | **walk** | **release** | **1,536** | **100% (1,536/1,536)** | **0** | **28.8** | **31.9** | **0.90×** |
 | **greedy** | **release** | **2,560** | **100% (2,560/2,560)** | **0** | **39.4** | **36.5** | **1.08×** |
 
+**151k-vocab scaling (Qwen2.5, 151,665 tokens, same schema):**
+table 971 states — canonical state count is vocab-independent.
+Table path 100% hits (512/512), mean 214µs / p50 167µs / p95 437µs —
+end-to-end cost is dominated by the 19KB mask bitset memcpy + numpy
+unpack per step (integrator-visible number; the Rust-side lookup
+stays ~µs). Live-compile fallback: p50 126µs early, p95 ~17.4ms on
+deep string states — bounded and only reached by uncovered states.
+Artifact size 36.9MB (971 × ~19KB masks).
+
+**Real-trajectory replay (2026-12-10):** four realistic tool-call
+documents — escapes (`\u2192`, `\"`) and non-ASCII content inside the
+AnyString query field — replayed token-for-token through the artifact
+session: **100% table hits, 1.5–11µs/step engine-only** (mask_words,
+no numpy unpack), `finish()` accepted all documents.
+
+**Quotient-soundness regression test** (`table.rs::tests::
+quotient_is_transition_closed_on_walks`): 3-seed mask-legal walk
+asserts every visited canonical key hits the table AND stored ==
+live `compute_mask` — catches quotient merges with divergent masks
+(the bug class fixed here).
+
 `MaskSession.state_class()` reports the quotient class of the current
 state (`clean`, `str-any`, `str-prefix`, `str-dead`, `int-*`) — used
 by `miss_classes` in the benchmark to attribute live computes.

@@ -305,4 +305,84 @@ mod tests {
         // with empty mask must appear.
         assert!(t.entries.iter().any(|e| !e.mask.any()));
     }
+
+    /// Vocab engineered to stress the quotient: string pieces that
+    /// split/close literals, escape fragments usable inside constrained
+    /// keys, and int fragments that build multi-digit pending texts.
+    struct WalkVocab;
+    impl Vocab for WalkVocab {
+        fn len(&self) -> usize {
+            30
+        }
+        fn text(&self, id: usize) -> Option<&str> {
+            [
+                "{", "}", "[", "]", ",", ":", "\"", "\"a\"", "\"b\"", "\"n", "a\"", "me\"",
+                "\"al", "ph", "a", "b", "e", "t", "1", "2", "3", "4", "5", "12", "23", "-",
+                "\\", "\\n", "x", " ",
+            ]
+            .get(id)
+            .copied()
+        }
+    }
+
+    /// Quotient soundness fuzz: mask-legal pseudo-random walks must
+    /// (a) hit the table at every visited canonical key — the quotient
+    /// is transition-closed so BFS-discovery covers runtime-reachable
+    /// states — and (b) find stored == live masks, i.e. equal keys
+    /// never hide divergent masks. Catches the class of bug the
+    /// raw-`Exact` and int `(matching, exact)` classes had.
+    #[test]
+    fn quotient_is_transition_closed_on_walks() {
+        let n = schema_node(
+            r#"{"type":"object","properties":{
+                "name":{"enum":["alpha","beta"]},
+                "count":{"enum":[123,124,5]},
+                "note":{"type":"string"}
+            },"required":["name","count"]}"#,
+        );
+        let t = compile_table(&n, &WalkVocab, 10_000).unwrap();
+        assert!(!t.budget_exceeded, "enumeration must complete");
+        let index = table_index(&t);
+
+        let mut misses = 0usize;
+        let mut visited = 0usize;
+        for seed in [0x9E3779B9u64, 0xDEADBEEF, 0x12345678] {
+            let mut m = Machine::new(&n);
+            let mut lx = Lexer::new();
+            let mut rng = seed;
+            for _ in 0..2000 {
+                let live = compute_mask(&WalkVocab, &m, &lx);
+                if !live.any() {
+                    break;
+                }
+                let key = canonical_key(&m, &lx);
+                visited += 1;
+                match index.get(&key) {
+                    Some(stored) => assert_eq!(
+                        stored.as_bytes(),
+                        live.as_bytes(),
+                        "stored mask diverges from live compute at state class `{}`",
+                        crate::canon::state_class(&m, &lx)
+                    ),
+                    None => misses += 1,
+                }
+                let ids: Vec<usize> = live.iter_allowed().collect();
+                rng = rng
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let id = ids[(rng >> 33) as usize % ids.len()];
+                let text = WalkVocab.text(id).unwrap();
+                let Some((m2, l2)) = advance(&m, &lx, text) else {
+                    break;
+                };
+                m = m2;
+                lx = l2;
+                if m.is_complete() {
+                    break;
+                }
+            }
+        }
+        assert!(visited > 50, "walk degenerate — visited {visited}");
+        assert_eq!(misses, 0, "{misses} runtime-reachable states missed the table");
+    }
 }

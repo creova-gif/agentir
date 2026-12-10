@@ -196,13 +196,14 @@ moats:
     maturity: M3
     evidence:
       - "benchmarks/RESULTS.md (2026-12-10): decoded-prefix quotient closed the escape-state coverage gap — table 231→971 states, 100% hit rate on BOTH policies. walk: 28.8us vs xgrammar 31.9us (0.90x); greedy: 39.4us vs 36.5us (1.08x); zero live computes in 4,096 steps. compute_mask fallback bounded via Arc-shared IR + borrow-based admissibility + rayon scan."
-    research_dependencies: [compute_mask residual cost at 128k+ vocabs; int-suffix-trie quotient soundness audit]
+      - "RESULTS.md 2026-12-10: Qwen2.5 151,665-token vocab — same 971 canonical states (vocab-independent quotient), 100% table hits; live fallback p95 ~17ms bounded. Real-trajectory replay (4 tool calls w/ escapes+unicode): 100% hits, 1.5–11us/step engine-only, finish() verified. Transition-closure fuzz test guards quotient soundness (table.rs::tests::quotient_is_transition_closed_on_walks)."
+    research_dependencies: [compute_mask residual cost at 128k+ vocabs (bounded ~17ms at 151k); mask serialization/compression for artifact size]
     code_locations: ["crates/agentir-core/src/{table,mask,canon,lexer,ir,machine}.rs", "benchmarks/mask_compare.py"]
-    ip_implications: decoded-prefix quotient + Arc-shared decode machine — defensible implementation IP
+    ip_implications: decoded-prefix + suffix-trie quotients, Arc-shared decode machine — defensible implementation IP
     commercial_value: inference-cost reduction = pricing headroom
-    evaluation_methodology: mask-latency vs vocab-size curve; memory per artifact; trajectory-policy benchmark (walk vs greedy); miss_classes attribution via MaskSession.state_class()
+    evaluation_methodology: mask-latency vs vocab-size curve; memory per artifact; trajectory-policy benchmark (walk vs greedy); miss_classes attribution via MaskSession.state_class(); real-trajectory replay
     benchmark_baseline: "xgrammar 0.2.9, same schema+tokenizer, release build — benchmarks/RESULTS.md"
     acceptance_threshold: "M3: mask overhead <2% of decode step at 128k vocab AND no >10x tail vs baseline on covered states"
-    latest_verified_result: "parity-to-advantage vs xgrammar on both adversarial and realistic trajectories (0.90–1.08x mean, 100% table hits, release); RESULTS.md 2026-12-10"
-    remaining_risks: [table memory may explode for large grammars (ObjCtx 2^n), xgrammar baseline noisy on shared hardware, int-class quotient transition-closure unverified]
-    next_milestone: int-class transition-closure audit (Cands suffix-trie); real-model trajectory replay; 128k-vocab scaling run
+    latest_verified_result: "parity-to-advantage vs xgrammar on both adversarial and realistic trajectories (0.90–1.08x mean, 100% table hits at 32k AND 151k vocab, real-trajectory replay 100%); RESULTS.md 2026-12-10"
+    remaining_risks: [table memory may explode for large grammars (ObjCtx 2^n subsets), artifact size scales with vocab (37MB at 151k — compression needed), xgrammar baseline noisy on shared hardware]
+    next_milestone: mask compression/delta encoding for artifact size; 128k+ real-schema tables; real-model trajectory corpus (provider-captured)
