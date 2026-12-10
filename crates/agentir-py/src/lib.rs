@@ -123,6 +123,12 @@ impl MaskSession {
     fn live_computes(&self) -> u64 {
         self.inner.live_computes()
     }
+
+    /// Quotient-class tag of the current decode state —
+    /// hit/miss observability (e.g. "clean", "str-prefix").
+    fn state_class(&self) -> &'static str {
+        self.inner.state_class()
+    }
 }
 
 /// Compile a schema against a tokenizer.json → decode session.

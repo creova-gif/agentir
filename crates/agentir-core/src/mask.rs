@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use crate::error::DecodeError;
 use crate::ir::Node;
 use crate::lexer::{Lexer, Pending};
-use crate::machine::{Allowed, Machine};
+use crate::machine::Machine;
 
 /// Tokenizer vocabulary view: id → decoded text. `None` = token that can
 /// never appear in output (special/control tokens, undecodable ids).
@@ -161,6 +161,11 @@ impl MaskProvider {
         self.live_computes
     }
 
+    /// Quotient-class tag of the current state — hit/miss observability.
+    pub fn state_class(&self) -> &'static str {
+        crate::canon::state_class(&self.machine, &self.lexer)
+    }
+
     /// End-of-generation check (plan §17.7 `IncompleteOutput` contract):
     /// call when the model emits EOS or the token budget is exhausted.
     /// `Ok` only if a complete document was produced with no pending
@@ -233,18 +238,36 @@ impl MaskProvider {
     }
 }
 
+/// Parallel threshold: per-token simulation is independent, so large
+/// vocabs fan out across cores; small vocabs stay sequential to avoid
+/// rayon dispatch overhead.
+const PAR_VOCAB_THRESHOLD: usize = 4096;
+
 pub(crate) fn compute_mask(vocab: &dyn Vocab, machine: &Machine, lexer: &Lexer) -> Mask {
     let len = vocab.len();
     let mut words = vec![0u64; len.div_ceil(64)];
     if machine.is_complete() && lexer.pending() == Pending::None {
         return Mask { words, len };
     }
-    for id in 0..len {
-        let Some(text) = vocab.text(id) else {
-            continue;
-        };
-        if simulate(machine, lexer, text) {
-            words[id / 64] |= 1 << (id % 64);
+    let viable = |id: usize| -> bool {
+        match vocab.text(id) {
+            Some(text) => simulate(machine, lexer, text),
+            None => false,
+        }
+    };
+    if len >= PAR_VOCAB_THRESHOLD {
+        use rayon::prelude::*;
+        let bits: Vec<bool> = (0..len).into_par_iter().map(viable).collect();
+        for (id, ok) in bits.iter().enumerate() {
+            if *ok {
+                words[id / 64] |= 1 << (id % 64);
+            }
+        }
+    } else {
+        for id in 0..len {
+            if viable(id) {
+                words[id / 64] |= 1 << (id % 64);
+            }
         }
     }
     Mask { words, len }
@@ -272,41 +295,12 @@ fn simulate(machine: &Machine, lexer: &Lexer, text: &str) -> bool {
 }
 
 /// Is the buffered partial lexeme compatible with what the machine
-/// currently admits?
+/// currently admits? Borrow-based (`Machine::admits_*`) — the per-token
+/// hot path must not materialize `Allowed` vectors.
 fn pending_ok(m: &Machine, lx: &Lexer) -> bool {
     match lx.pending() {
         Pending::None => true,
-        Pending::Str => string_admissible(&m.allowed()),
-        Pending::Int(text) => int_admissible(&m.allowed(), &text),
+        Pending::Str => m.admits_string(),
+        Pending::Int(text) => m.admits_int_prefix(&text),
     }
-}
-
-fn string_admissible(allowed: &[Allowed]) -> bool {
-    allowed.iter().any(|a| match a {
-        Allowed::AnyString => true,
-        Allowed::Strings(v) => !v.is_empty(),
-        _ => false,
-    })
-}
-
-fn int_admissible(allowed: &[Allowed], text: &str) -> bool {
-    let mut any_int = false;
-    let mut cands: Vec<i64> = Vec::new();
-    for a in allowed {
-        match a {
-            Allowed::AnyInt => any_int = true,
-            Allowed::Ints(v) => cands.extend(v.iter().copied()),
-            _ => {}
-        }
-    }
-    if !any_int && cands.is_empty() {
-        return false;
-    }
-    if any_int {
-        // Lexer guarantees `-?[0-9]*`; digit count is bounded at 19.
-        return true;
-    }
-    // `-0` lexes to Int(0): normalize before prefix comparison.
-    let cmp = if text == "-0" { "0" } else { text };
-    cands.iter().any(|c| c.to_string().starts_with(cmp))
 }

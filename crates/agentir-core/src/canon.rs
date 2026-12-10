@@ -5,11 +5,15 @@
 //! content (raw bytes accumulate unboundedly). The canonical key merges
 //! lexer string states that provably have identical allowed-token sets:
 //!
-//! Quotient classes for a pending string's buffered content:
+//! Quotient classes for a pending string's *decoded* content:
 //! `Any` (machine admits any string — content irrelevant),
-//! `Prefix` (escape-free raw prefixing ≥1 candidate, kept exact),
-//! `Dead` (escape-free raw prefixing no candidate — futures die at
-//! close identically), `Exact` (escape-encoded raw, byte-exact).
+//! `Prefix` (decoded prefix matches ≥1 candidate, kept byte-exact),
+//! `Dead` (decoded prefix matches no candidate — futures die at close
+//! identically). Decoded-prefix keying is what the machine actually
+//! checks at the closing quote, so escaped raws merge correctly and the
+//! family stays finite — bounded by candidate lengths or one `Dead`
+//! class. A trailing incomplete escape is excluded from the decoded
+//! prefix and keyed separately via the `StrEsc` position.
 //!
 //! Int-pending is quotiented by *viability class*, not literal text:
 //! what a pending integer's future allowed-set depends on is (a) lexer
@@ -29,23 +33,21 @@ use std::hash::{Hash, Hasher};
 use crate::lexer::{Lexer, Pending, StrEsc};
 use crate::machine::{Allowed, Machine};
 
-/// Quotient class for a pending string's buffered content.
+/// Quotient class for a pending string's decoded content.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Cursor {
     /// Machine admits unconstrained strings at this position.
     Any,
-    /// Escape-free raw bytes that are a prefix of ≥1 candidate.
+    /// Decoded prefix that is a prefix of ≥1 candidate.
     Prefix(Vec<u8>),
-    /// Escape-free raw bytes prefixing no candidate.
+    /// Decoded prefix matching no candidate.
     Dead,
-    /// Escape-encoded raw — kept byte-exact.
-    Exact(Vec<u8>),
 }
 
-/// Classify a pending string's content against the candidate strings the
-/// machine currently admits (`Allowed::Strings` entries; `AnyString`
-/// short-circuits to `Cursor::Any`).
-fn string_cursor(machine: &Machine, raw: &[u8]) -> Cursor {
+/// Classify a pending string's decoded prefix against the candidate
+/// strings the machine currently admits (`Allowed::Strings` entries;
+/// `AnyString` short-circuits to `Cursor::Any`).
+fn string_cursor(machine: &Machine, decoded: &[u8]) -> Cursor {
     let allowed = machine.allowed();
     if allowed.iter().any(|a| matches!(a, Allowed::AnyString)) {
         return Cursor::Any;
@@ -62,11 +64,8 @@ fn string_cursor(machine: &Machine, raw: &[u8]) -> Cursor {
         // Dead is the safe quotient (close always fails).
         return Cursor::Dead;
     }
-    if raw.contains(&b'\\') {
-        return Cursor::Exact(raw.to_vec());
-    }
-    if cands.iter().any(|c| c.starts_with(raw)) {
-        Cursor::Prefix(raw.to_vec())
+    if cands.iter().any(|c| c.starts_with(decoded)) {
+        Cursor::Prefix(decoded.to_vec())
     } else {
         Cursor::Dead
     }
@@ -82,30 +81,30 @@ enum IntClass {
     Zero,
     /// `AnyInt` admitted and text is ordinary digits — value irrelevant.
     Any,
-    /// Enum-int candidates only: (sorted still-matching candidates,
-    /// whether pending text already equals one).
-    Cands(Vec<i64>, bool),
+    /// Enum-int candidates only: sorted suffix each candidate still
+    /// needs (`""` present = pending text completes a candidate). This
+    /// is the transition-closed quotient — the *matching-candidates*
+    /// set alone was unsound: "1" and "12" both match {123,124} but
+    /// have different futures ("12"+"3" completes, "1"+"3" dies).
+    Cands(Vec<String>),
 }
 
 /// Classify pending int `text` against what the machine admits —
-/// mirrors `mask::int_admissible`'s candidate logic exactly.
+/// mirrors `Machine::admits_int_prefix`'s candidate logic exactly.
 fn int_cursor(machine: &Machine, text: &str) -> IntClass {
     if text == "-" {
         return IntClass::BareMinus;
     }
-    if text == "0" || text == "-0" {
-        // Zero class only applies when AnyInt would otherwise merge;
-        // for candidate ints the Cands class below captures it via
-        // matching ("0" prefix-matches candidate 0 distinctly).
-        let allowed = machine.allowed();
-        if allowed.iter().any(|a| matches!(a, Allowed::AnyInt)) {
-            return IntClass::Zero;
-        }
-    }
     let allowed = machine.allowed();
     let any_int = allowed.iter().any(|a| matches!(a, Allowed::AnyInt));
     if any_int {
-        return IntClass::Any;
+        // `0`/`-0` stay distinct: digit continuations die via the
+        // leading-zero rule, unlike ordinary digits under AnyInt.
+        return if text == "0" || text == "-0" {
+            IntClass::Zero
+        } else {
+            IntClass::Any
+        };
     }
     let cands: Vec<i64> = allowed
         .iter()
@@ -114,41 +113,37 @@ fn int_cursor(machine: &Machine, text: &str) -> IntClass {
             _ => Vec::new(),
         })
         .collect();
+    // `-0` lexes to Int(0): normalize before prefix comparison.
     let cmp = if text == "-0" { "0" } else { text };
-    let mut matching: Vec<i64> = cands
+    let mut suffixes: Vec<String> = cands
         .iter()
-        .copied()
-        .filter(|c| c.to_string().starts_with(cmp))
+        .filter_map(|c| c.to_string().strip_prefix(cmp).map(str::to_string))
         .collect();
-    matching.sort_unstable();
-    matching.dedup();
-    // "-0" normalizes to 0 for value comparison.
-    let val = if text == "-0" {
-        Some(0)
-    } else {
-        text.parse::<i64>().ok()
-    };
-    let exact = val.map(|v| cands.contains(&v)).unwrap_or(false);
-    IntClass::Cands(matching, exact)
+    suffixes.sort_unstable();
+    suffixes.dedup();
+    IntClass::Cands(suffixes)
 }
 
-/// True when this state's canonical class is byte-exact: a constrained
-/// string position whose buffered raw contains an escape. These states
-/// form an unbounded family (every content byte is a new key) — spec
-/// MASK_TABLE.md caps them out of table enumeration; runtime falls back
-/// to live `compute_mask`, which is always exact.
-pub fn is_exact_escape_state(machine: &Machine, lexer: &Lexer) -> bool {
-    if !matches!(lexer.pending(), Pending::Str) {
-        return false;
+/// Human-readable quotient-class tag for a `(machine, lexer)` state —
+/// observability for table hit/miss analysis.
+pub fn state_class(machine: &Machine, lexer: &Lexer) -> &'static str {
+    match lexer.pending() {
+        Pending::None => "clean",
+        Pending::Int(text) => match int_cursor(machine, &text) {
+            IntClass::BareMinus => "int-bare-minus",
+            IntClass::Zero => "int-zero",
+            IntClass::Any => "int-any",
+            IntClass::Cands(..) => "int-cands",
+        },
+        Pending::Str => {
+            let dec = lexer.decoded_str_prefix().unwrap_or_default();
+            match string_cursor(machine, &dec) {
+                Cursor::Any => "str-any",
+                Cursor::Prefix(_) => "str-prefix",
+                Cursor::Dead => "str-dead",
+            }
+        }
     }
-    let Some((raw, _)) = lexer.str_state() else {
-        return false;
-    };
-    raw.contains(&b'\\')
-        && !machine
-            .allowed()
-            .iter()
-            .any(|a| matches!(a, Allowed::AnyString))
 }
 
 /// Canonical fingerprint of `(machine, lexer)` — the mask-cache and
@@ -165,7 +160,7 @@ pub fn canonical_key(machine: &Machine, lexer: &Lexer) -> u64 {
         }
         Pending::Str => {
             2u8.hash(&mut h);
-            let (raw, esc) = lexer.str_state().expect("Pending::Str implies str_state");
+            let (_, esc) = lexer.str_state().expect("Pending::Str implies str_state");
             match esc {
                 StrEsc::None => 0u8.hash(&mut h),
                 StrEsc::Backslash => 1u8.hash(&mut h),
@@ -174,7 +169,8 @@ pub fn canonical_key(machine: &Machine, lexer: &Lexer) -> u64 {
                     n.hash(&mut h);
                 }
             }
-            string_cursor(machine, raw).hash(&mut h);
+            let dec = lexer.decoded_str_prefix().unwrap_or_default();
+            string_cursor(machine, &dec).hash(&mut h);
         }
     }
     h.finish()
@@ -258,18 +254,31 @@ mod tests {
     }
 
     #[test]
-    fn escape_raw_stays_exact() {
+    fn escape_raws_merge_by_decoded_prefix() {
+        // `na` plain vs `n\u0061` escaped — same decoded prefix ("na",
+        // a prefix of candidate "name") → same canonical key. The
+        // decoded-prefix quotient keeps escaped string states finite
+        // (see MASK_TABLE.md).
         let (m, mut lx) = at_key_string();
-        lx.feed(b"a\\n").unwrap(); // raw contains backslash escape
+        lx.feed(b"na").unwrap();
         let k1 = canonical_key(&m, &lx);
         let mut lx2 = Lexer::new();
         let mut m2 = Machine::new(&obj_schema());
-        for t in ["{", "\"a\\t"] {
+        for t in ["{", "\"n\\u0061"] {
             for l in lx2.feed(t.as_bytes()).unwrap() {
                 m2.feed(&l).unwrap();
             }
         }
-        assert_ne!(k1, canonical_key(&m2, &lx2), "escape raws stay exact");
+        assert_eq!(k1, canonical_key(&m2, &lx2), "decoded-equal raws merge");
+        // A decoded prefix matching no candidate is Dead — distinct.
+        let mut lx3 = Lexer::new();
+        let mut m3 = Machine::new(&obj_schema());
+        for t in ["{", "\"z"] {
+            for l in lx3.feed(t.as_bytes()).unwrap() {
+                m3.feed(&l).unwrap();
+            }
+        }
+        assert_ne!(k1, canonical_key(&m3, &lx3), "distinct decoded content");
     }
 
     #[test]
@@ -349,10 +358,10 @@ mod tests {
         assert_ne!(drive("12"), drive("123"));
         // "12" and "124"-prefix... "124" IS a candidate → distinct too.
         assert_ne!(drive("12"), drive("124"));
-        // Two non-exact prefixes of the same candidate set merge:
-        // not constructible here ("1" matches both, "12" matches both —
-        // actually both match {123,124} and neither is exact → merge).
-        assert_eq!(drive("1"), drive("12"));
+        // "1" and "12" both match {123,124} but have different suffix
+        // spaces — the transition-closed quotient keeps them distinct
+        // (merging them was the soundness bug fixed 2026-12-10).
+        assert_ne!(drive("1"), drive("12"));
     }
 
     #[test]

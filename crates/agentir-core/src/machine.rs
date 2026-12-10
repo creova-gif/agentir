@@ -13,6 +13,7 @@
 //! are rejected; nothing is ever silently accepted.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use crate::error::DecodeError;
 use crate::ir::{Field, Node};
@@ -51,13 +52,13 @@ pub enum Allowed {
 
 #[derive(Debug, Clone)]
 struct ObjCtx {
-    fields: Vec<Field>,
+    fields: Arc<Vec<Field>>,
     used: HashSet<String>,
     satisfied: HashSet<String>, // required fields completed
 }
 
 impl ObjCtx {
-    fn new(fields: Vec<Field>) -> Self {
+    fn new(fields: Arc<Vec<Field>>) -> Self {
         Self {
             fields,
             used: HashSet::new(),
@@ -93,7 +94,7 @@ enum Kont {
         kont: Box<Kont>,
     },
     /// Completed an array element; then expect `,`/`]`.
-    ArrElem { elem: Node, kont: Box<Kont> },
+    ArrElem { elem: Arc<Node>, kont: Box<Kont> },
 }
 
 /// One stack entry = what must come next.
@@ -125,12 +126,12 @@ enum Expect {
     ObjNext { ctx: ObjCtx, kont: Kont },
     /// Inside array: next element value, or `]` when `allow_close`.
     ArrValue {
-        elem: Node,
+        elem: Arc<Node>,
         kont: Kont,
         allow_close: bool,
     },
     /// After an array element: `,` or `]`.
-    ArrNext { elem: Node, kont: Kont },
+    ArrNext { elem: Arc<Node>, kont: Kont },
 }
 
 /// The decode machine. `accepted` means the top-level value completed;
@@ -244,7 +245,7 @@ impl Machine {
                 },
             },
             Expect::ArrValue { elem, kont, .. } => Expect::Value {
-                node: elem.clone(),
+                node: (*elem).clone(),
                 kont: Kont::ArrElem {
                     elem,
                     kont: Box::new(kont),
@@ -293,7 +294,7 @@ impl Machine {
             (Expect::Value { node, kont }, Lexeme::LBracket) => match node {
                 Node::Array(elem) => {
                     self.stack.push(Expect::ArrValue {
-                        elem: *elem,
+                        elem,
                         kont,
                         allow_close: true,
                     });
@@ -373,6 +374,43 @@ impl Machine {
         }
     }
 
+    /// String scalar admitted at the current position — borrow-based,
+    /// no `Allowed` materialization (mask hot path).
+    pub(crate) fn admits_string(&self) -> bool {
+        match self.stack.last() {
+            Some(Expect::Value { node, .. }) | Some(Expect::ObjValue { ty: node, .. }) => {
+                node_admits_string(node)
+            }
+            Some(Expect::ArrValue { elem, .. }) => node_admits_string(elem),
+            Some(Expect::ObjKeyOrEnd { ctx, .. }) => {
+                ctx.fields.iter().any(|f| !ctx.used.contains(&f.name))
+            }
+            _ => false,
+        }
+    }
+
+    /// Pending integer text (`-?[0-9]*`) admitted — borrow-based mirror
+    /// of `Allowed::AnyInt`/`Ints` admissibility.
+    pub(crate) fn admits_int_prefix(&self, text: &str) -> bool {
+        let node: &Node = match self.stack.last() {
+            Some(Expect::Value { node, .. }) | Some(Expect::ObjValue { ty: node, .. }) => node,
+            Some(Expect::ArrValue { elem, .. }) => elem,
+            _ => return false,
+        };
+        match node {
+            // Lexer guarantees `-?[0-9]*`; digit count is bounded at 19.
+            Node::Integer => true,
+            Node::Enum(values) => {
+                // `-0` lexes to Int(0): normalize before prefix comparison.
+                let cmp = if text == "-0" { "0" } else { text };
+                values.iter().any(|v| {
+                    matches!(v, EnumValue::Int(i) if i.to_string().starts_with(cmp))
+                })
+            }
+            _ => false,
+        }
+    }
+
     /// Signal end-of-input. Errors if the document is incomplete.
     pub fn eof(&self) -> Result<(), DecodeError> {
         if self.accepted {
@@ -432,7 +470,7 @@ fn hash_node(h: &mut DefaultHasher, n: &Node) {
         Node::Object { fields } => {
             0u8.hash(h);
             fields.len().hash(h);
-            for f in fields {
+            for f in fields.iter() {
                 f.name.hash(h);
                 f.required.hash(h);
                 hash_node(h, &f.ty);
@@ -447,7 +485,7 @@ fn hash_node(h: &mut DefaultHasher, n: &Node) {
         Node::Enum(values) => {
             4u8.hash(h);
             values.len().hash(h);
-            for v in values {
+            for v in values.iter() {
                 match v {
                     crate::schema::EnumValue::Str(s) => {
                         0u8.hash(h);
@@ -465,7 +503,7 @@ fn hash_node(h: &mut DefaultHasher, n: &Node) {
 
 fn hash_ctx(h: &mut DefaultHasher, ctx: &ObjCtx) {
     ctx.fields.len().hash(h);
-    for f in &ctx.fields {
+    for f in ctx.fields.iter() {
         f.name.hash(h);
         f.required.hash(h);
         hash_node(h, &f.ty);
@@ -550,6 +588,16 @@ fn hash_expect(h: &mut DefaultHasher, e: &Expect) {
             hash_node(h, elem);
             hash_kont(h, kont);
         }
+    }
+}
+
+fn node_admits_string(n: &Node) -> bool {
+    match n {
+        Node::String => true,
+        Node::Enum(values) => values
+            .iter()
+            .any(|v| matches!(v, EnumValue::Str(_))),
+        _ => false,
     }
 }
 

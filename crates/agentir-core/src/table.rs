@@ -3,8 +3,8 @@
 //! docs/architecture/MASK_TABLE.md.
 //!
 //! The table is an optimization cache, never a correctness dependency:
-//! states not covered (budget exhausted, escape-raw `Exact` states,
-//! adversarial vocabs) fall back to live `compute_mask` at runtime.
+//! states not covered (budget exhausted, adversarial vocabs) fall back
+//! to live `compute_mask` at runtime.
 //! `coverage` reports what fraction of *enumerated* states made it —
 //! honest reporting per moat policy (no fabricated completeness).
 
@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{json, Value};
 
-use crate::canon::{canonical_key, is_exact_escape_state};
+use crate::canon::canonical_key;
 use crate::error::{ArtifactError, SchemaError};
 use crate::ir::Node;
 use crate::lexer::Lexer;
@@ -36,9 +36,9 @@ pub struct MaskTable {
     /// States discovered but not yet expanded when budget hit, plus
     /// states never reached because expansion stopped early.
     pub frontier: usize,
-    /// Successor states skipped because they're byte-exact escape-raw
-    /// string states — unbounded family, excluded per MASK_TABLE.md;
-    /// runtime serves them via live compute.
+    /// Successor states skipped for escaping the enumerable family —
+    /// legacy counter, always 0 since the decoded-prefix quotient made
+    /// escape-raw states finite (kept for artifact-format compat).
     pub skipped_exact: usize,
     /// True if `budget` stopped enumeration — table is partial.
     pub budget_exceeded: bool,
@@ -80,7 +80,6 @@ pub fn compile_table(
     queue.push_back((start_m, start_l));
 
     let mut budget_exceeded = false;
-    let mut skipped_exact = 0usize;
     while let Some((m, lx)) = queue.pop_front() {
         if entries.len() >= budget {
             budget_exceeded = true;
@@ -92,18 +91,14 @@ pub fn compile_table(
         // Only mask-allowed tokens can be successors — disallowed tokens
         // fail `advance` by definition. Dedup happens inline via `seen`
         // so the queue never holds more than one copy per canonical key.
+        // Escaped-string states quotient by decoded prefix (finite), so
+        // they enumerate like any other state.
         if !m.is_complete() {
             for id in mask.iter_allowed() {
                 let Some(text) = vocab.text(id) else { continue };
                 let Some((m2, l2)) = advance(&m, &lx, text) else {
                     continue;
                 };
-                // Byte-exact escape states are an unbounded family —
-                // skip enqueueing; runtime falls back to live compute.
-                if is_exact_escape_state(&m2, &l2) {
-                    skipped_exact += 1;
-                    continue;
-                }
                 let k2 = canonical_key(&m2, &l2);
                 if seen.insert(k2) {
                     queue.push_back((m2, l2));
@@ -117,7 +112,7 @@ pub fn compile_table(
         vocab_size: vocab.len(),
         explored: entries.len(),
         frontier: queue.len(),
-        skipped_exact,
+        skipped_exact: 0,
         budget_exceeded,
         entries,
     })

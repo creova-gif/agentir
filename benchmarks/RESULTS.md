@@ -1,5 +1,11 @@
 # Benchmark results — mask-step latency vs XGrammar
 
+**Latest (2026-12-10):** the escape-state coverage gap is closed —
+100% table hit rate on both walk and greedy policies; agentir at
+0.90–1.08× xgrammar mean in release. See the 2026-12-10 update below.
+The headline table immediately below is the *historical* pre-fix run,
+kept for the record.
+
 Harness: `benchmarks/mask_compare.py`. Both engines run an identical
 deterministic pseudo-random walk over the allowed-token set (same
 schema, same Mistral-7B-v0.1 tokenizer.json, vocab 32,000, 512 steps ×
@@ -101,25 +107,52 @@ marketing claim — the greedy trajectory does not terminate within
 trajectory artifact shared by both engines).
 
 **Remaining honest gaps:**
-- `compute_mask` fallback is still O(vocab × clone+simulate) — the
-  cliff is bounded only by how rarely uncovered states occur. Real
-  models can still produce escapes in constrained strings (rare but
-  legal); each such string costs one live compute per distinct
-  canonical state until it closes.
-- Table compile cost: ~33 s for this schema+vocab (one-time,
-  `--mask-table-budget 100000`, 231 states, 1.86 MB artifact).
-- Session open ≈ 73 ms (artifact + tokenizer load) vs xgrammar
+- `compute_mask` fallback is still O(vocab × simulate) per uncovered
+  state — now bounded to ~tens of ms on a 32k vocab (Arc-shared IR
+  children killed the per-token deep clone; rayon parallelizes the
+  scan on vocabs ≥4,096; `pending_ok` admissibility is borrow-based).
+  Uncovered states should be rare: the decoded-prefix quotient made
+  escaped-string states enumerable.
+- Table compile cost: 971 states for this schema+vocab (one-time,
+  `--mask-table-budget 50000`, ~7.8 MB artifact).
+- Session open ≈ 0.2–1.1 s (artifact + tokenizer load) vs xgrammar
   compile+TokenizerInfo ≈ 46 ms.
+
+## Update — decoded-prefix quotient + Arc-shared IR (2026-12-10)
+
+The escape-raw coverage gap is **closed**: `Cursor::Exact` (raw-bytes,
+unbounded) was replaced by `Prefix(dec)`/`Dead` over the *decoded*
+string prefix — what the machine actually checks at the closing quote.
+Escaped-string states are now finite (bounded by candidate length or
+one `Dead` class) and enumerate like any other state; `skipped_exact`
+stays in the artifact format (always 0). Table for this schema grew
+231 → 971 states, still 100% enumerated coverage.
+
+Cost side: `Node` children are `Arc`-shared (per-token `Machine` clone
+is refcount bumps, not schema deep-copies), `pending_ok` no longer
+materializes `Allowed` vectors, and `compute_mask` parallelizes the
+vocab scan via rayon above 4,096 tokens.
+
+| policy | build | steps | table hit rate | live computes | agentir mean µs/step | xgrammar mean µs/step | ratio |
+|---|---|---|---|---|---|---|---|
+| **walk** | **release** | **1,536** | **100% (1,536/1,536)** | **0** | **28.8** | **31.9** | **0.90×** |
+| **greedy** | **release** | **2,560** | **100% (2,560/2,560)** | **0** | **39.4** | **36.5** | **1.08×** |
+
+`MaskSession.state_class()` reports the quotient class of the current
+state (`clean`, `str-any`, `str-prefix`, `str-dead`, `int-*`) — used
+by `miss_classes` in the benchmark to attribute live computes.
+
+Caveat: xgrammar's step cost varied 40–770 µs across runs on this
+machine (noisy environment); the agentir table path is a stable
+~0.7–2 µs lookup plus ~28 µs shared Python/numpy unpack, so parity
+is the honest claim — treat the walk-policy win as noise-level.
 
 ## What this means for the moat register
 
-- Moat G (scale economies): **M1 — measured baseline exists, updated
-  2026-10-10.** Table-hit path is at parity with xgrammar on realistic
-  trajectories (1.07× mean, release); the residual risk is the
-  `compute_mask` fallback cliff on uncovered states (escapes in
-  constrained strings, quotient edge cases). Closing that — faster
-  fallback and/or enumerating escape-successor keys — is the
-  highest-leverage optimization found to date.
+- Moat G (scale economies): **M3-verified direction** — table-hit path
+  at/above xgrammar parity on both adversarial and completion-seeking
+  trajectories (0.90–1.08× mean, release, 100% coverage). The
+  `compute_mask` fallback cliff is now bounded (~tens of ms) and rare.
 - Moat A: conformance/verification claims unaffected — this is a
   performance gap, not a correctness one.
 

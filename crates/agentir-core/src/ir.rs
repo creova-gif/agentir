@@ -5,9 +5,14 @@
 //! v0 IR mirrors the validated schema dialect; FSM lowering and per-
 //! tokenizer mask-table emission land in Phase 1 continuation.
 
+use std::sync::Arc;
+
 use crate::schema::{EnumValue, Schema};
 
 /// Grammar IR node kinds.
+///
+/// Children are `Arc`-shared so `Node::clone` (invoked per simulated
+/// token on the mask hot path) is a refcount bump, not a deep copy.
 ///
 /// Serialization is hand-rolled in `artifact.rs` (`node_to_json` /
 /// `node_from_json`) — serde derive on this recursive type overflows
@@ -16,15 +21,15 @@ use crate::schema::{EnumValue, Schema};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Node {
     /// JSON object: ordered fields with required/optional markers.
-    Object { fields: Vec<Field> },
+    Object { fields: Arc<Vec<Field>> },
     /// JSON array of a single element type.
-    Array(Box<Node>),
+    Array(Arc<Node>),
     /// JSON string (any content in v0 — pattern constraints unsupported).
     String,
     /// JSON integer.
     Integer,
     /// Closed set of literal values.
-    Enum(Vec<EnumValue>),
+    Enum(Arc<Vec<EnumValue>>),
 }
 
 /// One object field: name + type + whether it may be omitted.
@@ -46,7 +51,7 @@ impl Node {
             Node::Object { fields } => {
                 let mut props = Map::new();
                 let mut required = Vec::new();
-                for f in fields {
+                for f in fields.iter() {
                     props.insert(f.name.clone(), f.ty.to_json_schema());
                     if f.required {
                         required.push(Value::String(f.name.clone()));
@@ -88,18 +93,20 @@ pub fn lower(schema: &Schema) -> Node {
             properties,
             required,
         } => Node::Object {
-            fields: properties
-                .iter()
-                .map(|(name, sub)| Field {
-                    name: name.clone(),
-                    ty: lower(sub),
-                    required: required.contains(name),
-                })
-                .collect(),
+            fields: Arc::new(
+                properties
+                    .iter()
+                    .map(|(name, sub)| Field {
+                        name: name.clone(),
+                        ty: lower(sub),
+                        required: required.contains(name),
+                    })
+                    .collect(),
+            ),
         },
-        Schema::Array(inner) => Node::Array(Box::new(lower(inner))),
+        Schema::Array(inner) => Node::Array(Arc::new(lower(inner))),
         Schema::String => Node::String,
         Schema::Integer => Node::Integer,
-        Schema::Enum(values) => Node::Enum(values.clone()),
+        Schema::Enum(values) => Node::Enum(Arc::new(values.clone())),
     }
 }

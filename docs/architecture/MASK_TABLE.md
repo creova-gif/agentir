@@ -1,10 +1,10 @@
 # Mask-table compiler — design spec (Phase-1 continuation)
 
 Status: **implemented** (`table.rs`, `canon.rs`; `agentir compile
---mask-table-budget N`). First real-vocab run: Qwen2.5 151,665-token
-vocab × 3-field schema → **199 canonical states, 100% quotiented
-coverage, ~48s compile** (M-series laptop, release). 15,495
-exact-escape successor edges excluded by design (runtime fallback).
+--mask-table-budget N`). Mistral-32k vocab × tool_call schema →
+**971 canonical states, 100% quotiented coverage**. Escaped-string
+states quotient by *decoded prefix* (finite — bounded by candidate
+lengths), so escape paths enumerate and hit like any other state.
 `.air.mask_table` carries `fprint-bitmask-v1` entries; misses fall
 back to live `compute_mask` — the table is an optimization cache,
 never a correctness dependency.
@@ -42,42 +42,52 @@ and runtime, no serialized trie needed):
 | Cursor | Condition | Rationale |
 |---|---|---|
 | `Any` | allowed set contains `AnyString` | every content valid → all futures identical |
-| `Prefix(raw)` | escape-free raw that is a prefix of ≥1 candidate | distinct prefixes have distinct masks (`"n"` vs `"na"`); bounded by candidate lengths |
-| `Dead` | escape-free raw that is a prefix of NO candidate | all close-tokens dead; continuations identical → one state |
-| `Exact(raw)` | raw contains `\` (escape-encoded) | decoded-prefix tracking deferred; escapes in identifiers are pathological — keep exact, budget-capped |
+| `Prefix(dec)` | decoded prefix of ≥1 candidate | distinct decoded prefixes have distinct masks; bounded by candidate lengths |
+| `Dead` | decoded prefix of NO candidate | all close-tokens dead; continuations identical → one state |
+
+The decoded prefix (escapes resolved, trailing *incomplete* escape
+excluded — its `StrEsc` position is keyed separately) is what the
+machine actually checks at the closing quote: two raws that decode to
+the same bytes have identical futures and merge (`"na"` ≡ `"n\u0061"`).
+Escapes therefore cost nothing extra — the earlier byte-exact `Exact`
+class was an unbounded family and was removed; `skipped_exact` remains
+in the artifact format (always 0) for compatibility. Unpaired
+surrogates mid-pair decode to a deterministic placeholder triple —
+such prefixes can never match a candidate, but stay finite.
 
 Key consequence: reachable canonical string states are bounded —
-`Prefix` raws ⊆ candidate prefixes, everything else collapses to
-`Any`/`Dead`/`Exact`. No trie serialization required; the canonical key
-is a pure function of `(machine, lexer)` recomput-able at runtime.
+`Prefix` dec ⊆ candidate prefixes, everything else collapses to
+`Any`/`Dead`. No trie serialization required; the canonical key is a
+pure function of `(machine, lexer)` recomput-able at runtime.
 
 `Pending::Int(text)`: **implemented as viability classes**
 (`IntClass` in `canon.rs`), not literal text — literal keying made
 integer states infinite (`"1"`,`"12"`,`"123"`…) and produced an 11.5M-state
 frontier on the first enumeration attempt. Classes: `BareMinus` (`-`),
-`Zero` (`0`/`-0`, leading-zero rule), `Any` (AnyInt admitted — value
-irrelevant to the machine), `Cands(matching, exact)` (enum-int
-candidates still prefix-matched + whether pending text already *is* a
-candidate — needed because a closer completes the value and enum
-membership is checked on flush). Two texts in one class have identical
-allowed-token sets; tests cover prefix-vs-exact divergence.
+`Zero` (`0`/`-0` under AnyInt, leading-zero rule), `Any` (AnyInt
+admitted — value irrelevant to the machine), `Cands(suffixes)` —
+the sorted suffix each enum-int candidate still needs (`""` = exact).
+Suffix-space keying is **transition-closed**: the earlier
+`(matching-set, is-exact)` class merged `"1"` and `"12"` on
+{123,124} even though their successor masks diverge — suffix sets
+distinguish them and stay finite (bounded by candidate count ×
+digit length).
 
 `Esc` state (`None`/`Backslash`/`Unicode{n}`) is part of the key — it
 gates which bytes are legal next.
 
 ## Lexer/canonical-key changes (as implemented)
 
-- `Lexer::str_state()` exposes `(raw_bytes, StrEsc)` — no separate
-  `str_raw` needed.
+- `Lexer::str_state()` exposes `(raw_bytes, StrEsc)`;
+  `Lexer::decoded_str_prefix()` returns the escape-resolved content
+  minus the trailing partial escape — the `Prefix`/`Dead` key input.
 - **No trie was built.** `string_cursor` derives candidates directly
   from `machine.allowed()` per state (`Allowed::Strings` /
   `AnyString`); candidate sets are small (field names, enum members)
   so a linear `starts_with` scan beats trie construction cost.
-- Escape-containing raw under a *constrained* string position →
-  `Exact(raw)`; `canon::is_exact_escape_state` lets the enumerator
-  skip enqueueing these successors entirely (`skipped_exact` counter,
-  serialized into the artifact). Unconstrained (`AnyString`) positions
-  collapse to `Any` before the escape check — escapes there are free.
+- Escaped-raw states enumerate normally: the decoded-prefix quotient
+  keeps them finite. `skipped_exact` remains serialized (always 0)
+  for `.air` format compatibility.
 
 ## Enumeration algorithm (as implemented in `table.rs`)
 
@@ -91,7 +101,6 @@ while let Some((m, lx)) = worklist.pop_front():
     mask = compute_mask(vocab, m, lx)          # O(vocab) simulation
     for id in mask.iter_allowed():             # allowed-only, not full vocab
         (m', l') = advance(m, lx, token_text(id))   # viability-checked clone
-        if is_exact_escape_state(m', l'): skipped_exact++; continue
         key' = canonical_key(m', l')
         if key' not in seen: seen.insert; worklist.push((m', l'))
     entries.push((key, mask))
@@ -106,9 +115,9 @@ reporting, serialized into the artifact.
 ```json
 "mask_table": {
   "encoding": "fprint-bitmask-v1",
-  "vocab_size": 151665,
-  "explored": 199, "frontier": 0,
-  "skipped_exact": 15495, "budget_exceeded": false,
+  "vocab_size": 32000,
+  "explored": 971, "frontier": 0,
+  "skipped_exact": 0, "budget_exceeded": false,
   "entries": [ {"fp": <u64>, "mask_hex": "<hex bytes>"}, ... ]
 }
 ```
@@ -147,17 +156,16 @@ vs `"1"` divergence, enum string prefixes.
   ObjCtx by (remaining-name-set, satisfied-set) rather than full used
   set; requires Machine fingerprint change — defer until a schema
   demands it).
-- Escape-raw `Exact` states can still explode on adversarial vocabs;
-  budget cap + coverage reporting is the guard.
-- **Confirmed coverage gap (2026-10-10, benchmarks/RESULTS.md):** skipping
-  `Exact` states means their *successors* are never enumerated either —
-  any runtime path through an escape inside a constrained string lands
-  on canonical keys absent from the table and misses until the string
-  closes. Adversarial-but-legal walks measured ~44–55% miss rate;
-  realistic completion-seeking trajectories measured 100% hit rate
-  (2,560/2,560 steps, zero live computes). Mitigations to evaluate:
-  enumerate successors of Exact states under a bounded escape budget,
-  or quotient Exact raws by decoded-prefix class instead of raw bytes.
+- **Resolved (2026-12-10):** the escape-raw coverage gap — raw-keyed
+  `Exact` states were an unbounded family excluded from enumeration,
+  so any runtime path through an escaped char in a constrained string
+  missed until the string closed (~44–55% miss under adversarial
+  walk). The decoded-prefix quotient made those states finite;
+  walk-policy hit rate is now 100% (1,536/1,536, zero live computes).
+- `compute_mask` fallback cost remains O(vocab) per uncovered state —
+  Arc-shared IR children + borrow-based admissibility + rayon
+  parallel scan (≥4,096-token vocabs) bound it to ~tens of ms on a
+  32k vocab; further reduction is the residual engineering item.
 - Multi-byte UTF-8 split across token boundary: cursor is byte-level so
   it's handled, but `HfVocab` per-token decode has the known v0
   limitation (documented in tokenizer.rs).

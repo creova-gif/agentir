@@ -105,6 +105,8 @@ def bench_agentir(schema_src, tok_path, hf_tok, max_steps, repeats,
     cliff = 0  # steps >1ms — proxy for live compute_mask fallback
     table_hits = 0
     live_computes = 0
+    miss_classes = {}  # quotient-class -> live-compute count
+    has_class = hasattr(sess, "state_class")
     for _ in range(repeats):
         sess = open_session()
         ts = []
@@ -112,6 +114,7 @@ def bench_agentir(schema_src, tok_path, hf_tok, max_steps, repeats,
             step = 0
             while not sess.is_complete() and step < max_steps:
                 t = time.perf_counter_ns()
+                prev_live = sess.live_computes() if has_stats else 0
                 if has_words:
                     # O(vocab/64) bitset copy + numpy unpack — same shape
                     # of work the xgrammar path does.
@@ -121,6 +124,9 @@ def bench_agentir(schema_src, tok_path, hf_tok, max_steps, repeats,
                     allowed = np.nonzero(bits)[0]
                 else:
                     allowed = sess.allowed_ids()
+                if has_stats and sess.live_computes() > prev_live and has_class:
+                    cls = sess.state_class()
+                    miss_classes[cls] = miss_classes.get(cls, 0) + 1
                 if len(allowed) == 0:
                     break
                 if policy == "greedy":
@@ -154,6 +160,8 @@ def bench_agentir(schema_src, tok_path, hf_tok, max_steps, repeats,
         out["table_hit_rate"] = (
             round(table_hits / (table_hits + live_computes), 4)
             if table_hits + live_computes else None)
+        if miss_classes:
+            out["miss_classes"] = miss_classes
     return out
 
 

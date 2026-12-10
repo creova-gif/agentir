@@ -171,9 +171,11 @@ fn value_to_node(v: &Value, depth: usize) -> Result<Node, ArtifactError> {
                 )?;
                 fields.push(Field { name, ty, required });
             }
-            Ok(Node::Object { fields })
+            Ok(Node::Object {
+                fields: std::sync::Arc::new(fields),
+            })
         }
-        "array" => Ok(Node::Array(Box::new(value_to_node(
+        "array" => Ok(Node::Array(std::sync::Arc::new(value_to_node(
             obj.get("elem")
                 .ok_or_else(|| bad("array node missing `elem`"))?,
             depth + 1,
@@ -210,7 +212,7 @@ fn value_to_node(v: &Value, depth: usize) -> Result<Node, ArtifactError> {
                     _ => return Err(bad("enum value type must be `str` or `int`")),
                 });
             }
-            Ok(Node::Enum(values))
+            Ok(Node::Enum(std::sync::Arc::new(values)))
         }
         other => Err(bad(&format!("unknown IR node kind `{other}`"))),
     }

@@ -217,6 +217,25 @@ impl Lexer {
         }
     }
 
+    /// Decoded content of a pending string, excluding a trailing
+    /// incomplete escape (whose parser position is keyed separately via
+    /// `StrEsc`). Escape-free prefixes return the raw bytes unchanged.
+    /// Used by the canonical state key's decoded-prefix quotient — see
+    /// docs/architecture/MASK_TABLE.md.
+    pub(crate) fn decoded_str_prefix(&self) -> Option<Vec<u8>> {
+        let (raw, esc) = self.str_state()?;
+        let cut = match esc {
+            StrEsc::None => 0,
+            StrEsc::Backslash => 1,
+            StrEsc::Unicode(n) => 2 + n as usize,
+        };
+        let body = &raw[..raw.len() - cut];
+        if !body.contains(&b'\\') {
+            return Some(body.to_vec());
+        }
+        Some(decode_prefix_bytes(body))
+    }
+
     /// Stable hash of the buffered state — cache key component.
     pub fn fingerprint(&self) -> u64 {
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -296,6 +315,83 @@ fn decode_string(raw: &[u8]) -> Result<String, DecodeError> {
         i += 2;
     }
     String::from_utf8(out).map_err(|_| lex_err("invalid UTF-8 in string"))
+}
+
+/// Byte-level decode of a string prefix whose escapes are all complete
+/// (the caller cuts any trailing partial escape). Mirrors
+/// `decode_string` but tolerant by construction: unpaired surrogates
+/// emit the code point's raw UTF-8 triple instead of erroring, so the
+/// output stays finite and deterministic for canonical keying — such
+/// prefixes can never match a valid candidate string anyway.
+fn decode_prefix_bytes(raw: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] != b'\\' {
+            out.push(raw[i]);
+            i += 1;
+            continue;
+        }
+        // raw[i] == '\\'; the escape letter and hex digits were
+        // validated during feed, and trailing partials are cut.
+        if raw[i + 1] == b'u' {
+            let cp = raw
+                .get(i + 2..i + 6)
+                .and_then(|s| hex4(s).ok())
+                .unwrap_or(0xFFFD);
+            if (0xD800..0xDC00).contains(&cp)
+                && raw.get(i + 6) == Some(&b'\\')
+                && raw.get(i + 7) == Some(&b'u')
+            {
+                if let Some(lo) = raw.get(i + 8..i + 12).and_then(|s| hex4(s).ok()) {
+                    if (0xDC00..0xE000).contains(&lo) {
+                        push_cp(&mut out, 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00));
+                        i += 12;
+                        continue;
+                    }
+                }
+            }
+            push_cp(&mut out, cp);
+            i += 6;
+            continue;
+        }
+        let cp = match raw[i + 1] {
+            b'"' => '"' as u32,
+            b'\\' => '\\' as u32,
+            b'/' => '/' as u32,
+            b'b' => 0x08,
+            b'f' => 0x0c,
+            b'n' => '\n' as u32,
+            b'r' => '\r' as u32,
+            b't' => '\t' as u32,
+            // Unreachable: feed() validated the escape letter.
+            _ => {
+                out.push(raw[i]);
+                i += 1;
+                continue;
+            }
+        };
+        push_cp(&mut out, cp);
+        i += 2;
+    }
+    out
+}
+
+/// UTF-8-encode `cp` into `out`; surrogate code points (which
+/// `char::from_u32` rejects) emit their raw 3-byte UTF-8 triple — a
+/// deterministic placeholder for canonical keying.
+fn push_cp(out: &mut Vec<u8>, cp: u32) {
+    match char::from_u32(cp) {
+        Some(c) => {
+            let mut buf = [0u8; 4];
+            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+        }
+        None => out.extend_from_slice(&[
+            0xED,
+            0xA0 | ((cp >> 6) & 0x3F) as u8,
+            0x80 | (cp & 0x3F) as u8,
+        ]),
+    }
 }
 
 fn hex4(b: &[u8]) -> Result<u32, DecodeError> {

@@ -382,7 +382,7 @@ fn ir_stats(node: &agentir_core::Node) -> (usize, usize, usize) {
             let mut n = 1;
             let mut f = fields.len();
             let mut e = 0;
-            for field in fields {
+            for field in fields.iter() {
                 let (cn, cf, ce) = ir_stats(&field.ty);
                 n += cn;
                 f += cf;
@@ -442,7 +442,7 @@ fn print_ir(node: &agentir_core::ir::Node, depth: usize) {
     match node {
         Node::Object { fields } => {
             println!("{pad}object ({} fields)", fields.len());
-            for f in fields {
+            for f in fields.iter() {
                 let req = if f.required { "required" } else { "optional" };
                 println!("{pad}  .{} ({req})", f.name);
                 print_ir(&f.ty, depth + 2);
