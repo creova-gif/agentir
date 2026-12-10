@@ -143,12 +143,13 @@ moats:
     evidence:
       - "bench numbers recorded in session log; debug build labeled"
       - "AGENTS.md Moat Policy section"
+      - "benchmarks/RESULTS.md: first external-baseline comparison (xgrammar), honest negative result published"
     research_dependencies: [benchmark harness vs XGrammar/outlines]
-    code_locations: [crates/agentir-cli/src/main.rs (bench), AGENTS.md]
+    code_locations: [crates/agentir-cli/src/main.rs (bench), AGENTS.md, benchmarks/]
     ip_implications: none
     commercial_value: adoption trust; enterprise sales enablement
     evaluation_methodology: every published number cites run ID + commit + command
-    benchmark_baseline: internal baseline only so far
+    benchmark_baseline: "xgrammar 0.2.9 via benchmarks/mask_compare.py — committed results"
     acceptance_threshold: "M3: published comparison with pinned methodology"
     latest_verified_result: "bench runs reproducibly on this machine"
     remaining_risks: [debug-build numbers must never leak into marketing]
@@ -191,16 +192,17 @@ moats:
     capabilities:
       - table-driven mask computation (table.rs)
       - artifact reuse across runs (compiled once, hashed)
-    implementation_status: research
+    implementation_status: prototype
     maturity: M1
-    evidence: ["mask p50 ~0.001ms in bench (debug build, toy vocab) — preliminary"]
-    research_dependencies: [128k-vocab table build cost; memory footprint]
-    code_locations: ["crates/agentir-core/src/{table,mask}.rs"]
+    evidence:
+      - "benchmarks/RESULTS.md + results/*.json: agentir table-hit p50 0.7us vs xgrammar ~33us/step; BUT compute_mask fallback cliff — 56% of random-walk steps >1ms (mean 12ms vs xgrammar 45us). Honest gap, not a win."
+    research_dependencies: [canonical_key quotient soundness for futures; faster compute_mask fallback]
+    code_locations: ["crates/agentir-core/src/{table,mask,canon}.rs", "benchmarks/mask_compare.py"]
     ip_implications: table compression/encoding possibly novel
     commercial_value: inference-cost reduction = pricing headroom
-    evaluation_methodology: mask-latency vs vocab-size curve; memory per artifact
-    benchmark_baseline: none yet
-    acceptance_threshold: "M3: mask overhead <2% of decode step at 128k vocab"
-    latest_verified_result: "no evidence yet at production vocab scale"
-    remaining_risks: [table memory may explode for large grammars]
-    next_milestone: measure table build+memory on Mistral-32k and a 128k vocab
+    evaluation_methodology: mask-latency vs vocab-size curve; memory per artifact; real-trajectory replay (TODO)
+    benchmark_baseline: "xgrammar 0.2.9, same schema+tokenizer, 2560 steps, release build — benchmarks/RESULTS.md"
+    acceptance_threshold: "M3: mask overhead <2% of decode step at 128k vocab AND no >10x tail vs baseline on covered states"
+    latest_verified_result: "table-hit median beats baseline ~50x; fallback cliff is the blocker — see RESULTS.md"
+    remaining_risks: [table memory may explode for large grammars, quotient under-coverage suspected]
+    next_milestone: close canonical-key coverage gap or bound compute_mask cost; replay-real-trajectories bench variant

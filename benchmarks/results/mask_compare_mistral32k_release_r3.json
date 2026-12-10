@@ -1,0 +1,43 @@
+{
+  "benchmark": "mask_compare_greedy",
+  "schema": "examples/tool_call.schema.json",
+  "tokenizer": "/tmp/mistral-tokenizer.json",
+  "vocab_size": 32000,
+  "max_steps": 512,
+  "repeats": 5,
+  "agentir": {
+    "init_s": 0.053851207994739525,
+    "vocab": 32000,
+    "mask_api": "mask_words",
+    "steps_completed": 512,
+    "finish_ok": false,
+    "step_latency": {
+      "n": 2560,
+      "mean_us": 11847.459,
+      "p50_us": 15587.917,
+      "p95_us": 19528.834,
+      "p99_us": 59444.708,
+      "max_us": 502314.625
+    },
+    "error": "IncompleteOutputError: partial lexeme pending at end of generation"
+  },
+  "xgrammar": {
+    "compile_s": 0.0037015830021118745,
+    "tokenizer_info_s": 0.04457116599951405,
+    "vocab": 32000,
+    "steps_completed": 512,
+    "finish_ok": false,
+    "step_latency": {
+      "n": 2560,
+      "mean_us": 33.535,
+      "p50_us": 32.125,
+      "p95_us": 39.708,
+      "p99_us": 43.708,
+      "max_us": 833.292
+    },
+    "error": null
+  },
+  "agentir_mean_us": 11847.459,
+  "xgrammar_mean_us": 33.535,
+  "ratio_agentir_over_xgrammar": 353.29
+}

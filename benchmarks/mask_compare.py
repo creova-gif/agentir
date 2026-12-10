@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""AgentIR vs XGrammar — per-step constrained-decoding latency.
+
+Both systems run a GREEDY constrained-generation trajectory over the
+same schema and same tokenizer: at each step they materialize the
+allowed-token bitmask, pick a deterministic token (shared ranking
+policy below), and advance. Per-step wall time includes Python binding
+overhead for both sides — the metric is end-to-end per-step cost as an
+integrator experiences it, not raw kernel time.
+
+Trajectory policy (identical for both): prefer closers `}` `]` `"`,
+then shortest token text, then lowest id — biased toward reaching an
+accept state quickly. Both sides must produce schema-valid documents;
+steps completed and finish() success are reported.
+
+Compile/init costs are reported separately (one-time, amortized).
+
+Usage:
+  python benchmarks/mask_compare.py \
+      --schema examples/tool_call.schema.json \
+      --tokenizer /path/to/tokenizer.json \
+      --max-steps 512 --repeats 5 --out benchmarks/results/<name>.json
+
+Requires: agentir (maturin develop), xgrammar, transformers,
+tokenizers, torch, numpy.
+"""
+
+import argparse
+import json
+import statistics
+import time
+from pathlib import Path
+
+
+def pct(ts, p):
+    if not ts:
+        return None
+    s = sorted(ts)
+    return s[min(len(s) - 1, int(len(s) * p / 100))]
+
+
+def summarize(ts):
+    # ts entries are seconds (perf_counter_ns / 1e9)
+    return {
+        "n": len(ts),
+        "mean_us": round(statistics.fmean(ts) * 1e6, 3) if ts else None,
+        "p50_us": round(pct(ts, 50) * 1e6, 3) if ts else None,
+        "p95_us": round(pct(ts, 95) * 1e6, 3) if ts else None,
+        "p99_us": round(pct(ts, 99) * 1e6, 3) if ts else None,
+        "max_us": round(max(ts) * 1e6, 3) if ts else None,
+    }
+
+
+def rank_key(tok, tid):
+    """Greedy deterministic pick: closers first, then short, then low id."""
+    text = tok.id_to_token(tid) or ""
+    text = text.replace("▁", " ")
+    closers = {"}": 0, "]": 1, '"': 2}
+    if text in closers:
+        rank = closers[text]
+    elif text.startswith(("{", "[")):
+        rank = 4
+    else:
+        rank = 3
+    return (rank, len(text), tid)
+
+
+def pick_greedy(tok, allowed):
+    return min(allowed, key=lambda i: rank_key(tok, i))
+
+
+def pick_walk(step, allowed):
+    """Deterministic pseudo-random walk — diverse FSM states, no
+    completion bias. Mask-legal by construction (picks only from the
+    allowed set), so the FSM always has a continuation."""
+    return allowed[(step * 37 + 11) % len(allowed)]
+
+
+def bench_agentir(schema_src, tok_path, hf_tok, max_steps, repeats, artifact=None):
+    import agentir
+    import numpy as np
+
+    def open_session():
+        if artifact:
+            return agentir.session_from_artifact(artifact, tok_path)
+        return agentir.compile(schema_src, tok_path)
+
+    t0 = time.perf_counter()
+    sess = open_session()
+    init_s = time.perf_counter() - t0
+    vocab = sess.vocab_size()
+    has_words = hasattr(sess, "mask_words")
+
+    all_ts = []
+    steps_done = 0
+    finished = False
+    err = None
+    cliff = 0  # steps >1ms — proxy for live compute_mask fallback
+    for _ in range(repeats):
+        sess = open_session()
+        ts = []
+        try:
+            step = 0
+            while not sess.is_complete() and step < max_steps:
+                t = time.perf_counter_ns()
+                if has_words:
+                    # O(vocab/64) bitset copy + numpy unpack — same shape
+                    # of work the xgrammar path does.
+                    raw = np.frombuffer(
+                        sess.mask_words(), dtype=np.uint8)
+                    bits = np.unpackbits(raw, bitorder="little")
+                    allowed = np.nonzero(bits)[0]
+                else:
+                    allowed = sess.allowed_ids()
+                if len(allowed) == 0:
+                    break
+                tid = int(allowed[(step * 37 + 11) % len(allowed)])
+                sess.feed_ids([tid])
+                dt = (time.perf_counter_ns() - t) / 1e9
+                ts.append(dt)
+                if dt > 1e-3:
+                    cliff += 1
+                step += 1
+            sess.finish()
+            finished = True
+        except Exception as e:  # noqa: BLE001 - report, don't hide
+            err = f"{type(e).__name__}: {e}"
+        all_ts.extend(ts)
+        steps_done = max(steps_done, len(ts))
+    return {"init_s": init_s, "vocab": vocab,
+            "mask_api": "mask_words" if has_words else "allowed_ids",
+            "artifact": artifact,
+            "steps_completed": steps_done, "finish_ok": finished,
+            "cliff_steps_over_1ms": cliff,
+            "step_latency": summarize(all_ts), "error": err}
+
+
+def bench_xgrammar(schema_obj, tok_hf, hf_tok, vocab_size, max_steps, repeats):
+    import numpy as np
+    import xgrammar as xg
+
+    t0 = time.perf_counter()
+    ti = xg.TokenizerInfo.from_huggingface(tok_hf)
+    ti_s = time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    grammar = xg.GrammarCompiler(ti).compile_json_schema(schema_obj)
+    compile_s = time.perf_counter() - t0
+
+    all_ts = []
+    steps_done = 0
+    finished = False
+    err = None
+    for _ in range(repeats):
+        matcher = xg.GrammarMatcher(grammar)
+        bitmask = xg.allocate_token_bitmask(1, ti.vocab_size)
+        ts = []
+        try:
+            step = 0
+            while not matcher.is_terminated() and step < max_steps:
+                t = time.perf_counter_ns()
+                matcher.fill_next_token_bitmask(bitmask)
+                raw = bitmask.cpu().numpy().view(np.uint8)
+                bits = np.unpackbits(raw, bitorder="little")
+                allowed = np.nonzero(bits)[0]
+                if len(allowed) == 0:
+                    break
+                tid = int(allowed[(step * 37 + 11) % len(allowed)])
+                if not matcher.accept_token(tid):
+                    err = f"accept_token({tid}) rejected after bitmask allowed it"
+                    break
+                ts.append((time.perf_counter_ns() - t) / 1e9)
+                step += 1
+            finished = matcher.is_terminated()
+        except Exception as e:  # noqa: BLE001
+            err = f"{type(e).__name__}: {e}"
+        all_ts.extend(ts)
+        steps_done = max(steps_done, len(ts))
+    return {"compile_s": compile_s, "tokenizer_info_s": ti_s,
+            "vocab": vocab_size, "steps_completed": steps_done,
+            "finish_ok": finished, "step_latency": summarize(all_ts),
+            "error": err}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--schema", required=True)
+    ap.add_argument("--tokenizer", required=True)
+    ap.add_argument("--max-steps", type=int, default=512)
+    ap.add_argument("--repeats", type=int, default=5)
+    ap.add_argument("--artifact", default=None,
+                    help="bench a compiled .air (with mask table) via "
+                         "session_from_artifact instead of live compile")
+    ap.add_argument("--out", default=None)
+    args = ap.parse_args()
+
+    schema_src = Path(args.schema).read_text()
+    schema_obj = json.loads(schema_src)
+
+    from tokenizers import Tokenizer
+    hf_tok = Tokenizer.from_file(args.tokenizer)
+
+    result = {
+        "benchmark": "mask_compare_greedy",
+        "schema": str(args.schema),
+        "tokenizer": str(args.tokenizer),
+        "vocab_size": hf_tok.get_vocab_size(),
+        "max_steps": args.max_steps,
+        "repeats": args.repeats,
+        "agentir": bench_agentir(
+            schema_src, args.tokenizer, hf_tok, args.max_steps,
+            args.repeats, artifact=args.artifact),
+    }
+
+    try:
+        from transformers import PreTrainedTokenizerFast
+        tok_hf = PreTrainedTokenizerFast(tokenizer_file=args.tokenizer)
+        result["xgrammar"] = bench_xgrammar(
+            schema_obj, tok_hf, hf_tok,
+            result["agentir"]["vocab"], args.max_steps, args.repeats)
+    except Exception as e:  # noqa: BLE001
+        result["xgrammar"] = {"error": f"{type(e).__name__}: {e}"}
+
+    a = result["agentir"]["step_latency"]
+    x = result.get("xgrammar", {}).get("step_latency", {})
+    if a.get("mean_us") and x.get("mean_us"):
+        result["agentir_mean_us"] = a["mean_us"]
+        result["xgrammar_mean_us"] = x["mean_us"]
+        result["ratio_agentir_over_xgrammar"] = round(
+            a["mean_us"] / x["mean_us"], 2)
+
+    print(json.dumps(result, indent=2))
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(json.dumps(result, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

@@ -77,6 +77,15 @@ impl MaskSession {
         Ok(PyBytes::new(py, &bytes).unbind())
     }
 
+    /// Raw mask words, little-endian u64 bitset — bit `i` of the flat
+    /// bit stream = token `i` allowed. O(vocab/64) copy, no per-id
+    /// iteration; the fast path for logits processors that apply the
+    /// mask themselves (vLLM/SGLang-style backends).
+    fn mask_words(&mut self, py: Python<'_>) -> Py<PyBytes> {
+        let bytes = self.inner.mask().as_bytes();
+        PyBytes::new(py, &bytes).unbind()
+    }
+
     /// Convenience: allowed token ids as a list (small vocabs/tests).
     fn allowed_ids(&mut self) -> Vec<u32> {
         self.inner.mask().iter_allowed().map(|i| i as u32).collect()
