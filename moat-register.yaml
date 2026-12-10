@@ -152,22 +152,23 @@ moats:
       - "`agentir bench` emits real measurements (compile latency, mask compute, vocab load) with stated build profile"
       - AGENTS.md moat policy forbids unsupported claims
       - this register + ADR trail provide audit surface
-    implementation_status: prototype
-    maturity: M2
+    implementation_status: verified
+    maturity: M3
     evidence:
       - "bench numbers recorded in session log; debug build labeled"
       - "AGENTS.md Moat Policy section"
-      - "benchmarks/RESULTS.md: first external-baseline comparison (xgrammar), honest negative result published"
-    research_dependencies: [benchmark harness vs XGrammar/outlines]
+      - "benchmarks/RESULTS.md: external-baseline comparison vs xgrammar 0.2.9 — honest parity/negative results published"
+      - "benchmarks/results/: 12 committed raw-run JSONs (32k+151k, table+live+walk+greedy, v1+v2 encodings) backing every RESULTS.md number"
+    research_dependencies: []
     code_locations: [crates/agentir-cli/src/main.rs (bench), AGENTS.md, benchmarks/]
     ip_implications: none
     commercial_value: adoption trust; enterprise sales enablement
     evaluation_methodology: every published number cites run ID + commit + command
-    benchmark_baseline: "xgrammar 0.2.9 via benchmarks/mask_compare.py — committed results"
+    benchmark_baseline: "xgrammar 0.2.9 via benchmarks/mask_compare.py — committed results + raw JSONs"
     acceptance_threshold: "M3: published comparison with pinned methodology"
-    latest_verified_result: "bench runs reproducibly on this machine"
-    remaining_risks: [debug-build numbers must never leak into marketing]
-    next_milestone: committed benchmark results file (bench/results/)
+    latest_verified_result: "RESULTS.md numbers traceable to benchmarks/results/*.json; re-run script committed (2026-12-10)"
+    remaining_risks: [debug-build numbers must never leak into marketing; single-machine results only]
+    next_milestone: cross-machine re-run + CI-pinned benchmark job
 
   - id: moat-F-network-effects
     category: network_effects
@@ -184,16 +185,17 @@ moats:
     maturity: M2
     evidence:
       - "MCP server verified over real stdio JSON-RPC (prior session)"
+      - "docs/MCP.md: per-client config (Claude Desktop, Cursor, generic) + honest verification status; initialize+tools/list re-verified 2026-12-10 (4 tools)"
     research_dependencies: [LangGraph/CrewAI/AutoGen importers]
-    code_locations: [python/agentir/mcp_server.py]
+    code_locations: [python/agentir/mcp_server.py, docs/MCP.md]
     ip_implications: none
     commercial_value: distribution; hosted registry later
     evaluation_methodology: external MCP client adoption count
     benchmark_baseline: n/a
     acceptance_threshold: "M3: >=1 external client verified end-to-end"
-    latest_verified_result: "stdio MCP smoke-tested locally"
+    latest_verified_result: "stdio handshake + tools/list live; client config docs committed; in-client verification still pending (stated honestly in docs/MCP.md)"
     remaining_risks: [marketplace premature — do not build before demand]
-    next_milestone: document MCP config for Claude/Cursor (verified clients only)
+    next_milestone: verify agentir-mcp inside ≥1 real MCP client (Claude Desktop or Cursor) end-to-end
 
   - id: moat-G-scale-economies
     category: scale_economies

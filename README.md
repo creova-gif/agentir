@@ -100,7 +100,8 @@ Client config (Claude Desktop, Cursor, etc.):
 ```
 
 Tools: `agentir_validate_schema`, `agentir_compile_schema`,
-`agentir_inspect_artifact`, `agentir_mask_preview` — see
+`agentir_inspect_artifact`, `agentir_mask_preview` — per-client config
+files and verification status: [`docs/MCP.md`](docs/MCP.md); server:
 [`python/agentir/mcp_server.py`](python/agentir/mcp_server.py).
 
 ### Dev console
