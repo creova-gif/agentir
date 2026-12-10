@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Artifacts — AgentIR Console</title>
+  <link rel="icon" type="image/svg+xml" href="../site/assets/logo-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../site/assets/tokens.css">
+  <link rel="stylesheet" href="assets/console.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar__brand">
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="2" y="2" width="9" height="9" rx="2" fill="#E8930C"/>
+        <rect x="13" y="2" width="9" height="9" rx="2" fill="#D7DBDF"/>
+        <rect x="2" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
+        <rect x="13" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
+      </svg>
+      <span class="mono" style="font-size:13px;font-weight:600">agentir</span>
+      <span class="muted small">Console</span>
+    </div>
+    <nav class="tabs" aria-label="Console">
+      <a class="tab" href="playground.html">Playground</a>
+      <a class="tab" href="debugger.html">Mask Debugger</a>
+      <a class="tab tab--active" href="artifacts.html">Artifacts</a>
+      <a class="tab" href="benchmarks.html">Benchmarks</a>
+      <a class="tab" href="settings.html">Settings</a>
+    </nav>
+    <span class="faint mono" style="font-size:11px">dev@agentir.dev</span>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <p class="sidebar__label">Artifacts</p>
+      <a class="sidebar__link sidebar__link--active" href="artifacts.html">All artifacts</a>
+      <a class="sidebar__link" href="artifacts.html">Needs review <span class="badge badge--draft" style="height:18px;padding:0 6px;margin-left:auto">3</span></a>
+      <a class="sidebar__link" href="artifacts.html">Certified</a>
+      <p class="sidebar__label" style="margin-top:16px">Quick actions</p>
+      <a class="sidebar__link" href="#">+ Compile schema</a>
+      <a class="sidebar__link" href="#">Import .air bundle</a>
+    </aside>
+
+    <main class="main section-gap">
+      <div class="page-head row-between">
+        <div>
+          <h1 class="page-head__title">Artifacts</h1>
+          <p class="page-head__sub">Compiled .air bundles — DRAFT → TESTED → VERIFIED → CERTIFIED, or STALE / FAILED.</p>
+        </div>
+        <button class="btn btn--primary btn--sm" type="button">+ Compile schema</button>
+      </div>
+
+      <div class="card">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Artifact</th>
+              <th>Source schema</th>
+              <th>State</th>
+              <th>States</th>
+              <th class="num">Size</th>
+              <th>Updated</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><a class="artifact-name" href="artifact.html">agent-tool-call.air</a><br><span class="artifact-sub">sha256:9f2c…e41a</span></td>
+              <td class="mono" style="font-size:12px">agent-tool-call.json</td>
+              <td><span class="badge badge--certified"><span class="glyph">✓</span>certified</span></td>
+              <td class="mono faint" style="font-size:11px">1,842</td>
+              <td class="num mono faint" style="font-size:11px">2.1 MB</td>
+              <td class="faint small">Dec 2, 2025</td>
+            </tr>
+            <tr>
+              <td><a class="artifact-name" href="artifact.html">refund-request.air</a><br><span class="artifact-sub">sha256:41ab…07d2</span></td>
+              <td class="mono" style="font-size:12px">refund-request.json</td>
+              <td><span class="badge badge--verified"><span class="glyph">✓</span>verified</span></td>
+              <td class="mono faint" style="font-size:11px">96</td>
+              <td class="num mono faint" style="font-size:11px">410 KB</td>
+              <td class="faint small">Nov 28, 2025</td>
+            </tr>
+            <tr>
+              <td><a class="artifact-name" href="artifact.html">ticket-order.air</a><br><span class="artifact-sub">sha256:c730…9b1e</span></td>
+              <td class="mono" style="font-size:12px">ticket-order.json</td>
+              <td><span class="badge badge--tested"><span class="glyph">◐</span>tested</span></td>
+              <td class="mono faint" style="font-size:11px">312</td>
+              <td class="num mono faint" style="font-size:11px">880 KB</td>
+              <td class="faint small">Nov 30, 2025</td>
+            </tr>
+            <tr>
+              <td><a class="artifact-name" href="artifact.html">support-triage.air</a><br><span class="artifact-sub">sha256:77d0…2c55</span></td>
+              <td class="mono" style="font-size:12px">support-triage.json</td>
+              <td><span class="badge badge--draft"><span class="glyph">○</span>draft</span></td>
+              <td class="mono faint" style="font-size:11px">58</td>
+              <td class="num mono faint" style="font-size:11px">190 KB</td>
+              <td class="faint small">Dec 5, 2025</td>
+            </tr>
+            <tr>
+              <td><a class="artifact-name" href="artifact.html">invoice-extract.air</a><br><span class="artifact-sub">sha256:0be4…d9f0</span></td>
+              <td class="mono" style="font-size:12px">invoice-extract.json</td>
+              <td><span class="badge badge--failed"><span class="glyph">✗</span>failed</span></td>
+              <td class="mono faint" style="font-size:11px">—</td>
+              <td class="num mono faint" style="font-size:11px">—</td>
+              <td class="faint small">Dec 6, 2025</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="notice notice--info">
+        Lifecycle: DRAFT → TESTED → VERIFIED → CERTIFIED. STALE when the source
+        schema or tokenizer changes; FAILED when compilation rejects the
+        fragment. CLI: <span class="mono">agentir compile schema.json → .air</span>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

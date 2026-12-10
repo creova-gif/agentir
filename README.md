@@ -103,6 +103,21 @@ Tools: `agentir_validate_schema`, `agentir_compile_schema`,
 `agentir_inspect_artifact`, `agentir_mask_preview` — see
 [`python/agentir/mcp_server.py`](python/agentir/mcp_server.py).
 
+### Dev console
+
+A local playground serves the `ui/` console with a live JSON API
+(validate / compile / constrained decode) backed by agentir-core:
+
+```bash
+agentir-console            # or: python3 -m agentir.console
+# → http://127.0.0.1:8080/playground.html
+```
+
+Every number the playground shows is measured live — schema
+validation, `.air` compilation, and deterministic constrained decode
+(greedy or adversarial-walk policy) against a `tokenizer.json` you
+supply. See [`python/agentir/console.py`](python/agentir/console.py).
+
 ## How it works
 
 ```

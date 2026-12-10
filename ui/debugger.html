@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mask Debugger — AgentIR Console</title>
+  <link rel="icon" type="image/svg+xml" href="../site/assets/logo-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../site/assets/tokens.css">
+  <link rel="stylesheet" href="assets/console.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar__brand">
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="2" y="2" width="9" height="9" rx="2" fill="#E8930C"/>
+        <rect x="13" y="2" width="9" height="9" rx="2" fill="#D7DBDF"/>
+        <rect x="2" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
+        <rect x="13" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
+      </svg>
+      <span class="mono" style="font-size:13px;font-weight:600">agentir</span>
+      <span class="muted small">Console</span>
+    </div>
+    <nav class="tabs" aria-label="Console">
+      <a class="tab" href="playground.html">Playground</a>
+      <a class="tab tab--active" href="debugger.html">Mask Debugger</a>
+      <a class="tab" href="artifacts.html">Artifacts</a>
+      <a class="tab" href="benchmarks.html">Benchmarks</a>
+      <a class="tab" href="settings.html">Settings</a>
+    </nav>
+    <span class="faint mono" style="font-size:11px">dev@agentir.dev</span>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <p class="sidebar__label">Artifacts</p>
+      <a class="sidebar__link" href="artifact.html"><span class="badge badge--tested" style="height:18px;padding:0 6px">tested</span> ticket-order.air</a>
+      <a class="sidebar__link sidebar__link--active" href="artifact.html"><span class="badge badge--verified" style="height:18px;padding:0 6px">verified</span> agent-tool-call.air</a>
+      <a class="sidebar__link" href="artifact.html"><span class="badge badge--certified" style="height:18px;padding:0 6px">certified</span> refund-request.air</a>
+    </aside>
+
+    <main class="main">
+      <div class="page-head">
+        <h1 class="page-head__title">Mask Debugger</h1>
+        <p class="page-head__sub"><span class="mono">agent-tool-call.air</span> · step 14 of 22</p>
+      </div>
+
+      <div class="dbg">
+        <section class="panel" aria-label="Token stream">
+          <div class="panel__head">
+            <span class="panel__title">Token stream</span>
+            <span class="panel__label">step 14 / 22</span>
+          </div>
+          <div>
+            <div class="tl-step">
+              <span class="tl-step__num">step 13</span>
+              <div><span class="tl-step__tok"><span class="tok tok--str">"action": "refund",</span></span></div>
+            </div>
+            <div class="tl-step tl-step--selected">
+              <span class="tl-step__num">step 14</span>
+              <div>
+                <span class="tl-step__tok"><span class="tok tok--key">"amount":</span> <span class="muted">selected</span></span>
+                <p class="tl-step__state">expect_value · refund.amount</p>
+              </div>
+            </div>
+            <div class="tl-step">
+              <span class="tl-step__num">step 15</span>
+              <div><span class="tl-step__tok muted">—</span></div>
+            </div>
+          </div>
+          <div style="border-top:1px solid var(--color-border);padding-top:14px">
+            <p class="panel__label" style="margin-bottom:8px">FSM state</p>
+            <p class="mono" style="font-size:12px">expect_value · refund.amount</p>
+            <p class="faint small" style="margin-top:4px">Vocab: number (int|float) · 214 candidates</p>
+          </div>
+        </section>
+
+        <section class="panel" aria-label="Candidate mask">
+          <div class="panel__head">
+            <span class="panel__title">Candidate mask</span>
+            <span class="panel__label">191 blocked · 23 allowed</span>
+          </div>
+          <div>
+            <div class="mask-row-item">
+              <span class="mask-row-item__verdict mask-row-item__verdict--allow">ALLOW</span>
+              <span class="mask-row-item__tok">42</span>
+              <span class="mask-row-item__reason">int literal</span>
+            </div>
+            <div class="mask-row-item">
+              <span class="mask-row-item__verdict mask-row-item__verdict--allow">ALLOW</span>
+              <span class="mask-row-item__tok">-</span>
+              <span class="mask-row-item__reason">negative sign</span>
+            </div>
+            <div class="mask-row-item">
+              <span class="mask-row-item__verdict mask-row-item__verdict--allow">ALLOW</span>
+              <span class="mask-row-item__tok">3.14</span>
+              <span class="mask-row-item__reason">float literal</span>
+            </div>
+            <div class="mask-row-item">
+              <span class="mask-row-item__verdict mask-row-item__verdict--block">BLOCK</span>
+              <span class="mask-row-item__tok">"refund"</span>
+              <span class="mask-row-item__reason">string — wrong type at refund.amount</span>
+            </div>
+            <div class="mask-row-item">
+              <span class="mask-row-item__verdict mask-row-item__verdict--block">BLOCK</span>
+              <span class="mask-row-item__tok">null</span>
+              <span class="mask-row-item__reason">not nullable per schema</span>
+            </div>
+            <div class="mask-row-item">
+              <span class="mask-row-item__verdict mask-row-item__verdict--block">BLOCK</span>
+              <span class="mask-row-item__tok">}</span>
+              <span class="mask-row-item__reason">premature close — amount required</span>
+            </div>
+          </div>
+          <p class="cli-footer">$ agentir explain agent-tool-call.air --step 14</p>
+        </section>
+      </div>
+
+      <div class="mask-row" aria-hidden="true" style="gap:3px">
+        <span class="mask-cell mask-cell--allowed"></span><span class="mask-cell mask-cell--blocked"></span><span class="mask-cell mask-cell--allowed"></span><span class="mask-cell mask-cell--blocked"></span><span class="mask-cell mask-cell--allowed"></span><span class="mask-cell mask-cell--blocked"></span><span class="mask-cell mask-cell--allowed"></span><span class="mask-cell mask-cell--active"></span><span class="mask-cell mask-cell--blocked"></span><span class="mask-cell mask-cell--allowed"></span><span class="mask-cell mask-cell--blocked"></span><span class="mask-cell mask-cell--allowed"></span><span class="mask-cell mask-cell--blocked"></span><span class="mask-cell mask-cell--allowed"></span><span class="mask-cell mask-cell--blocked"></span><span class="mask-cell mask-cell--allowed"></span><span class="mask-cell mask-cell--active"></span><span class="mask-cell mask-cell--blocked"></span><span class="mask-cell mask-cell--allowed"></span><span class="mask-cell mask-cell--blocked"></span><span class="mask-cell mask-cell--allowed"></span>
+      </div>
+      <p class="faint small">Mask legend: <span class="mono">blue</span> = allowed · <span class="mono" style="color:var(--color-accent-ink)">amber</span> = active · <span class="mono">gray</span> = blocked. State is never color-only — verdicts carry ALLOW/BLOCK text.</p>
+    </main>
+  </div>
+</body>
+</html>

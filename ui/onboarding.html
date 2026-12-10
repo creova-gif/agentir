@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Onboarding — AgentIR Console</title>
+  <link rel="icon" type="image/svg+xml" href="../site/assets/logo-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../site/assets/tokens.css">
+  <link rel="stylesheet" href="assets/console.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar__brand">
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="2" y="2" width="9" height="9" rx="2" fill="#E8930C"/>
+        <rect x="13" y="2" width="9" height="9" rx="2" fill="#D7DBDF"/>
+        <rect x="2" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
+        <rect x="13" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
+      </svg>
+      <span style="font-family:var(--font-display);font-weight:700">AgentIR</span>
+      <span class="sep">/</span>
+      <span class="ws">Workspace setup</span>
+    </div>
+    <div class="topbar__right">
+      <span class="mono faint" style="font-size:11px">Step 2 of 3 · Connect inference</span>
+    </div>
+  </header>
+
+  <div class="onboard">
+    <aside class="onboard__side">
+      <p class="onboard__side-title">Setup</p>
+      <div class="onboard__side-item onboard__side-item--done">
+        <span class="onboard__side-name">Workspace</span>
+        <span class="onboard__side-text">Name, region, plan</span>
+      </div>
+      <div class="onboard__side-item onboard__side-item--active">
+        <span class="onboard__side-name">Connect inference</span>
+        <span class="onboard__side-text">vLLM, SGLang, or OpenAI-compatible</span>
+      </div>
+      <div class="onboard__side-item">
+        <span class="onboard__side-name">First artifact</span>
+        <span class="onboard__side-text">Compile a schema, run it in the playground</span>
+      </div>
+      <p class="onboard__side-note">AgentIR sits between your agent framework and your inference server. Nothing leaves your endpoint unless you say so.</p>
+      <code class="mono" style="font-size:11px;color:var(--color-ink-faint)">$ pip install agentir
+$ agentir doctor</code>
+    </aside>
+
+    <main class="onboard__main">
+      <div class="onboard__card">
+        <div>
+          <h1 class="onboard__title">Point AgentIR at your inference server</h1>
+          <p class="onboard__sub">We support vLLM and SGLang with guided decoding. Self-hosted or hosted — the mask runs where your weights live.</p>
+        </div>
+
+        <div class="provider-row" role="radiogroup" aria-label="Inference provider">
+          <button class="provider-card provider-card--active" type="button" role="radio" aria-checked="true">
+            <span class="provider-card__name">vLLM</span>
+            <span class="provider-card__desc">guided decoding</span>
+          </button>
+          <button class="provider-card" type="button" role="radio" aria-checked="false">
+            <span class="provider-card__name">SGLang</span>
+            <span class="provider-card__desc">radix + grammar</span>
+          </button>
+          <button class="provider-card" type="button" role="radio" aria-checked="false">
+            <span class="provider-card__name">Custom</span>
+            <span class="provider-card__desc">OpenAI-compat</span>
+          </button>
+        </div>
+
+        <div class="field">
+          <label class="field__label" for="endpoint">Endpoint URL</label>
+          <input class="input mono" id="endpoint" type="url" value="http://gpu-01.internal:8000/v1">
+        </div>
+
+        <div class="section-gap" style="gap:10px">
+          <div class="verify">
+            <span class="verify__dot" aria-hidden="true"></span>
+            Connection verified — llama-3.1-70b · grammar backend ready
+          </div>
+          <p class="mask-preview-label">token mask preview — blue = allowed · amber = active · gray = blocked</p>
+          <div class="mask-row" id="onboard-mask" role="img"
+               aria-label="Token mask preview showing allowed, active, and blocked candidates"></div>
+        </div>
+
+        <div class="onboard__actions">
+          <button class="btn btn--ghost" type="button">Back</button>
+          <div class="btn-row">
+            <button class="btn btn--ghost" type="button">Skip for now</button>
+            <button class="btn btn--primary" type="button">Continue →</button>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var states = [
+        "allowed","blocked","allowed","blocked","allowed","blocked",
+        "allowed","active","blocked","allowed","blocked","allowed",
+        "blocked","allowed","active","blocked","allowed","blocked",
+        "allowed","blocked","allowed","allowed","blocked","active"
+      ];
+      var row = document.getElementById("onboard-mask");
+      states.forEach(function (s) {
+        var c = document.createElement("span");
+        c.className = "mask-cell mask-cell--" + s;
+        c.setAttribute("aria-hidden", "true");
+        row.appendChild(c);
+      });
+    })();
+  </script>
+</body>
+</html>

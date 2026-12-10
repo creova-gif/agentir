@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>agent-tool-call.air — AgentIR Console</title>
+  <link rel="icon" type="image/svg+xml" href="../site/assets/logo-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../site/assets/tokens.css">
+  <link rel="stylesheet" href="assets/console.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar__brand">
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="2" y="2" width="9" height="9" rx="2" fill="#E8930C"/>
+        <rect x="13" y="2" width="9" height="9" rx="2" fill="#D7DBDF"/>
+        <rect x="2" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
+        <rect x="13" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
+      </svg>
+      <span class="mono" style="font-size:13px;font-weight:600">agentir</span>
+      <span class="muted small">Console</span>
+    </div>
+    <nav class="tabs" aria-label="Console">
+      <a class="tab" href="playground.html">Playground</a>
+      <a class="tab" href="debugger.html">Mask Debugger</a>
+      <a class="tab tab--active" href="artifacts.html">Artifacts</a>
+      <a class="tab" href="benchmarks.html">Benchmarks</a>
+      <a class="tab" href="settings.html">Settings</a>
+    </nav>
+    <span class="faint mono" style="font-size:11px">dev@agentir.dev</span>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <p class="sidebar__label">Artifacts</p>
+      <a class="sidebar__link" href="artifacts.html">All artifacts</a>
+      <a class="sidebar__link" href="artifacts.html">Needs review</a>
+      <a class="sidebar__link" href="artifacts.html">Certified</a>
+      <p class="sidebar__label" style="margin-top:16px">This artifact</p>
+      <a class="sidebar__link sidebar__link--active" href="artifact.html">Overview</a>
+      <a class="sidebar__link" href="debugger.html">Mask debugger</a>
+      <a class="sidebar__link" href="benchmarks.html">Runs</a>
+      <a class="sidebar__link" href="#">Export bundle</a>
+    </aside>
+
+    <main class="main section-gap">
+      <div class="page-head row-between">
+        <div>
+          <div class="row-between" style="gap:12px">
+            <h1 class="page-head__title mono" style="font-size:22px">agent-tool-call.air</h1>
+            <span class="badge badge--certified"><span class="glyph">✓</span>certified</span>
+          </div>
+          <p class="page-head__sub mono" style="font-size:11px">sha256:9f2c…e41a · compiled from agent-tool-call.json · tokenizer llama-3.1</p>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn--ghost btn--sm" type="button">Open in debugger</button>
+          <button class="btn btn--primary btn--sm" type="button">Export bundle</button>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <section class="panel">
+          <p class="panel__label">FSM</p>
+          <dl class="kv" style="margin-top:8px">
+            <dt>states</dt><dd class="mono">1,842</dd>
+            <dt>transitions</dt><dd class="mono">3,906</dd>
+            <dt>vocab</dt><dd class="mono">128,256</dd>
+            <dt>alphabet</dt><dd class="mono">utf-8 bytes + merges</dd>
+          </dl>
+        </section>
+        <section class="panel">
+          <p class="panel__label">Coverage</p>
+          <dl class="kv" style="margin-top:8px">
+            <dt>required fields</dt><dd class="mono">7 / 7</dd>
+            <dt>optional fields</dt><dd class="mono">3 / 3</dd>
+            <dt>enums</dt><dd class="mono">2 closed</dd>
+            <dt>recursion</dt><dd class="mono">depth ≤ 4</dd>
+          </dl>
+        </section>
+        <section class="panel">
+          <p class="panel__label">Verification</p>
+          <dl class="kv" style="margin-top:8px">
+            <dt>first-pass validity</dt><dd class="mono tok-ok">100%</dd>
+            <dt>bench runs</dt><dd class="mono">14</dd>
+            <dt>last run</dt><dd class="mono">run_01J8XK…</dd>
+            <dt>env manifest</dt><dd class="mono">env_2025-11-30</dd>
+          </dl>
+        </section>
+      </div>
+
+      <section class="panel">
+        <div class="panel__head">
+          <span class="panel__title">Run history</span>
+          <span class="panel__label">last 5</span>
+        </div>
+        <table class="table">
+          <thead>
+            <tr><th>Run</th><th>Model</th><th class="num">Tokens</th><th class="num">Validity</th><th>When</th></tr>
+          </thead>
+          <tbody>
+            <tr><td class="mono" style="font-size:12px">run_01J8XK…</td><td class="mono faint" style="font-size:11px">llama-3.1-8b</td><td class="num mono">1,204</td><td class="mono tok-ok">100%</td><td class="faint small">2h ago</td></tr>
+            <tr><td class="mono" style="font-size:12px">run_01J8W2…</td><td class="mono faint" style="font-size:11px">llama-3.1-70b</td><td class="num mono">1,198</td><td class="mono tok-ok">100%</td><td class="faint small">Yesterday</td></tr>
+            <tr><td class="mono" style="font-size:12px">run_01J8QT…</td><td class="mono faint" style="font-size:11px">llama-3.1-8b</td><td class="num mono">1,211</td><td class="mono tok-ok">100%</td><td class="faint small">Nov 30</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="panel">
+        <p class="panel__label">Transitions — excerpt</p>
+        <div class="codeblock" style="margin-top:8px">
+          <span class="codeblock__line"><span class="tok-plain">START → expect_object_open            "{"</span></span>
+          <span class="codeblock__line"><span class="tok-plain">expect_key → key_action|key_amount|…   "action" "amount" …</span></span>
+          <span class="codeblock__line tok-ok"><span class="tok-plain">key_action → value_refund        "refund"</span></span>
+          <span class="codeblock__line"><span class="tok-plain">value_amount → number               0-9 | "-"</span></span>
+          <span class="codeblock__line"><span class="tok-plain">… 1,842 states, 3,906 transitions</span></span>
+        </div>
+      </section>
+
+      <p class="cli-footer">$ agentir compile agent-tool-call.json -o agent-tool-call.air · $ agentir explain agent-tool-call.air</p>
+    </main>
+  </div>
+</body>
+</html>

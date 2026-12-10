@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Benchmarks — AgentIR Console</title>
+  <link rel="icon" type="image/svg+xml" href="../site/assets/logo-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../site/assets/tokens.css">
+  <link rel="stylesheet" href="assets/console.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar__brand">
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="2" y="2" width="9" height="9" rx="2" fill="#E8930C"/>
+        <rect x="13" y="2" width="9" height="9" rx="2" fill="#D7DBDF"/>
+        <rect x="2" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
+        <rect x="13" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
+      </svg>
+      <span class="mono" style="font-size:13px;font-weight:600">agentir</span>
+      <span class="muted small">Console</span>
+    </div>
+    <nav class="tabs" aria-label="Console">
+      <a class="tab" href="playground.html">Playground</a>
+      <a class="tab" href="debugger.html">Mask Debugger</a>
+      <a class="tab" href="artifacts.html">Artifacts</a>
+      <a class="tab tab--active" href="benchmarks.html">Benchmarks</a>
+      <a class="tab" href="settings.html">Settings</a>
+    </nav>
+    <span class="faint mono" style="font-size:11px">dev@agentir.dev</span>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <p class="sidebar__label">Benchmarks</p>
+      <a class="sidebar__link sidebar__link--active" href="benchmarks.html">Leaderboard</a>
+      <a class="sidebar__link" href="benchmarks.html">My runs</a>
+      <a class="sidebar__link" href="benchmarks.html">Compare runs</a>
+      <p class="sidebar__label" style="margin-top:16px">Filter</p>
+      <a class="sidebar__link" href="#">All schemas</a>
+      <a class="sidebar__link" href="#">tool-call</a>
+      <a class="sidebar__link" href="#">structured-extract</a>
+    </aside>
+
+    <main class="main section-gap">
+      <div class="page-head">
+        <h1 class="page-head__title">Benchmarks</h1>
+        <p class="page-head__sub">Every figure cites a run ID and env manifest. Unrun configurations show no number.</p>
+      </div>
+
+      <div class="grid-4">
+        <div class="metric"><span class="metric__label">Best validity</span><span class="metric__value tok-ok">100%</span><span class="metric__sub">constrained · run_01J8XK…</span></div>
+        <div class="metric"><span class="metric__label">Median speedup</span><span class="metric__value">2.1×</span><span class="metric__sub">vs free decode · run_01J7PF…</span></div>
+        <div class="metric"><span class="metric__label">Mask overhead</span><span class="metric__value">0.4ms</span><span class="metric__sub">per token · p50 · run_01J8XK…</span></div>
+        <div class="metric"><span class="metric__label">Runs this month</span><span class="metric__value">1,204</span><span class="metric__sub">workspace acme-agents</span></div>
+      </div>
+
+      <section class="panel">
+        <div class="panel__head">
+          <span class="panel__title">Leaderboard — structured output</span>
+          <span class="panel__label">schema: agent-tool-call · model: llama-3.1-8b</span>
+        </div>
+        <table class="table">
+          <thead>
+            <tr><th>#</th><th>Run</th><th class="num">Validity</th><th class="num">Tokens</th><th class="num">p50 latency</th><th>Env</th></tr>
+          </thead>
+          <tbody>
+            <tr><td class="mono faint">1</td><td class="mono" style="font-size:12px">run_01J8XK… <span class="badge badge--certified" style="height:18px;padding:0 6px">you</span></td><td class="num mono tok-ok">100%</td><td class="num mono">1,204</td><td class="num mono">41ms</td><td class="mono faint" style="font-size:11px">env_2025-11-30</td></tr>
+            <tr><td class="mono faint">2</td><td class="mono" style="font-size:12px">run_01J7PF…</td><td class="num mono tok-ok">100%</td><td class="num mono">1,260</td><td class="num mono">44ms</td><td class="mono faint" style="font-size:11px">env_2025-11-28</td></tr>
+            <tr><td class="mono faint">3</td><td class="mono" style="font-size:12px">run_01J6QA…</td><td class="num mono tok-ok">99.7%</td><td class="num mono">1,289</td><td class="num mono">47ms</td><td class="mono faint" style="font-size:11px">env_2025-11-21</td></tr>
+            <tr><td class="mono faint">—</td><td class="mono" style="font-size:12px">unconstrained baseline</td><td class="num mono tok-err">78%</td><td class="num mono">1,531</td><td class="num mono">52ms</td><td class="mono faint" style="font-size:11px">env_2025-11-30</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="panel">
+        <div class="panel__head">
+          <span class="panel__title">My runs</span>
+          <button class="btn btn--ghost btn--sm" type="button">New run</button>
+        </div>
+        <table class="table">
+          <thead>
+            <tr><th>Run</th><th>Schema</th><th>Artifact</th><th class="num">Validity</th><th class="num">Δ tokens</th><th>Status</th><th>When</th></tr>
+          </thead>
+          <tbody>
+            <tr><td class="mono" style="font-size:12px">run_01J8XK…</td><td class="mono faint" style="font-size:11px">agent-tool-call</td><td><span class="badge badge--certified" style="height:18px;padding:0 6px">certified</span></td><td class="num mono tok-ok">100%</td><td class="num mono tok-ok">−21%</td><td><span class="badge badge--verified"><span class="glyph">✓</span>done</span></td><td class="faint small">2h ago</td></tr>
+            <tr><td class="mono" style="font-size:12px">run_01J8W2…</td><td class="mono faint" style="font-size:11px">refund-request</td><td><span class="badge badge--verified" style="height:18px;padding:0 6px">verified</span></td><td class="num mono tok-ok">100%</td><td class="num mono tok-ok">−18%</td><td><span class="badge badge--verified"><span class="glyph">✓</span>done</span></td><td class="faint small">Yesterday</td></tr>
+            <tr><td class="mono" style="font-size:12px">run_01J8P9…</td><td class="mono faint" style="font-size:11px">ticket-order</td><td><span class="badge badge--tested" style="height:18px;padding:0 6px">tested</span></td><td class="num mono tok-ok">100%</td><td class="num mono">—</td><td><span class="badge badge--stale"><span class="glyph">!</span>stale env</span></td><td class="faint small">Nov 30</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <p class="cli-footer">$ agentir bench --schema agent-tool-call.json --model llama-3.1-8b --runs 3</p>
+    </main>
+  </div>
+</body>
+</html>

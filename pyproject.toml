@@ -15,6 +15,7 @@ mcp = ["mcp>=1.8,<2"]
 
 [project.scripts]
 agentir-mcp = "agentir.mcp_server:main"
+agentir-console = "agentir.console:main"
 
 [tool.maturin]
 module-name = "agentir.agentir"

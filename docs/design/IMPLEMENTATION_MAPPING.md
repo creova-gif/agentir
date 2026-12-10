@@ -14,7 +14,7 @@ SCREEN_INVENTORY for stack decision) → Tailwind/CSS-var mapping per
 
 | Paper section (p-5-0) | Route | Components | Status |
 |---|---|---|---|
-| Playground (`PG-*` frames) | /console/playground | AppShell, SidebarNav, MaskGrid, TokenStream, MetricTile, SchemaPicker | design only |
+| Playground (`PG-*` frames) | /console/playground | AppShell, SidebarNav, TokenStream, MetricTile, SchemaPicker | **functional** — `ui/playground.html` + `python/agentir/console.py` (`agentir-console`): validate/compile/decode APIs run live against agentir-core; unconstrained side-by-side comparison still pending a model endpoint |
 | Mask Debugger (`MD-*` frames) | /console/debugger/:artifact | FsmStatePanel, CandidateMask, TokenTimeline, AnsiHint | design only |
 | CLI (`YW-0`, `Z0-0`) | agentir CLI | AnsiTheme, ResultLine, FixHint, DoctorReport | design only |
 | Homepage (`MKT-*` frames, `1CC-0`, p-6-0) | / | `site/index.html` + `site/assets/{tokens,site}.css`, `site/assets/site.js` (MarketingNav, Hero, MaskLatticeDivider, EvidenceCard×3, HowItWorks×3, SiteFooter) | built (static HTML/CSS/JS, no framework) |
@@ -25,6 +25,13 @@ SCREEN_INVENTORY for stack decision) → Tailwind/CSS-var mapping per
 | How it works (spec board `1CD-0`) | /how-it-works | `site/how-it-works.html` — StepCard×3 + StepLattice | built (spec-board fidelity, no dedicated artboard) |
 | Pricing (spec board `1CD-0`) | /pricing | `site/pricing.html` — PriceCard×3 (preview tiers; design had no pricing artboard) | built (preview) |
 | Pricing (`125-0`/`128-0`/`137-0`, p-7-0) | /pricing | PlanCard, FeatureList, CommercialJourney | design only — superseded by `site/pricing.html` preview pending real packaging |
+| Enterprise (`1CD-0` spec board) | /enterprise | `site/enterprise.html` — PageHero, EntGrid (4 FeatureCards), SplitSection, DarkCtaPanel | built (spec-board fidelity, no dedicated artboard) |
+| About / Blog / Contact (spec) | /about, /blog, /contact | `site/about.html`, `site/blog.html`, `site/contact.html` — `site/assets/pages.css` (Prose, PostList, Form, Split) | built |
+| Legal (spec) | /privacy, /terms | `site/privacy.html`, `site/terms.html` — Legal prose layout | built |
+| Brand kit (p-3-0 artboards 67-0/9E-0/CC-0/DH-0/1CH-0) | /brand/* | `brand/` — index, logo.html, system.html, applications.html + `brand/assets/brand.css` | built (HTML boards; Paper remains visual source) |
+| Billing (`1CM-0`, p-5-0, 1440×900) | /console/billing | `ui/billing.html` — PlanCard, QuotaMeter, InvoiceTable | built — mirrors Paper `1CM-0` |
+| Onboarding (p-5-0) | /console/onboarding | `ui/onboarding.html` — 3-step setup (provider, endpoint, first artifact) | built |
+| Console shell (p-5-0) | /console/* | `ui/` — `assets/console.css` + login, playground, debugger, artifacts, artifact, benchmarks, settings | playground functional via `agentir-console` (local server, real API); other screens static |
 | Handoff/QA (p-8-0) | n/a | TokenExporter spec | design only |
 
 Node IDs are re-discovered per session via `get_basic_info` — see
