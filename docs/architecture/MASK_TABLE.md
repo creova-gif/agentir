@@ -5,9 +5,9 @@ Status: **implemented** (`table.rs`, `canon.rs`; `agentir compile
 **971 canonical states, 100% quotiented coverage**. Escaped-string
 states quotient by *decoded prefix* (finite — bounded by candidate
 lengths), so escape paths enumerate and hit like any other state.
-`.air.mask_table` carries `fprint-bitmask-v1` entries; misses fall
-back to live `compute_mask` — the table is an optimization cache,
-never a correctness dependency.
+`.air.mask_table` carries `fprint-bitmask-v2` entries (v1 accepted on
+load); misses fall back to live `compute_mask` — the table is an
+optimization cache, never a correctness dependency.
 
 ## Goal
 
@@ -114,15 +114,23 @@ reporting, serialized into the artifact.
 
 ```json
 "mask_table": {
-  "encoding": "fprint-bitmask-v1",
+  "encoding": "fprint-bitmask-v2",
   "vocab_size": 32000,
   "explored": 971, "frontier": 0,
   "skipped_exact": 0, "budget_exceeded": false,
-  "entries": [ {"fp": <u64>, "mask_hex": "<hex bytes>"}, ... ]
+  "masks": [ "<hex bytes>", ... ],
+  "entries": [ {"fp": <u64>, "m": <mask pool index>}, ... ]
 }
 ```
 
-- `fp` = `canon::canonical_key(machine, lexer)`.
+- `fp` = `canon::canonical_key(machine, lexer)`; `m` indexes the
+  deduplicated `masks` pool. Masks repeat heavily across canonical
+  states (measured 971 entries → 38 unique on the tool_call schema),
+  so the pool cuts the section ~25x at 151k vocab (36.9MB → 1.5MB
+  artifact). `table_index` applies the same dedup in memory via
+  shared `Arc<Mask>`.
+- `fprint-bitmask-v1` (inline `mask_hex` per entry, no pool) is still
+  accepted on load for pre-v2 artifacts.
 - Mask bytes = `Mask::as_bytes()` (little-endian u64 words), hex-encoded
   (spec allowed base64-or-hex; hex avoids a new dependency).
 - Coverage fields are serialized so partial tables stay honestly

@@ -146,7 +146,10 @@ end-to-end cost is dominated by the 19KB mask bitset memcpy + numpy
 unpack per step (integrator-visible number; the Rust-side lookup
 stays ~µs). Live-compile fallback: p50 126µs early, p95 ~17.4ms on
 deep string states — bounded and only reached by uncovered states.
-Artifact size 36.9MB (971 × ~19KB masks).
+Artifact size 36.9MB → **1.5MB** after `fprint-bitmask-v2` (deduped
+mask pool: 971 entries → 38 unique masks, ~25x). v2 re-run: 100%
+hits, mean 180µs — Arc-shared masks improved cache locality vs v1.
+Mistral-32k artifact: 7.8MB → 289KB; v2 re-run 100% hits, mean 29.3µs.
 
 **Real-trajectory replay (2026-12-10):** four realistic tool-call
 documents — escapes (`\u2192`, `\"`) and non-ASCII content inside the

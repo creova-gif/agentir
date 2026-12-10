@@ -17,6 +17,7 @@
 //! state); each unique decode position pays one O(vocab) simulation pass.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::error::DecodeError;
 use crate::ir::Node;
@@ -114,8 +115,10 @@ pub struct MaskProvider {
     lexer: Lexer,
     cache: HashMap<u64, Mask>,
     /// Precomputed masks keyed by canonical state key (mask-table
-    /// lookup path). Misses fall through to `compute_mask`.
-    table: HashMap<u64, Mask>,
+    /// lookup path). `Arc` shares the heavily-duplicated masks —
+    /// `table_index` dedups, so a 971-entry table may hold ~38
+    /// distinct bitsets. Misses fall through to `compute_mask`.
+    table: HashMap<u64, Arc<Mask>>,
     /// Observability counters: table lookups that hit, and live
     /// `compute_mask` calls (cache misses). Cache hits count as neither.
     table_hits: u64,
@@ -139,7 +142,13 @@ impl MaskProvider {
     /// Provider with a precomputed mask table (from a `.air` artifact).
     /// Table entries are consulted by canonical state key before the
     /// live computation path — same masks, O(1) instead of O(vocab).
-    pub fn with_table(root: &Node, vocab: impl Vocab + 'static, table: HashMap<u64, Mask>) -> Self {
+    /// Pass `table_index(&table)` — it dedups identical masks into
+    /// shared `Arc`s.
+    pub fn with_table(
+        root: &Node,
+        vocab: impl Vocab + 'static,
+        table: HashMap<u64, Arc<Mask>>,
+    ) -> Self {
         let mut p = Self::new(root, vocab);
         p.table = table;
         p
