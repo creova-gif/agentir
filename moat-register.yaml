@@ -1,0 +1,203 @@
+# AgentIR moat register — machine-readable source of truth.
+# Maturity: M0 hypothesis · M1 research · M2 prototype · M3 verified
+# (named benchmark + pinned env + committed results + re-run script)
+# · M4 commercial · M5 compounding · M6 durable.
+# Rules (AGENTS.md Moat Policy): no capability counts as a moat until
+# M3-verified; every entry cites code/tests/evidence or says "no
+# evidence yet". Update on every meaningful milestone.
+
+version: 1
+updated: 2026-12-08
+product: agentir
+
+moats:
+  - id: moat-A-process-power
+    category: process_power
+    objective: >-
+      Deterministic, grammar-constrained agent execution whose outputs
+      are structurally guaranteed — not prompted, not hoped-for.
+    hypothesis: >-
+      Constraint-at-decode-time eliminates an entire class of
+      agent failures (schema drift, malformed tool calls) that
+      prompt-engineering and post-hoc validation cannot.
+    capabilities:
+      - schema->grammar-IR->FSM compiler (crates/agentir-core)
+      - .air artifacts with hash + version skew rejection
+      - token-level mask provider (compute_mask, table-driven)
+      - AW-IR workflow format + reference executor (awir.rs/awexec.rs)
+      - `agentir awir run --replay` mask-checked conformance path
+    implementation_status: prototype
+    maturity: M2
+    evidence:
+      - "cargo test --workspace: all green @ b50729a"
+      - "awir run examples/support-triage.awir --replay: draft->route->done OK"
+      - "invalid scripted tool name rejected at token 7 (MASKED)"
+    research_dependencies: [KV-prefix reuse across turns, speculative decoding interplay]
+    code_locations: [crates/agentir-core/src/{schema,machine,table,mask,artifact,awir,awexec}.rs]
+    ip_implications: AW-IR format + artifact chain potentially patentable; review before public spec freeze
+    commercial_value: core product value; outcome-based pricing hook
+    evaluation_methodology: conformance rate vs unconstrained baseline; retry/token-cost delta
+    benchmark_baseline: none yet — needs XGrammar/outlines comparison harness
+    acceptance_threshold: "M3: published benchmark, pinned env, committed results, re-run script"
+    latest_verified_result: "e2e AW-IR run passes; 0 fabricated-claim violations"
+    remaining_risks: [no real-model generation path yet, branch/parallel exec unsupported]
+    next_milestone: provider adapter (Generator impl over OpenAI-compatible endpoint)
+
+  - id: moat-B-proprietary-resources
+    category: proprietary_resources
+    objective: >-
+      Compounding proprietary assets: the AW-IR format, hashed
+      artifact chain, benchmark datasets, and evaluation suites.
+    hypothesis: >-
+      A versioned workflow-artifact format with integrity hashing
+      becomes the exchange format the ecosystem converges on.
+    capabilities:
+      - AW-IR v0 document format with schema_artifacts + KV-prefix annotations
+      - artifact hashing (fnv1a recorded in doc; sha256 for artifacts)
+      - examples/support-triage.awir reference workflow
+    implementation_status: prototype
+    maturity: M2
+    evidence:
+      - "docs/architecture/AW_IR.md"
+      - "examples/support-triage.awir validates via `agentir awir validate`"
+    research_dependencies: [cross-framework importers (LangGraph/CrewAI/AutoGen -> AW-IR)]
+    code_locations: [crates/agentir-core/src/awir.rs, docs/architecture/AW_IR.md]
+    ip_implications: format spec + canonicalization (canon.rs) are copyrightable; dataset rights TBD
+    commercial_value: ecosystem lock-in; hosted artifact registry later
+    evaluation_methodology: import fidelity tests per framework
+    benchmark_baseline: none yet
+    acceptance_threshold: "M3: >=2 framework importers round-trip losslessly"
+    latest_verified_result: "raw source_framework fallback path works with warning"
+    remaining_risks: [format is v0, pre-freeze; no external adopters]
+    next_milestone: moat-register.yaml itself + first benchmark dataset
+
+  - id: moat-C-switching-costs
+    category: switching_costs
+    objective: >-
+      Accumulated organizational value: verified workflow history,
+      artifact lineage, and conformance evidence per customer.
+    hypothesis: >-
+      Once a team runs verification evidence through AgentIR, their
+      CI history and compliance trail become expensive to migrate.
+    capabilities:
+      - deterministic replay (--replay) enables audit-grade reruns
+      - artifact versioning + hash chain supports lineage
+    implementation_status: research
+    maturity: M1
+    evidence: ["no evidence yet — design only"]
+    research_dependencies: [trace/evidence store schema]
+    code_locations: []
+    ip_implications: none yet
+    commercial_value: retention; enterprise tier hook
+    evaluation_methodology: churn/retention on pilot customers
+    benchmark_baseline: n/a
+    acceptance_threshold: "M3: pilot customer cites switching cost unprompted"
+    latest_verified_result: "no evidence yet"
+    remaining_risks: [data portability obligations; must not hold data hostage]
+    next_milestone: execution-trace schema in AW-IR meta
+
+  - id: moat-D-counter-positioning
+    category: counter_positioning
+    objective: >-
+      Local-first, vendor-independent, open-core infrastructure that
+      incumbents cannot match without breaking their hosted-revenue model.
+    hypothesis: >-
+      Regulated/sovereign buyers need on-prem grammar-constrained
+      inference; cloud-only structured-output vendors structurally
+      cannot serve them.
+    capabilities:
+      - local-first CLI + core library (no required account)
+      - Apache-2.0 license
+      - no telemetry by default
+    implementation_status: research
+    maturity: M1
+    evidence: ["repo is Apache-2.0; CLI runs fully local @ b50729a"]
+    research_dependencies: ["open-core boundary decision (docs/business)"]
+    code_locations: [Cargo.toml workspace, crates/]
+    ip_implications: open-core boundary must be set before commercial modules
+    commercial_value: enterprise/sovereign segment
+    evaluation_methodology: design-partner interviews (Phase 3+)
+    benchmark_baseline: n/a
+    acceptance_threshold: "M3: >=1 paying pilot in a regulated segment"
+    latest_verified_result: "no evidence yet"
+    remaining_risks: [undifferentiated if XGrammar ships equivalent local mode]
+    next_milestone: open-core boundary doc + pricing skeleton
+
+  - id: moat-E-brand-trust
+    category: brand_trust
+    objective: >-
+      Trust through reproducible benchmarks, honest claims, and
+      auditable artifacts — never fabricated numbers.
+    hypothesis: >-
+      In a hype-driven market, verifiable evidence is itself a moat.
+    capabilities:
+      - `agentir bench` emits real measurements (compile latency, mask
+        compute, vocab load) with stated build profile
+      - AGENTS.md moat policy forbids unsupported claims
+      - this register + ADR trail provide audit surface
+    implementation_status: prototype
+    maturity: M2
+    evidence:
+      - "bench numbers recorded in session log; debug build labeled"
+      - "AGENTS.md Moat Policy section"
+    research_dependencies: [benchmark harness vs XGrammar/outlines]
+    code_locations: [crates/agentir-cli/src/main.rs (bench), AGENTS.md]
+    ip_implications: none
+    commercial_value: adoption trust; enterprise sales enablement
+    evaluation_methodology: every published number cites run ID + commit + command
+    benchmark_baseline: internal baseline only so far
+    acceptance_threshold: "M3: published comparison with pinned methodology"
+    latest_verified_result: "bench runs reproducibly on this machine"
+    remaining_risks: [debug-build numbers must never leak into marketing]
+    next_milestone: committed benchmark results file (bench/results/)
+
+  - id: moat-F-network-effects
+    category: network_effects
+    objective: >-
+      Ecosystem compounding: MCP server, framework importers, shared
+      workflow library, plugin marketplace later.
+    hypothesis: >-
+      The more frameworks/agents consume AW-IR, the more it becomes
+      the default interchange format.
+    capabilities:
+      - MCP server (stdio) wrapping compile/validate/inspect
+      - .awir is framework-agnostic by design
+    implementation_status: prototype
+    maturity: M2
+    evidence:
+      - "MCP server verified over real stdio JSON-RPC (prior session)"
+    research_dependencies: [LangGraph/CrewAI/AutoGen importers]
+    code_locations: [crates/agentir-cli/src/mcp.rs]
+    ip_implications: none
+    commercial_value: distribution; hosted registry later
+    evaluation_methodology: external MCP client adoption count
+    benchmark_baseline: n/a
+    acceptance_threshold: "M3: >=1 external client verified end-to-end"
+    latest_verified_result: "stdio MCP smoke-tested locally"
+    remaining_risks: [marketplace premature — do not build before demand]
+    next_milestone: document MCP config for Claude/Cursor (verified clients only)
+
+  - id: moat-G-scale-economies
+    category: scale_economies
+    objective: >-
+      Cost per constrained token falls with adoption: mask-table
+      caching, artifact reuse, batched mask compute.
+    hypothesis: >-
+      Precomputed transition tables make constrained decoding cheaper
+      per token than grammar re-evaluation approaches.
+    capabilities:
+      - table-driven mask computation (table.rs)
+      - artifact reuse across runs (compiled once, hashed)
+    implementation_status: research
+    maturity: M1
+    evidence: ["mask p50 ~0.001ms in bench (debug build, toy vocab) — preliminary"]
+    research_dependencies: [128k-vocab table build cost; memory footprint]
+    code_locations: [crates/agentir-core/src/{table,mask}.rs]
+    ip_implications: table compression/encoding possibly novel
+    commercial_value: inference-cost reduction = pricing headroom
+    evaluation_methodology: mask-latency vs vocab-size curve; memory per artifact
+    benchmark_baseline: none yet
+    acceptance_threshold: "M3: mask overhead <2% of decode step at 128k vocab"
+    latest_verified_result: "no evidence yet at production vocab scale"
+    remaining_risks: [table memory may explode for large grammars]
+    next_milestone: measure table build+memory on Mistral-32k and a 128k vocab
