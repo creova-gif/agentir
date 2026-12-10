@@ -151,6 +151,21 @@ enum AwirCmd {
         #[arg(long)]
         json: bool,
     },
+    /// Compact `meta.executions`: keep the newest `--keep` records and
+    /// fold the rest into a lineage-preserving tombstone
+    /// (`agentir-exec-compaction/0.1` — folded count, status tallies,
+    /// time bounds). Prior tombstones merge; nothing is silently
+    /// deleted. The input file is never modified.
+    Compact {
+        /// Path to a .awir document carrying evidence records
+        file: String,
+        /// Records to keep (default 10)
+        #[arg(long, default_value_t = 10)]
+        keep: usize,
+        /// Write the compacted document here (required — never in-place)
+        #[arg(long)]
+        out: String,
+    },
 }
 
 fn main() {
@@ -215,6 +230,7 @@ fn main() {
                 evidence_out.as_deref(),
                 json,
             ),
+            AwirCmd::Compact { file, keep, out } => awir_compact(&file, keep, &out),
         },
     }
 }
@@ -1145,4 +1161,35 @@ fn write_evidence(
     let out = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
     std::fs::write(out_path, out).map_err(|e| format!("write {out_path}: {e}"))?;
     Ok(n)
+}
+
+/// `agentir awir compact FILE --keep N --out OUT` — fold all but the
+/// newest N `meta.executions` records into a lineage-preserving
+/// tombstone (see `agentir_core::awir::compact_executions`). JSON-level
+/// merge: every other field survives verbatim.
+fn awir_compact(file: &str, keep: usize, out_path: &str) {
+    let src = std::fs::read_to_string(file).unwrap_or_else(|e| {
+        eprintln!("agentir awir compact: cannot read {file}: {e}");
+        std::process::exit(2);
+    });
+    let mut v: serde_json::Value = serde_json::from_str(&src).unwrap_or_else(|e| {
+        eprintln!("agentir awir compact: source doc not JSON: {e}");
+        std::process::exit(2);
+    });
+    let folded = agentir_core::awir::compact_executions(&mut v, keep);
+    if folded == 0 {
+        println!("agentir awir compact: {file} already within --keep {keep} — nothing folded");
+    } else {
+        let out = serde_json::to_string_pretty(&v).unwrap_or_else(|e| {
+            eprintln!("agentir awir compact: serialize: {e}");
+            std::process::exit(2);
+        });
+        std::fs::write(out_path, out).unwrap_or_else(|e| {
+            eprintln!("agentir awir compact: write {out_path}: {e}");
+            std::process::exit(2);
+        });
+        println!(
+            "agentir awir compact: folded {folded} record(s) into a tombstone, kept {keep} → {out_path}"
+        );
+    }
 }

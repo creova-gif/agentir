@@ -530,6 +530,85 @@ pub fn hash_artifact(air: &serde_json::Value) -> String {
     format!("{:016x}", content_hash(air))
 }
 
+/// Compaction record kind for `meta.executions` retention.
+pub const COMPACTION_RECORD: &str = "agentir-exec-compaction/0.1";
+
+/// Compact `meta.executions` in a parsed document JSON value: keep the
+/// newest `keep` records and replace the rest with one tombstone that
+/// preserves lineage — total folded count, per-status tallies, and
+/// first/last `recorded_at` bounds. Prior tombstones are *merged*
+/// (their counts fold forward), so repeated compaction never loses
+/// history. An auditor can always see that compaction happened and
+/// what it swallowed; nothing is silently deleted.
+///
+/// Returns the number of execution records folded into the tombstone
+/// (0 = nothing to compact).
+pub fn compact_executions(doc: &mut serde_json::Value, keep: usize) -> usize {
+    let execs = doc
+        .get_mut("meta")
+        .and_then(|m| m.get_mut("executions"))
+        .and_then(|e| e.as_array_mut());
+    let Some(execs) = execs else { return 0 };
+    if execs.len() <= keep + 1 {
+        // `keep` records + at most one tombstone is already compact.
+        return 0;
+    }
+    let split = execs.len() - keep;
+    let dropped: Vec<serde_json::Value> = execs.drain(..split).collect();
+
+    let mut folded = 0usize;
+    let mut status_counts: serde_json::Map<String, serde_json::Value> =
+        serde_json::Map::new();
+    let mut first_at: Option<serde_json::Value> = None;
+    let mut last_at: Option<serde_json::Value> = None;
+    for rec in &dropped {
+        if rec.get("record").and_then(|r| r.as_str()) == Some(COMPACTION_RECORD) {
+            // Fold a prior tombstone forward instead of counting it.
+            folded += rec
+                .get("compacted")
+                .and_then(|c| c.as_u64())
+                .unwrap_or(0) as usize;
+            if let Some(prev) = rec.get("status_counts").and_then(|s| s.as_object()) {
+                for (k, v) in prev {
+                    let cur = status_counts
+                        .entry(k.clone())
+                        .or_insert_with(|| serde_json::json!(0));
+                    *cur = serde_json::json!(cur.as_u64().unwrap_or(0) + v.as_u64().unwrap_or(0));
+                }
+            }
+        } else {
+            folded += 1;
+            let status = rec
+                .get("status")
+                .and_then(|s| s.as_str())
+                .unwrap_or("unknown")
+                .to_string();
+            let cur = status_counts
+                .entry(status)
+                .or_insert_with(|| serde_json::json!(0));
+            *cur = serde_json::json!(cur.as_u64().unwrap_or(0) + 1);
+        }
+        if first_at.is_none() {
+            first_at = rec.get("recorded_at").cloned();
+        }
+        if let Some(at) = rec.get("recorded_at") {
+            last_at = Some(at.clone());
+        }
+    }
+
+    execs.insert(
+        0,
+        serde_json::json!({
+            "record": COMPACTION_RECORD,
+            "compacted": folded,
+            "status_counts": status_counts,
+            "first_recorded_at": first_at,
+            "last_recorded_at": last_at,
+        }),
+    );
+    folded
+}
+
 /// Stable document fingerprint for execution-evidence records: hashes
 /// the canonical tuple of workflow identity + bound artifacts +
 /// graph structure — two byte-different serializations of the same
@@ -659,6 +738,40 @@ mod tests {
             parse_awir(&d),
             Err(AwError::ArtifactCorrupt { .. })
         ));
+    }
+
+    #[test]
+    fn compact_executions_folds_and_preserves_lineage() {
+        let mut doc = serde_json::json!({"meta":{"executions":[
+            {"record":"agentir-exec/0.1","status":"conformant","recorded_at":"1"},
+            {"record":"agentir-exec/0.1","status":"violated","recorded_at":"2"},
+            {"record":"agentir-exec/0.1","status":"conformant","recorded_at":"3"},
+            {"record":"agentir-exec/0.1","status":"failed","recorded_at":"4"}
+        ]}});
+        assert_eq!(compact_executions(&mut doc, 2), 2);
+        let execs = doc["meta"]["executions"].as_array().unwrap();
+        assert_eq!(execs.len(), 3); // tombstone + 2 kept
+        let t = &execs[0];
+        assert_eq!(t["record"], COMPACTION_RECORD);
+        assert_eq!(t["compacted"], 2);
+        assert_eq!(t["status_counts"]["conformant"], 1);
+        assert_eq!(t["status_counts"]["violated"], 1);
+        assert_eq!(t["first_recorded_at"], "1");
+        assert_eq!(t["last_recorded_at"], "2");
+
+        // Second compaction folds the prior tombstone — counts survive.
+        assert_eq!(compact_executions(&mut doc, 1), 3);
+        let execs = doc["meta"]["executions"].as_array().unwrap();
+        assert_eq!(execs.len(), 2);
+        let t = &execs[0];
+        assert_eq!(t["compacted"], 3); // 2 folded + 1 newly dropped
+        assert_eq!(t["status_counts"]["conformant"], 2);
+        assert_eq!(t["status_counts"]["violated"], 1);
+
+        // No-op cases: small trail, missing meta.
+        assert_eq!(compact_executions(&mut doc, 10), 0);
+        let mut bare = serde_json::json!({"workflow_id": "x"});
+        assert_eq!(compact_executions(&mut bare, 5), 0);
     }
 
     #[test]

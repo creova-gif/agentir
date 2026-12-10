@@ -218,3 +218,22 @@ Semantics:
   bind the record to the exact workflow and artifacts that produced
   it — an auditor can verify a record belongs to this document without
   trusting the writer.
+- **Retention: tombstone compaction.** `meta.executions` grows one
+  record per run and records carry full output text — unbounded.
+  `agentir awir compact FILE --keep N --out OUT` folds all but the
+  newest N records into one `agentir-exec-compaction/0.1` tombstone:
+
+  ```json
+  {"record": "agentir-exec-compaction/0.1",
+   "compacted": 47,
+   "status_counts": {"conformant": 44, "violated": 2, "failed": 1},
+   "first_recorded_at": "...", "last_recorded_at": "..."}
+  ```
+
+  Policy: records are data, never input — compaction changes nothing
+  about how a doc parses or executes. Nothing is silently deleted: the
+  tombstone preserves *that* K records existed, their status
+  distribution, and their time bounds; repeat compactions merge prior
+  tombstones (counts fold forward). Auditors needing full detail keep
+  the pre-compaction doc — compaction is opt-in, never automatic, and
+  never in-place.

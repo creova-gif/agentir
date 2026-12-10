@@ -102,11 +102,12 @@ moats:
       - "RunResult::evidence emits deterministic agentir-exec/0.1 records; --evidence-out appends to doc copy"
       - "e2e verified: support-triage.awir run → 1 record, re-run on evidenced doc → 2 records accumulated (2026-12-10)"
       - "Executor::failure_evidence + AwError::Masked: violating replay → status=violated, error_kind=masked, failed_at=gen, partial events preserved (e2e + 3 unit tests, 2026-12-10)"
+      - "Retention policy shipped: `awir compact` folds old records into agentir-exec-compaction/0.1 tombstone (count+status tallies+time bounds); tombstones merge on repeat compaction — nothing silently deleted (unit test + e2e 8→4 records, 2026-12-10)"
     research_dependencies: []
     code_locations:
       - crates/agentir-core/src/awexec.rs (RunResult::evidence, Executor::failure_evidence)
-      - crates/agentir-core/src/awir.rs (doc_fingerprint, AwError::Masked)
-      - crates/agentir-cli/src/main.rs (write_evidence, --evidence-out)
+      - crates/agentir-core/src/awir.rs (doc_fingerprint, AwError::Masked, compact_executions)
+      - crates/agentir-cli/src/main.rs (write_evidence, --evidence-out, awir compact)
       - docs/architecture/AW_IR.md (meta.executions spec)
       - docs/adr/0003-execution-evidence-records.md
     ip_implications: evidence schema + lineage chain is the lock-in asset; keep format documented but portable
@@ -114,9 +115,9 @@ moats:
     evaluation_methodology: churn/retention on pilot customers
     benchmark_baseline: n/a
     acceptance_threshold: "M3: pilot customer cites switching cost unprompted"
-    latest_verified_result: "conformant + violated/failed records e2e-verified; violated replay writes masked-violation record (2026-12-10)"
+    latest_verified_result: "conformant + violated/failed records + tombstone compaction all e2e-verified (2026-12-10)"
     remaining_risks: [data portability obligations; must not hold data hostage]
-    next_milestone: evidence retention/compaction policy (unbounded meta.executions growth)
+    next_milestone: evidence export/portability path (dump meta.executions out of the doc for external audit stores)
 
   - id: moat-D-counter-positioning
     category: counter_positioning
