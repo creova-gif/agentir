@@ -13,7 +13,15 @@ pub const AWIR_VERSION: &str = "0.1";
 
 /// Known `source_framework` values; anything else falls back to `raw`
 /// with a warning surfaced via [`AwDoc::framework_warnings`].
-pub const KNOWN_FRAMEWORKS: &[&str] = &["raw", "langchain", "llamaindex", "crewai", "autogen"];
+pub const KNOWN_FRAMEWORKS: &[&str] = &[
+    "raw",
+    "langchain",
+    "llamaindex",
+    "crewai",
+    "autogen",
+    "openai-tools",
+    "json-schema",
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum AwError {
@@ -71,9 +79,7 @@ pub enum AwError {
     Tokenizer(#[from] crate::TokenizerError),
     #[error("generator failure: {0}")]
     Generator(String),
-    #[error(
-        "token {token} is MASKED at step {step} — the artifact rejects the emitted output"
-    )]
+    #[error("token {token} is MASKED at step {step} — the artifact rejects the emitted output")]
     Masked { token: u32, step: usize },
     #[error("tool failure: {tool}: {reason}")]
     Tool { tool: String, reason: String },
@@ -557,17 +563,13 @@ pub fn compact_executions(doc: &mut serde_json::Value, keep: usize) -> usize {
     let dropped: Vec<serde_json::Value> = execs.drain(..split).collect();
 
     let mut folded = 0usize;
-    let mut status_counts: serde_json::Map<String, serde_json::Value> =
-        serde_json::Map::new();
+    let mut status_counts: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
     let mut first_at: Option<serde_json::Value> = None;
     let mut last_at: Option<serde_json::Value> = None;
     for rec in &dropped {
         if rec.get("record").and_then(|r| r.as_str()) == Some(COMPACTION_RECORD) {
             // Fold a prior tombstone forward instead of counting it.
-            folded += rec
-                .get("compacted")
-                .and_then(|c| c.as_u64())
-                .unwrap_or(0) as usize;
+            folded += rec.get("compacted").and_then(|c| c.as_u64()).unwrap_or(0) as usize;
             if let Some(prev) = rec.get("status_counts").and_then(|s| s.as_object()) {
                 for (k, v) in prev {
                     let cur = status_counts

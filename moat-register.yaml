@@ -64,12 +64,15 @@ moats:
       - benchmarks/workflows/ corpus: 3 synthetic docs (nested, kv-prefix, enum)
         + deterministic regen script + replays
       - agentir.hash_artifact Python binding for corpus/importer tooling
+      - `agentir awir import`: json-schema + openai-tools specs → .awir
+        (compiled+hashed artifacts, self-validating output)
     implementation_status: prototype
     maturity: M2
     evidence:
       - "docs/architecture/AW_IR.md"
       - "examples/support-triage.awir validates via `agentir awir validate`"
       - "benchmarks/workflows/: invoice-audit + order-lookup replay-verified (63/20 tokens mask-checked); kv-handoff validated; MANIFEST.md documents provenance + standalone-space-marker decode finding (2026-12-10)"
+      - "first importer: `agentir awir import` — openai-tools spec (2 functions → 5-node chain) + bare json-schema both validate; schema-import replay-verified e2e (13 tokens mask-checked → tool_call, 2026-12-11)"
     research_dependencies: [cross-framework importers (LangGraph/CrewAI/AutoGen -> AW-IR)]
     code_locations: [crates/agentir-core/src/awir.rs, docs/architecture/AW_IR.md]
     ip_implications: format spec + canonicalization (canon.rs) are copyrightable; dataset rights TBD
@@ -77,9 +80,9 @@ moats:
     evaluation_methodology: import fidelity tests per framework
     benchmark_baseline: none yet
     acceptance_threshold: "M3: >=2 framework importers round-trip losslessly"
-    latest_verified_result: "first corpus committed + replay-verified (2026-12-10)"
+    latest_verified_result: "first corpus committed + replay-verified; first importer (openai-tools + json-schema → .awir) shipped + replay-verified (2026-12-11)"
     remaining_risks: [format is v0, pre-freeze; no external adopters]
-    next_milestone: first framework importer (LangGraph -> AW-IR round-trip) + design-partner workflow capture
+    next_milestone: second importer for M3 threshold (>=2 frameworks; LangGraph -> AW-IR round-trip) + design-partner workflow capture
 
   - id: moat-C-switching-costs
     category: switching_costs

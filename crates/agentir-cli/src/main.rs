@@ -178,6 +178,43 @@ enum AwirCmd {
         #[arg(long)]
         out: String,
     },
+    /// Import an external spec into a new .awir document.
+    ///
+    /// `json-schema`: the file is a single JSON schema → llm_step →
+    /// optional tool_call (--tool NAME) → terminate.
+    /// `openai-tools`: an OpenAI `tools`/`functions` spec — each
+    /// function becomes llm_step (its `parameters` schema) → tool_call
+    /// named after the function, chained sequentially to terminate.
+    /// Default `auto` detects: a `tools` array or `function` key ⇒
+    /// openai-tools, else json-schema.
+    Import {
+        /// Path to the input spec (JSON)
+        file: String,
+        /// Input format
+        #[arg(long, default_value = "auto", value_parser = ["auto", "json-schema", "openai-tools"])]
+        from: String,
+        /// workflow_id (default: filename stem / first function name)
+        #[arg(long)]
+        name: Option<String>,
+        /// Prompt for the generated llm_step node(s)
+        #[arg(long, default_value = "Produce the tool-call arguments.")]
+        prompt: String,
+        /// Emit a tool_call with this tool name after generation
+        /// (json-schema imports only)
+        #[arg(long)]
+        tool: Option<String>,
+        /// tokenizer.json to bind into the compiled artifacts
+        /// (vocab fingerprint + mask table); without it artifacts are
+        /// vocab-agnostic
+        #[arg(long)]
+        tokenizer: Option<String>,
+        /// Mask-table exploration budget (requires --tokenizer)
+        #[arg(long, default_value_t = 0)]
+        mask_table_budget: usize,
+        /// Write the .awir document here (required — never in-place)
+        #[arg(long)]
+        out: String,
+    },
 }
 
 fn main() {
@@ -244,6 +281,25 @@ fn main() {
             ),
             AwirCmd::Compact { file, keep, out } => awir_compact(&file, keep, &out),
             AwirCmd::ExportEvidence { file, out } => awir_export_evidence(&file, &out),
+            AwirCmd::Import {
+                file,
+                from,
+                name,
+                prompt,
+                tool,
+                tokenizer,
+                mask_table_budget,
+                out,
+            } => awir_import(
+                &file,
+                &from,
+                name.as_deref(),
+                &prompt,
+                tool.as_deref(),
+                tokenizer.as_deref(),
+                mask_table_budget,
+                &out,
+            ),
         },
     }
 }
@@ -974,6 +1030,9 @@ fn awir_run(
                     .iter()
                     .map(|v| v.as_str().unwrap_or_default().to_string())
                     .collect(),
+                // A JSON string holds the document itself — use its
+                // decoded content, not the quoted/escaped source text.
+                Ok(serde_json::Value::String(s)) => vec![s],
                 _ => vec![text.trim().to_string()],
             };
             if docs.is_empty() || docs.iter().all(|d| d.is_empty()) {
@@ -1149,11 +1208,7 @@ fn awir_run(
 /// document and write the merged copy — JSON-level merge so prior
 /// records and unmodeled meta fields survive verbatim. Returns the
 /// total record count after appending.
-fn write_evidence(
-    src: &str,
-    record: serde_json::Value,
-    out_path: &str,
-) -> Result<usize, String> {
+fn write_evidence(src: &str, record: serde_json::Value, out_path: &str) -> Result<usize, String> {
     let mut v: serde_json::Value =
         serde_json::from_str(src).map_err(|e| format!("source doc not JSON: {e}"))?;
     let meta = v
@@ -1254,4 +1309,268 @@ fn awir_export_evidence(file: &str, out_path: &str) {
         "agentir awir export-evidence: {} record(s) → {out_path}",
         execs.len()
     );
+}
+
+/// A (name, schema) pair extracted from an external tool spec.
+struct ImportedTool {
+    name: String,
+    schema: serde_json::Value,
+}
+
+/// Extract (name, parameters) pairs from OpenAI tool formats:
+/// `{"tools":[…]}`, `[{"type":"function","function":{…}}]`,
+/// `{"type":"function","function":{…}}`, or a bare
+/// `{"name":…,"parameters":{…}}` function object.
+fn parse_openai_tools(v: &serde_json::Value) -> Result<Vec<ImportedTool>, String> {
+    fn one(tool: &serde_json::Value) -> Result<ImportedTool, String> {
+        // unwrap {"type":"function","function":{…}}
+        let f = tool.get("function").unwrap_or(tool);
+        let name = f
+            .get("name")
+            .and_then(|n| n.as_str())
+            .ok_or_else(|| "tool entry has no function.name".to_string())?;
+        let params = f
+            .get("parameters")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({"type": "object", "properties": {}}));
+        Ok(ImportedTool {
+            name: name.to_string(),
+            schema: params,
+        })
+    }
+    if let Some(tools) = v.get("tools").and_then(|t| t.as_array()) {
+        tools.iter().map(one).collect()
+    } else if let Some(arr) = v.as_array() {
+        arr.iter().map(one).collect()
+    } else {
+        one(v).map(|t| vec![t])
+    }
+}
+
+/// Compile a schema into the .air JSON envelope, optionally binding a
+/// vocab + mask table. Mirrors `agentir compile` without file output.
+fn compile_air(
+    schema: &serde_json::Value,
+    vocab: Option<&agentir_core::HfVocab>,
+    mask_table_budget: usize,
+) -> Result<serde_json::Value, String> {
+    let src = serde_json::to_string(schema).map_err(|e| e.to_string())?;
+    let artifact = match (vocab, mask_table_budget) {
+        (Some(v), b) if b > 0 => agentir_core::Artifact::compile_with_table(&src, v, b)
+            .map(|(a, _)| a)
+            .map_err(|e| e.to_string())?,
+        (Some(v), _) => {
+            agentir_core::Artifact::compile_for_vocab(&src, v).map_err(|e| e.to_string())?
+        }
+        (None, _) => agentir_core::Artifact::compile(&src).map_err(|e| e.to_string())?,
+    };
+    let bytes = artifact.to_bytes().map_err(|e| e.to_string())?;
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+}
+
+fn artifact_id(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    format!("args-{clean}")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn awir_import(
+    file: &str,
+    from: &str,
+    name: Option<&str>,
+    prompt: &str,
+    tool: Option<&str>,
+    tokenizer: Option<&str>,
+    mask_table_budget: usize,
+    out_path: &str,
+) {
+    let src = std::fs::read_to_string(file).unwrap_or_else(|e| {
+        eprintln!("agentir awir import: cannot read {file}: {e}");
+        std::process::exit(2);
+    });
+    let input: serde_json::Value = serde_json::from_str(&src).unwrap_or_else(|e| {
+        eprintln!("agentir awir import: input is not JSON: {e}");
+        std::process::exit(2);
+    });
+    if mask_table_budget > 0 && tokenizer.is_none() {
+        eprintln!("agentir awir import: --mask-table-budget requires --tokenizer");
+        std::process::exit(2);
+    }
+
+    // Format detection: a `tools` array or a `function` key ⇒ openai.
+    let detected = if input.get("tools").is_some()
+        || input.get("function").is_some()
+        || input
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .all(|t| t.get("function").is_some() || t.get("name").is_some())
+            })
+            .unwrap_or(false)
+    {
+        "openai-tools"
+    } else {
+        "json-schema"
+    };
+    let format = if from == "auto" { detected } else { from };
+
+    // (artifact_id, tool_name, schema) — tool_name is None for a bare
+    // schema import that produces no tool_call.
+    let imports: Vec<(String, Option<String>, serde_json::Value)> = match format {
+        "openai-tools" => match parse_openai_tools(&input) {
+            Ok(tools) if !tools.is_empty() => tools
+                .into_iter()
+                .map(|t| (artifact_id(&t.name), Some(t.name), t.schema))
+                .collect(),
+            Ok(_) => {
+                eprintln!("agentir awir import: no tools found in {file}");
+                std::process::exit(2);
+            }
+            Err(e) => {
+                eprintln!("agentir awir import: {e}");
+                std::process::exit(2);
+            }
+        },
+        "json-schema" => {
+            let tname = tool.map(str::to_string);
+            let aid = tname
+                .as_deref()
+                .map(artifact_id)
+                .unwrap_or_else(|| "args".into());
+            vec![(aid, tname, input)]
+        }
+        other => {
+            eprintln!(
+                "agentir awir import: unknown --from {other} (auto|json-schema|openai-tools)"
+            );
+            std::process::exit(2);
+        }
+    };
+
+    let vocab = tokenizer.map(|p| {
+        agentir_core::HfVocab::from_file(p).unwrap_or_else(|e| {
+            eprintln!("agentir awir import: tokenizer load failed: {e}");
+            std::process::exit(2);
+        })
+    });
+
+    // Compile every schema into a hashed .air artifact.
+    let mut artifacts = Vec::new();
+    for (aid, _, schema) in &imports {
+        let air = compile_air(schema, vocab.as_ref(), mask_table_budget).unwrap_or_else(|e| {
+            eprintln!("agentir awir import: schema compile failed for {aid}: {e}");
+            std::process::exit(2);
+        });
+        artifacts.push(serde_json::json!({
+            "id": aid,
+            "sha256": agentir_core::awir::hash_artifact(&air),
+            "artifact": air,
+        }));
+    }
+
+    // Nodes + edges: per tool, llm_step → tool_call, chained
+    // sequentially into terminate. json-schema imports use fixed ids.
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
+    let single = imports.len() == 1 && format == "json-schema";
+    let mut prev: Option<String> = None;
+    for (i, (aid, tname, _)) in imports.iter().enumerate() {
+        let gen_id = if single {
+            "gen".into()
+        } else {
+            format!("gen-{i}")
+        };
+        nodes.push(serde_json::json!({
+            "id": gen_id, "type": "llm_step",
+            "prompt": prompt, "schema_artifact": aid,
+        }));
+        if let Some(p) = prev.take() {
+            edges.push(serde_json::json!({"from": p, "to": gen_id}));
+        }
+        let mut last = gen_id.clone();
+        if let Some(t) = tname {
+            let call_id = if single {
+                "call".into()
+            } else {
+                format!("call-{i}")
+            };
+            nodes.push(serde_json::json!({
+                "id": call_id, "type": "tool_call",
+                "tool": t, "input_from": gen_id,
+            }));
+            edges.push(serde_json::json!({"from": gen_id, "to": call_id}));
+            last = call_id;
+        }
+        prev = Some(last);
+    }
+    let last = prev.unwrap_or_default();
+    nodes.push(serde_json::json!({
+        "id": "done", "type": "terminate", "output_from": last,
+    }));
+    edges.push(serde_json::json!({"from": last, "to": "done"}));
+
+    let workflow_id = name.map(str::to_string).unwrap_or_else(|| {
+        if format == "openai-tools" {
+            let first = imports
+                .first()
+                .and_then(|(_, t, _)| t.clone())
+                .unwrap_or_else(|| "imported".into());
+            if imports.len() == 1 {
+                first
+            } else {
+                format!("{first}-et-al")
+            }
+        } else {
+            std::path::Path::new(file)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "imported".into())
+        }
+    });
+
+    let doc = serde_json::json!({
+        "awir_version": "0.1",
+        "workflow_id": workflow_id,
+        "version": "0.1.0",
+        "source_framework": format,
+        "meta": {
+            "purpose": "imported workflow",
+            "provenance": format!("imported by `agentir awir import` from {format} ({file})"),
+            "imported_from": file,
+        },
+        "schema_artifacts": artifacts,
+        "nodes": nodes,
+        "edges": edges,
+    });
+    let text = serde_json::to_string_pretty(&doc).unwrap_or_default();
+
+    // Self-check: the emitted document must parse + validate.
+    if let Err(e) = agentir_core::parse_awir(&text) {
+        eprintln!("agentir awir import: internal error — emitted doc fails validation: {e}");
+        std::process::exit(1);
+    }
+    std::fs::write(out_path, format!("{text}\n")).unwrap_or_else(|e| {
+        eprintln!("agentir awir import: write {out_path}: {e}");
+        std::process::exit(2);
+    });
+    println!(
+        "agentir awir import: {format} → {out_path} (workflow_id={workflow_id}, {} artifact(s), {} nodes)",
+        imports.len(),
+        nodes_len(&doc),
+    );
+}
+
+fn nodes_len(doc: &serde_json::Value) -> usize {
+    doc.pointer("/nodes")
+        .and_then(|n| n.as_array())
+        .map_or(0, |a| a.len())
 }

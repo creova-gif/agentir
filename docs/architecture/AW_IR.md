@@ -37,8 +37,10 @@ them.
 - `awir_version` — semver, currently `"0.1"`. Loaders MUST reject unknown
   major versions (`VersionSkew`).
 - `source_framework` — known enum (`raw`, `langchain`, `llamaindex`,
-  `crewai`, `autogen`) or `raw`; unknown strings compile to `raw` with a
-  warning, never a silent mis-parse (MASTER_PLAN §10).
+  `crewai`, `autogen`, `openai-tools`, `json-schema`) or `raw`; unknown
+  strings compile to `raw` with a warning, never a silent mis-parse
+  (MASTER_PLAN §10). `openai-tools`/`json-schema` mark documents
+  produced by `agentir awir import`.
 - `meta.verification` — `tested` | `verified` | `certified`. v0 emits only
   `tested`; `verified` requires the Phase-3 harness; `certified` is
   aspirational and treated as `tested` by loaders.
@@ -115,6 +117,32 @@ Rules enforced today:
 This is the accounting/verification half of the Phase-2
 cross-turn-reuse gate; actual KV-cache reuse inside a serving runtime
 lands with the runtime-plugin integration (ADR-0002).
+
+## Importers (`awir import`)
+
+External specs convert to `.awir` documents — the on-ramp that makes
+AW-IR the exchange format (moat-B). `agentir awir import FILE
+--out doc.awir` accepts:
+
+- `json-schema` — a bare JSON Schema becomes one `llm_step` (artifact
+  `args`), followed by an optional `tool_call` (`--tool NAME`) and a
+  `terminate`. Also the auto-detected default.
+- `openai-tools` — an OpenAI `tools`/`functions` spec
+  (`{"tools":[…]}`, a bare tool array, one `{"type":"function",…}`
+  object, or a bare `{"name",…,"parameters"}` function). Each function
+  becomes `llm_step` (its `parameters` schema) → `tool_call` named after
+  the function, chained sequentially to `terminate`. Sequential import
+  is the v0 model — `branch`/`parallel` remain unexecuted.
+
+Every schema compiles to an embedded `.air` artifact with a content
+hash; `--tokenizer`/`--mask-table-budget` bind a vocab the same way
+`agentir compile` does. The importer re-parses its own output with
+`parse_awir` before writing — an emitted doc can never fail validation.
+
+Verified (2026-12-11): a 2-function OpenAI tools spec imported to a
+5-node workflow and a bare schema to `gen → weather_api → done`; the
+latter replay-verified end-to-end (13 tokens mask-checked, tool_call
+driven by generated args).
 
 ## Generation drivers (`awir run`)
 
