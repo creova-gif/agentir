@@ -309,7 +309,10 @@ fn simulate(machine: &Machine, lexer: &Lexer, text: &str) -> bool {
 fn pending_ok(m: &Machine, lx: &Lexer) -> bool {
     match lx.pending() {
         Pending::None => true,
-        Pending::Str => m.admits_string(),
+        // Prefix-prune inside candidate-bounded strings (keys, enums): the
+        // decoded prefix must still extend some candidate, else the string
+        // dead-ends at its closing quote. Free strings admit anything.
+        Pending::Str => m.admits_string_prefix(&lx.decoded_str_prefix().unwrap_or_default()),
         Pending::Int(text) => m.admits_int_prefix(&text),
     }
 }

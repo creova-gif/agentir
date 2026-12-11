@@ -28,11 +28,15 @@ infinite reachable states for any string position.
 ## Quotient rules (derived — do not violate)
 
 Two lexer string-pending states may share a table entry **only if
-their allowed-token sets are identical**. Content matters *only* through
-tokens that close the string in one step (the completed `Str(s)` hits
-enum/field-name membership in `machine.feed`). Non-closing continuations
-are content-independent (`pending_ok` ignores content — conservative by
-design).
+their allowed-token sets are identical**. Content matters through two
+paths: (a) candidate-prefix pruning — at a candidate-bounded position
+(object key, enum string) `pending_ok` requires the decoded prefix to
+still extend ≥1 candidate, so a `Dead` state's mask is empty and a
+`Prefix` state's mask only admits continuations of live candidates —
+an unrecoverable wrong-key dead end becomes an immediate mask
+restriction; and (b) tokens that close the string in one step (the
+completed `Str(s)` hits enum/field-name membership in `machine.feed`).
+Free `Node::String` positions admit any content.
 
 Canonical string cursor, given the machine state determines the candidate
 set (the `Allowed::Strings(..)`/`AnyString` entries `machine.allowed()`

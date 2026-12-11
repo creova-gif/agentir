@@ -418,13 +418,13 @@ mod tests {
     struct WalkVocab;
     impl Vocab for WalkVocab {
         fn len(&self) -> usize {
-            30
+            32
         }
         fn text(&self, id: usize) -> Option<&str> {
             [
-                "{", "}", "[", "]", ",", ":", "\"", "\"a\"", "\"b\"", "\"n", "a\"", "me\"",
+                "{", "}", "[", "]", ",", ":", "\"a\"", "\"b\"", "\"n", "a\"", "me\"",
                 "\"al", "ph", "a", "b", "e", "t", "1", "2", "3", "4", "5", "12", "23", "-",
-                "\\", "\\n", "x", " ",
+                "x", " ", "\"co", "un", "t\"", "ot", "e\"", "\"no",
             ]
             .get(id)
             .copied()
@@ -444,7 +444,7 @@ mod tests {
                 "name":{"enum":["alpha","beta"]},
                 "count":{"enum":[123,124,5]},
                 "note":{"type":"string"}
-            },"required":["name","count"]}"#,
+            },"required":["name","count","note"]}"#,
         );
         let t = compile_table(&n, &WalkVocab, 10_000).unwrap();
         assert!(!t.budget_exceeded, "enumeration must complete");

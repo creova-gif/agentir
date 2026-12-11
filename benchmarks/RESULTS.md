@@ -219,3 +219,20 @@ agentir compile examples/tool_call.schema.json -o /tmp/tc.air \
   string content — candidate-prefix pruning inside bounded strings is
   a named improvement (would turn "stuck until budget" into "forced
   back onto a viable key").
+
+## Candidate-prefix pruning + adversarial decode (2026-12-10, same day follow-up)
+
+The wrong-key dead end found above is now fixed in the mask itself.
+`Machine::admits_string_prefix` prunes mid-string: at candidate-bounded
+positions the decoded prefix (escapes resolved) must extend ≥1
+candidate, else the token is masked. Session-level check (Qwen vocab):
+after `{"`, `n`/`a`/`c`/`city` admitted; `r`/`x`/`e` masked.
+
+**Live verification** — `--adversarial` run (no schema in prompt, same
+0.5B): output `{\n  "name": "John",\n  "age": 30,\n  "city": "Paris",`
+— every key correct (previously the model invented `"response_type'`
+and stalled). The run still ended `IncompleteOutput` at budget end for
+a different reason: greedy decode picked `\t` (legal whitespace) forever
+rather than the admissible `}`. The mask guarantees conformance, not
+termination — vacuous-legal-token livelock is a sampler concern, named
+in decode_time.py.

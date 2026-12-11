@@ -36,7 +36,7 @@ moats:
       - "invalid scripted tool name rejected at token 7 (MASKED)"
       - "awir run --model vs mock /chat/completions: conforming OK; schema-violating output rejected (MASKED)"
       - "REAL PROVIDER: qwen3.5 via Ollama /v1 + response_format=json_schema — 30 tokens emitted, all mask-verified, finish() accepted, evidence record appended (2026-12-10)"
-      - "DECODE-TIME CONSTRAINT on real model: AgentIRLogitsProcessor in HF generate() on Qwen2.5-0.5B-Instruct — constrained output schema-conforming, finish() OK (benchmarks/decode_time.py, 2026-12-10). Runtime-side hook = same seam as vLLM/SGLang logits processors. Finding: wrong-key inside bounded string dead-ends unrecoverably — candidate-prefix pruning named as improvement"
+      - "DECODE-TIME CONSTRAINT on real model: AgentIRLogitsProcessor in HF generate() on Qwen2.5-0.5B-Instruct — constrained output schema-conforming, finish() OK (benchmarks/decode_time.py, 2026-12-10). Runtime-side hook = same seam as vLLM/SGLang logits processors. Follow-up: admits_string_prefix pruning shipped same day — wrong keys can never start; verified live on the adversarial run (correct keys emitted)"
       - "PrefixConflict at load + StalePrefix across shared-cache runs (unit tests)"
     research_dependencies: [KV-prefix reuse across turns, speculative decoding interplay]
     code_locations: ["crates/agentir-core/src/{schema,machine,table,mask,artifact,awir,awexec}.rs"]
@@ -46,8 +46,8 @@ moats:
     benchmark_baseline: none yet — needs XGrammar/outlines comparison harness
     acceptance_threshold: "M3: published benchmark, pinned env, committed results, re-run script"
     latest_verified_result: "e2e AW-IR + real-provider (Ollama qwen3.5) + decode-time constraint on real model (Qwen2.5-0.5B, HF logits hook) — all conformant (2026-12-10)"
-    remaining_risks: [branch/parallel exec unsupported, string-content pruning absent inside bounded strings (wrong-key dead-ends)]
-    next_milestone: same logits hook inside a serving stack (vLLM/SGLang plugin) at batch >1 + candidate-prefix pruning in Str states
+    remaining_risks: [branch/parallel exec unsupported, conformance != termination — vacuous-legal-token livelock (whitespace loop observed on 0.5B greedy)]
+    next_milestone: same logits hook inside a serving stack (vLLM/SGLang plugin) at batch >1
 
   - id: moat-B-proprietary-resources
     category: proprietary_resources

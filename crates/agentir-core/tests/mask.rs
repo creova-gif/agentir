@@ -116,12 +116,13 @@ fn str_enum_value_position() {
     assert!(!ids.contains(&v.id("1"))); // role enum has no ints
     assert!(!ids.contains(&v.id("}")));
 
-    // inside the string any content is allowed mid-stream (validated at
-    // close): `in"` would complete Str("arin") → enum reject → masked
+    // candidate-prefix pruning: `"ar` (direct feed, unreachable under the
+    // mask) leaves "ar" extending no enum candidate — nothing can rescue
+    // it, so the mask is empty: the dead end is fully exposed, not delayed
+    // to the closing quote.
     p.feed_text("\"ar").unwrap();
     let ids = allowed(&mut p, &v);
-    assert!(!ids.contains(&v.id("in\"")));
-    assert!(ids.contains(&v.id("adm"))); // still viable content-wise
+    assert!(ids.is_empty());
 
     // fresh path: "admin" completes cleanly
     let n2 = node();

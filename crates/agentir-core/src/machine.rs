@@ -374,17 +374,25 @@ impl Machine {
         }
     }
 
-    /// String scalar admitted at the current position — borrow-based,
-    /// no `Allowed` materialization (mask hot path).
-    pub(crate) fn admits_string(&self) -> bool {
+    /// Pending decoded string prefix admitted at the current position —
+    /// borrow-based, no `Allowed` materialization (mask hot path).
+    ///
+    /// Candidate-bounded positions (object keys, enum strings) require the
+    /// decoded prefix to still extend at least one remaining candidate: a
+    /// string that can no longer reach any candidate would dead-end at the
+    /// closing quote, so pruning here converts an unrecoverable dead end
+    /// into a live mask restriction. Free `Node::String` admits anything.
+    pub(crate) fn admits_string_prefix(&self, decoded: &[u8]) -> bool {
         match self.stack.last() {
             Some(Expect::Value { node, .. }) | Some(Expect::ObjValue { ty: node, .. }) => {
-                node_admits_string(node)
+                node_admits_string_prefix(node, decoded)
             }
-            Some(Expect::ArrValue { elem, .. }) => node_admits_string(elem),
-            Some(Expect::ObjKeyOrEnd { ctx, .. }) => {
-                ctx.fields.iter().any(|f| !ctx.used.contains(&f.name))
-            }
+            Some(Expect::ArrValue { elem, .. }) => node_admits_string_prefix(elem, decoded),
+            Some(Expect::ObjKeyOrEnd { ctx, .. }) => ctx
+                .fields
+                .iter()
+                .filter(|f| !ctx.used.contains(&f.name))
+                .any(|f| f.name.as_bytes().starts_with(decoded)),
             _ => false,
         }
     }
@@ -591,12 +599,12 @@ fn hash_expect(h: &mut DefaultHasher, e: &Expect) {
     }
 }
 
-fn node_admits_string(n: &Node) -> bool {
+fn node_admits_string_prefix(n: &Node, decoded: &[u8]) -> bool {
     match n {
         Node::String => true,
         Node::Enum(values) => values
             .iter()
-            .any(|v| matches!(v, EnumValue::Str(_))),
+            .any(|v| matches!(v, EnumValue::Str(s) if s.as_bytes().starts_with(decoded))),
         _ => false,
     }
 }
