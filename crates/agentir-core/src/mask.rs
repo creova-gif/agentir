@@ -175,6 +175,22 @@ impl MaskProvider {
         crate::canon::state_class(&self.machine, &self.lexer)
     }
 
+    /// Token ids whose decoded text is whitespace-only. At `clean`
+    /// between-lexeme states they are vacuous no-ops (legal JSON, no
+    /// machine progress — a sampler can livelock on them); inside
+    /// pending strings they are real content and must not be penalized.
+    /// For samplers that deprioritize no-progress tokens (liveness).
+    pub fn vacuous_ids(&self) -> Vec<u32> {
+        (0..self.vocab.len())
+            .filter(|&id| {
+                self.vocab
+                    .text(id)
+                    .is_some_and(|t| !t.is_empty() && t.chars().all(|c| c.is_whitespace()))
+            })
+            .map(|id| id as u32)
+            .collect()
+    }
+
     /// End-of-generation check (plan §17.7 `IncompleteOutput` contract):
     /// call when the model emits EOS or the token budget is exhausted.
     /// `Ok` only if a complete document was produced with no pending

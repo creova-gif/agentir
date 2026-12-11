@@ -23,14 +23,24 @@ still extend ≥1 candidate, so a wrong key can never START. Re-run with
 `--adversarial` (no schema in prompt): keys now come out correct
 (`"name"/"age"/"city"` — pruning verified live).
 
-FINDING (liveness, honest): the mask guarantees conformance, not
-termination. Greedy decode can livelock on *legal* no-op tokens —
-post-comma, the 0.5B picked `\t` (valid JSON whitespace) forever rather
-than the admissible `}`. Whitespace must stay admissible (pretty-printed
-output is valid), so this is a sampler concern, not a mask defect:
-`finish()` reports `IncompleteOutput` honestly. Mitigation directions:
-repetition penalty, or progress-prioritizing sampling among allowed
-tokens.
+FINDING→FIX (soundness): what looked like a whitespace "livelock" was a
+dead state. After `"city": "Paris",` all declared fields were used; the
+mask admitted `,` at ObjNext unconditionally, stepping into
+ObjKeyOrEnd{allow_close:false} with zero candidates — only whitespace
+remained legal, so greedy decode starved on `\t` until budget end. The
+comma is now gated on remaining declared fields (`feed` errors, `allowed`
+omits it), so the model emits `}` directly. Post-fix adversarial runs
+complete with `finish: OK` and schema-conforming output.
+
+Mitigation knobs shipped with the processor for remaining liveness gaps
+(conformance is guaranteed; termination is not):
+    --progress-bias=N  subtract N logits from whitespace-only tokens at
+                       clean (between-lexeme) states, pre-mask
+    --strict           mask vacuous whitespace-only tokens at clean
+                       states entirely (every token must progress)
+Both rely on `MaskSession.vacuous_ids()` (agentir-py). Note the mask
+releases once `is_complete()` — post-document tokens (EOS, a second
+document) are outside its scope by design.
 """
 
 from __future__ import annotations
@@ -76,6 +86,9 @@ def main() -> None:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     model_dir = args[0] if args else "Qwen/Qwen2.5-0.5B-Instruct"
     prompt = ADVERSARIAL_PROMPT if "--adversarial" in sys.argv else PROMPT
+    bias_flag = next((a for a in sys.argv if a.startswith("--progress-bias")), None)
+    progress_bias = float(bias_flag.split("=")[1]) if bias_flag else 0.0
+    strict = "--strict" in sys.argv
     tok = AutoTokenizer.from_pretrained(model_dir)
     model = AutoModelForCausalLM.from_pretrained(model_dir, dtype=torch.float32)
     model.eval()
@@ -84,7 +97,12 @@ def main() -> None:
     assert session.vocab_size() <= model.config.vocab_size, "vocab mismatch"
 
     ids = tok(prompt, return_tensors="pt").input_ids
-    proc = AgentIRLogitsProcessor(session, prompt_length=ids.shape[1])
+    proc = AgentIRLogitsProcessor(
+        session,
+        prompt_length=ids.shape[1],
+        progress_bias=progress_bias,
+        strict_progress=strict,
+    )
     with torch.no_grad():
         out = model.generate(
             ids, logits_processor=[proc], max_new_tokens=64, do_sample=False
@@ -94,7 +112,9 @@ def main() -> None:
     session.finish()  # raises IncompleteOutputError if cut mid-lexeme
     print("finish: OK")
     doc = text.split("<|endoftext|>")[0].strip()
-    parsed = json.loads(doc)
+    # the model may keep generating after the document closes (mask
+    # releases at complete) — parse just the first JSON document
+    parsed, _ = json.JSONDecoder().raw_decode(doc)
     print("valid JSON:", parsed)
     assert set(parsed) >= {"name", "age", "city"}
     assert parsed["city"] in {"Paris", "Tokyo", "NYC"}

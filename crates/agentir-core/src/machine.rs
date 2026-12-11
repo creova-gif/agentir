@@ -185,7 +185,10 @@ impl Machine {
             }
             Expect::ObjColon { .. } => vec![Allowed::Punct(":")],
             Expect::ObjNext { ctx, .. } => {
-                let mut out = vec![Allowed::Punct(",")];
+                let mut out = vec![];
+                if ctx.fields.iter().any(|f| !ctx.used.contains(&f.name)) {
+                    out.push(Allowed::Punct(","));
+                }
                 if ctx.required_done() {
                     out.push(Allowed::Punct("}"));
                 }
@@ -341,6 +344,13 @@ impl Machine {
                 Ok(())
             }
             (Expect::ObjNext { ctx, kont }, Lexeme::Comma) => {
+                // A comma promises another field; in a closed object
+                // where every field is used, nothing can follow — the
+                // next position (no close, no candidates) is a certain
+                // dead end, so reject the comma here instead.
+                if !ctx.fields.iter().any(|f| !ctx.used.contains(&f.name)) {
+                    return Err(dead("comma after last field"));
+                }
                 self.stack.push(Expect::ObjKeyOrEnd {
                     ctx,
                     kont,

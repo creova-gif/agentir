@@ -129,6 +129,13 @@ impl MaskSession {
     fn state_class(&self) -> &'static str {
         self.inner.state_class()
     }
+
+    /// Whitespace-only token ids — vacuous no-ops at `clean` states,
+    /// real content inside pending strings. For progress-biased
+    /// sampling (see AgentIRLogitsProcessor(progress_bias=...)).
+    fn vacuous_ids(&self) -> Vec<u32> {
+        self.inner.vacuous_ids()
+    }
 }
 
 /// Compile a schema against a tokenizer.json → decode session.

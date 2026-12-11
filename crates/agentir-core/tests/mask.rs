@@ -244,3 +244,28 @@ fn feed_text_rejects_invalid() {
     assert!(p.feed_text("{").is_ok());
     assert!(p.feed_text("}").is_err()); // } with required missing → DeadEnd
 }
+
+#[test]
+fn trailing_comma_dead_end() {
+    let v = ToyVocab::new();
+    let n = node();
+
+    // All declared fields used → at ObjNext the comma promises a further key
+    // that can never arrive: admitting it would step into a state with no
+    // legal continuation. The mask must gate the comma on remaining fields.
+    let mut p = MaskProvider::new(&n, ToyVocab::new());
+    p.feed_text("{\"name\":\"a\",\"age\":1,\"role\":\"admin\",\"level\":10")
+        .unwrap();
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("}")));
+    assert!(!ids.contains(&v.id(",")));
+    // and the lexer rejects it outright — no dead state is reachable
+    assert!(p.feed_text(",").is_err());
+
+    // With unused fields remaining the comma stays admissible.
+    let mut p2 = MaskProvider::new(&n, ToyVocab::new());
+    p2.feed_text("{\"name\":\"a\",\"age\":1").unwrap();
+    let ids = allowed(&mut p2, &v);
+    assert!(ids.contains(&v.id(",")));
+    assert!(ids.contains(&v.id("}")));
+}

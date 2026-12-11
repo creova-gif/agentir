@@ -208,17 +208,10 @@ agentir compile examples/tool_call.schema.json -o /tmp/tc.air \
 - Fixed an integration bug found by the run: models pad the LM head
   beyond tokenizer vocab (Qwen2.5: 151,936 logits vs 151,665 ids) —
   `logits.py` now pads the allowed-mask with False for tail ids.
-- **Semantic finding (honest):** inside a bounded string (object key,
-  enum value) the mask admits any string-content token — candidate
-  pruning fires only at the closing quote. A weak model that starts a
-  wrong key cannot recover and stalls mid-string until budget end
-  (`finish()` → `IncompleteOutput` — honest failure, never silent).
-  Observed live: an unprompted 0.5B emitted `"response_type'` as a key
-  and dead-ended; with the schema in the prompt it conformed perfectly.
-  *Implication:* decode-time constraint guarantees structure, not
-  string content — candidate-prefix pruning inside bounded strings is
-  a named improvement (would turn "stuck until budget" into "forced
-  back onto a viable key").
+- **Semantic finding → fixed same day:** inside a bounded string the
+  mask originally admitted any string-content token — an unprompted 0.5B
+  emitted `"response_type'` as a key and dead-ended. Candidate-prefix
+  pruning (below) closed this.
 
 ## Candidate-prefix pruning + adversarial decode (2026-12-10, same day follow-up)
 
@@ -229,10 +222,32 @@ candidate, else the token is masked. Session-level check (Qwen vocab):
 after `{"`, `n`/`a`/`c`/`city` admitted; `r`/`x`/`e` masked.
 
 **Live verification** — `--adversarial` run (no schema in prompt, same
-0.5B): output `{\n  "name": "John",\n  "age": 30,\n  "city": "Paris",`
-— every key correct (previously the model invented `"response_type'`
-and stalled). The run still ended `IncompleteOutput` at budget end for
-a different reason: greedy decode picked `\t` (legal whitespace) forever
-rather than the admissible `}`. The mask guarantees conformance, not
-termination — vacuous-legal-token livelock is a sampler concern, named
-in decode_time.py.
+0.5B): keys now come out correct (`name`/`age`/`city` — previously the
+model invented `"response_type'` and stalled).
+
+## Trailing-comma dead state — mask soundness fix (2026-12-10)
+
+Instrumenting the post-pruning run exposed a deeper mask bug, initially
+misdiagnosed as a whitespace livelock: after `"city": "Paris",` every
+declared field was used, yet the mask admitted `,` at `ObjNext`
+unconditionally — stepping into `ObjKeyOrEnd{allow_close:false}` with
+zero candidates, where only whitespace remains legal and greedy decode
+starved on `\t` to budget end.
+
+Fix (`machine.rs`): the comma transition now errors when no un-used
+fields remain, and `allowed()` omits it — the model is forced onto `}`.
+Quotient soundness holds (`ObjCtx.used` is already in the canonical
+fingerprint). Regression test: `tests/mask.rs::trailing_comma_dead_end`.
+
+**Re-run** (`python3 benchmarks/decode_time.py /tmp/qwen05 --adversarial`,
+float32, greedy, Qwen2.5-0.5B-Instruct): model emits
+`{\n  "name": "John",\n  "age": 30,\n  "city": "Paris"\n}` —
+`finish: OK`, parsed JSON schema-conforming. Baseline and `--strict`
+modes pass identically. Post-document generation (a second object,
+prose) is outside mask scope by design.
+
+Two liveness knobs ship on `AgentIRLogitsProcessor` for any remaining
+vacuous-token dithering: `progress_bias` (logit penalty on
+whitespace-only tokens at clean states, applied pre-mask) and
+`strict_progress` (mask them entirely), backed by
+`MaskSession.vacuous_ids()`.

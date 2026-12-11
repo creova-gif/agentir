@@ -45,8 +45,8 @@ moats:
     evaluation_methodology: conformance rate vs unconstrained baseline; retry/token-cost delta
     benchmark_baseline: none yet — needs XGrammar/outlines comparison harness
     acceptance_threshold: "M3: published benchmark, pinned env, committed results, re-run script"
-    latest_verified_result: "e2e AW-IR + real-provider (Ollama qwen3.5) + decode-time constraint on real model (Qwen2.5-0.5B, HF logits hook) — all conformant (2026-12-10)"
-    remaining_risks: [branch/parallel exec unsupported, conformance != termination — vacuous-legal-token livelock (whitespace loop observed on 0.5B greedy)]
+    latest_verified_result: "e2e AW-IR + real-provider (Ollama qwen3.5) + decode-time constraint on real model (Qwen2.5-0.5B, HF logits hook) — all conformant; adversarial no-schema run emits correct keys + clean finish after trailing-comma dead-state fix (2026-12-10)"
+    remaining_risks: [branch/parallel exec unsupported, conformance != termination in general — mitigations shipped (progress_bias, strict_progress); the observed "livelock" instance was a mask bug (trailing comma admitted with no fields remaining) and is fixed + verified live]
     next_milestone: same logits hook inside a serving stack (vLLM/SGLang plugin) at batch >1
 
   - id: moat-B-proprietary-resources

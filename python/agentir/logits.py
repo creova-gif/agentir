@@ -36,11 +36,27 @@ class AgentIRLogitsProcessor:
     libraries that duck-type the interface.
     """
 
-    def __init__(self, session: Any, prompt_length: int = 0) -> None:
+    def __init__(
+        self,
+        session: Any,
+        prompt_length: int = 0,
+        progress_bias: float = 0.0,
+        strict_progress: bool = False,
+    ) -> None:
         self.session = session
         # Absolute index into input_ids of the next *generated* token
         # not yet fed to the session.
         self._next_idx = prompt_length
+        # Optional anti-livelock nudges (liveness, not conformance):
+        # `progress_bias` subtracts from allowed whitespace-only tokens
+        # at `clean` between-lexeme states; `strict_progress` masks them
+        # out entirely — sound because whitespace is never REQUIRED in
+        # JSON (compact output is always conformant). Pending string/int
+        # states are unaffected: whitespace there is content. Strict mode
+        # guarantees every emitted token changes the decode state.
+        self._progress_bias = float(progress_bias)
+        self._strict_progress = bool(strict_progress)
+        self._vacuous_ids: Any = None
 
     def _feed_new_ids(self, input_ids: Any) -> None:
         """Feed generated tokens seen since the last call."""
@@ -49,10 +65,16 @@ class AgentIRLogitsProcessor:
         n = len(seq)
         if n <= self._next_idx:
             return
-        new_ids = [int(t) for t in seq[self._next_idx :]]
-        self._next_idx = n
-        if new_ids:
-            self.session.feed_ids(new_ids)
+        if new_ids := [int(t) for t in seq[self._next_idx :]]:
+            self._next_idx = n
+            # Feed one at a time and stop at document completion —
+            # the processor unmasks after `is_complete()` by design,
+            # so post-document tokens (EOS etc.) are outside the
+            # mask's scope and must not error the session.
+            for tid in new_ids:
+                if self.session.is_complete():
+                    break
+                self.session.feed_ids([tid])
 
     def _allowed_bool_mask(self) -> Any:
         """Bitmask bytes → bool tensor, True = token allowed.
@@ -83,6 +105,20 @@ class AgentIRLogitsProcessor:
             pad = torch.zeros(target - allowed.numel(), dtype=torch.bool)
             allowed = torch.cat([allowed, pad])
         allowed = allowed.to(device=scores.device)
+        clean = self.session.state_class() == "clean"
+        if clean and (self._progress_bias > 0.0 or self._strict_progress):
+            if self._vacuous_ids is None:
+                self._vacuous_ids = torch.tensor(
+                    self.session.vacuous_ids(), dtype=torch.long, device=scores.device
+                )
+            if self._vacuous_ids.numel():
+                if self._strict_progress:
+                    allowed = allowed.clone()
+                    allowed[self._vacuous_ids] = False
+                else:
+                    # Bias before masking — disallowed ids get -inf anyway.
+                    scores = scores.clone()
+                    scores[..., self._vacuous_ids] -= self._progress_bias
         neg = torch.finfo(scores.dtype).min
         # (vocab,) broadcasts over (batch, vocab); v0 is batch=1 anyway.
         return scores.masked_fill(~allowed, neg)
