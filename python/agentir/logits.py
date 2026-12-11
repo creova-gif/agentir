@@ -12,8 +12,10 @@ Usage:
 
 Contract notes (v0):
 
-- **Batch size 1.** All rows in a batch would share one decode cursor;
-  batched constrained decoding is not supported yet.
+- **Batching.** Use `AgentIRLogitsProcessor` for a single sequence or
+  `AgentIRBatchProcessor` for batch >1 — one independent
+  `MaskSession` per row, each row's mask applied to its own logits.
+  Rows may complete at different steps; completed rows are unmasked.
 - `prompt_length` = number of leading `input_ids` that are prompt, not
   generated output. The processor feeds only tokens *after* the prompt
   into the session, once each, as `input_ids` grows.
@@ -90,12 +92,10 @@ class AgentIRLogitsProcessor:
         bits = ((byte_t.unsqueeze(-1) >> torch.arange(8, dtype=torch.uint8)) & 1).bool()
         return bits.flatten()[:vocab]
 
-    def __call__(self, input_ids: Any, scores: Any) -> Any:
+    def _apply(self, scores: Any) -> Any:
+        """Mask + optional liveness nudges onto one (vocab,) score row."""
         import torch
 
-        self._feed_new_ids(input_ids)
-        if self.session.is_complete():
-            return scores
         allowed = self._allowed_bool_mask()
         # Models may pad the LM head beyond the tokenizer's real vocab
         # (Qwen2.5: 151,936 logits vs 151,665 token ids). Padding ids are
@@ -120,9 +120,66 @@ class AgentIRLogitsProcessor:
                     scores = scores.clone()
                     scores[..., self._vacuous_ids] -= self._progress_bias
         neg = torch.finfo(scores.dtype).min
-        # (vocab,) broadcasts over (batch, vocab); v0 is batch=1 anyway.
         return scores.masked_fill(~allowed, neg)
+
+    def __call__(self, input_ids: Any, scores: Any) -> Any:
+        self._feed_new_ids(input_ids)
+        if self.session.is_complete():
+            return scores
+        masked = self._apply(scores[-1])
+        out = scores.clone()
+        out[-1] = masked
+        return out
 
     # Convenience for callers that drive the decode loop manually.
     def feed(self, new_ids: Sequence[int]) -> None:
         self.session.feed_ids([int(i) for i in new_ids])
+
+
+class AgentIRBatchProcessor:
+    """Batch >1 variant: one independent `MaskSession` per row.
+
+    Each row carries its own decode cursor — the same generated-column
+    window feeds every session, but each stops at its own
+    `is_complete()`. Rows may complete at different steps; completed
+    rows are returned unmasked so EOS/rag-vocab can flow.
+
+    This is the same seam a serving-stack hook (vLLM/SGLang logits
+    processor, `plugins/`) uses: request → session map, per-request
+    masks applied to per-request logits.
+    """
+
+    def __init__(
+        self,
+        sessions: Sequence[Any],
+        prompt_length: int = 0,
+        progress_bias: float = 0.0,
+        strict_progress: bool = False,
+    ) -> None:
+        if not sessions:
+            raise ValueError("AgentIRBatchProcessor needs >= 1 session")
+        # Reuse the single-row machinery per session — one delegate per
+        # row keeps the mask/vacuous-cache logic in exactly one place.
+        self._rows = [
+            AgentIRLogitsProcessor(
+                s,
+                prompt_length=prompt_length,
+                progress_bias=progress_bias,
+                strict_progress=strict_progress,
+            )
+            for s in sessions
+        ]
+        self.sessions = list(sessions)
+
+    def __call__(self, input_ids: Any, scores: Any) -> Any:
+        # input_ids: (batch, seq); scores: (batch, vocab). HF batches are
+        # rectangular, so all rows share the generated-token window —
+        # feed it per row via each delegate's own cursor.
+        for row, proc in enumerate(self._rows):
+            proc._feed_new_ids(input_ids[row : row + 1])
+        out = scores.clone()
+        for row, proc in enumerate(self._rows):
+            if proc.session.is_complete():
+                continue
+            out[row] = proc._apply(scores[row])
+        return out

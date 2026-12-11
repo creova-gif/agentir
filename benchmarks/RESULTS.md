@@ -251,3 +251,18 @@ vacuous-token dithering: `progress_bias` (logit penalty on
 whitespace-only tokens at clean states, applied pre-mask) and
 `strict_progress` (mask them entirely), backed by
 `MaskSession.vacuous_ids()`.
+
+## Batch >1 constrained decode (2026-12-10)
+
+`AgentIRBatchProcessor` (`python/agentir/logits.py`) maps one
+independent `MaskSession` per batch row — the request→session map a
+serving stack needs. Re-run:
+
+    python3 benchmarks/decode_time.py /tmp/qwen05 --batch
+
+Two rows, same schema, different prompts (Bob/41/Paris; Zed/9/Tokyo),
+greedy, float32: **both rows schema-conforming, both `finish()` OK**,
+each row's mask independent — row 1 completed early and flushed EOS
+unmasked while row 0 kept decoding. This is the seam a vLLM/SGLang
+logits plugin (`plugins/`) hooks; batch>1 on the serving stack itself
+remains.

@@ -81,6 +81,57 @@ PROMPT = (
 # forces every key onto a candidate prefix.
 ADVERSARIAL_PROMPT = "Describe a person. JSON:"
 
+# Batch>1 check: same schema, two prompts with distinct correct answers —
+# each row gets an independent MaskSession via AgentIRBatchProcessor.
+BATCH_PROMPTS = [
+    "Output a JSON object with keys name, age, city where city is one of "
+    "Paris, Tokyo, NYC. Now output the JSON for: Bob, 41, Paris. JSON:",
+    "Output a JSON object with keys name, age, city where city is one of "
+    "Paris, Tokyo, NYC. Now output the JSON for: Zed, 9, Tokyo. JSON:",
+]
+
+
+def batch_main(model_dir: str, progress_bias: float, strict: bool) -> None:
+    from agentir.logits import AgentIRBatchProcessor
+
+    tok = AutoTokenizer.from_pretrained(model_dir)
+    tok.padding_side = "left"  # decoder-only batching pads left
+    tok.pad_token = tok.pad_token or tok.eos_token
+    model = AutoModelForCausalLM.from_pretrained(model_dir, dtype=torch.float32)
+    model.eval()
+
+    sessions = [
+        agentir.compile(json.dumps(SCHEMA), f"{model_dir}/tokenizer.json")
+        for _ in BATCH_PROMPTS
+    ]
+    enc = tok(BATCH_PROMPTS, return_tensors="pt", padding=True)
+    ids, attn = enc.input_ids, enc.attention_mask
+    proc = AgentIRBatchProcessor(
+        sessions,
+        prompt_length=ids.shape[1],
+        progress_bias=progress_bias,
+        strict_progress=strict,
+    )
+    with torch.no_grad():
+        out = model.generate(
+            ids,
+            attention_mask=attn,
+            logits_processor=[proc],
+            max_new_tokens=48,
+            do_sample=False,
+        )
+    for row, (sess, seq) in enumerate(zip(sessions, out)):
+        text = tok.decode(seq[ids.shape[1] :])
+        print(f"ROW {row} OUTPUT:", repr(text))
+        sess.finish()
+        parsed, _ = json.JSONDecoder().raw_decode(
+            text.split("<|endoftext|>")[0].strip()
+        )
+        print(f"ROW {row} finish: OK — parsed {parsed}")
+        assert set(parsed) >= {"name", "age", "city"}
+        assert parsed["city"] in {"Paris", "Tokyo", "NYC"}
+    print("batch>1: all rows conforming, independent sessions")
+
 
 def main() -> None:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
@@ -89,6 +140,10 @@ def main() -> None:
     bias_flag = next((a for a in sys.argv if a.startswith("--progress-bias")), None)
     progress_bias = float(bias_flag.split("=")[1]) if bias_flag else 0.0
     strict = "--strict" in sys.argv
+    if "--batch" in sys.argv:
+        batch_main(model_dir, progress_bias, strict)
+        return
+
     tok = AutoTokenizer.from_pretrained(model_dir)
     model = AutoModelForCausalLM.from_pretrained(model_dir, dtype=torch.float32)
     model.eval()
