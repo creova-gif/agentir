@@ -262,15 +262,11 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
         // output the schema rejected. Everything else is infra.
         let (status, error_kind) = match err {
             AwError::Masked { .. } => ("violated", "masked"),
-            AwError::Decode(crate::DecodeError::DeadEnd { .. }) => {
-                ("violated", "dead_end")
-            }
+            AwError::Decode(crate::DecodeError::DeadEnd { .. }) => ("violated", "dead_end"),
             AwError::Decode(crate::DecodeError::IncompleteOutput { .. }) => {
                 ("violated", "incomplete_output")
             }
-            AwError::Decode(crate::DecodeError::BackendFailure(_)) => {
-                ("failed", "mask_backend")
-            }
+            AwError::Decode(crate::DecodeError::BackendFailure(_)) => ("failed", "mask_backend"),
             AwError::Tool { .. } => ("failed", "tool"),
             AwError::Generator(_) => ("failed", "generator"),
             AwError::StalePrefix { .. } => ("failed", "stale_prefix"),
@@ -725,7 +721,11 @@ mod tests {
         step: usize,
     }
     impl Generator for RogueGen {
-        fn begin_step(&mut self, _prompt: &str, _schema: &serde_json::Value) -> Result<(), AwError> {
+        fn begin_step(
+            &mut self,
+            _prompt: &str,
+            _schema: &serde_json::Value,
+        ) -> Result<(), AwError> {
             self.step += 1;
             Ok(())
         }
@@ -736,7 +736,10 @@ mod tests {
                     .expect("toy vocab must offer a masked token here");
                 return Ok(Some(rogue));
             }
-            if let Some(&id) = allowed.iter().find(|&&id| TOY.text(id as usize) == Some("}")) {
+            if let Some(&id) = allowed
+                .iter()
+                .find(|&&id| TOY.text(id as usize) == Some("}"))
+            {
                 return Ok(Some(id));
             }
             Ok(allowed.first().copied())
@@ -756,7 +759,12 @@ mod tests {
     #[test]
     fn mask_violation_produces_violated_evidence() {
         let doc = parse_awir(&two_step_doc("same prompt", "same prompt")).unwrap();
-        let mut ex = Executor::new(&doc, TOY, Box::new(RogueGen { step: 0 }), Box::new(EchoTools));
+        let mut ex = Executor::new(
+            &doc,
+            TOY,
+            Box::new(RogueGen { step: 0 }),
+            Box::new(EchoTools),
+        );
         let err = ex.run().unwrap_err();
         assert!(matches!(
             err,

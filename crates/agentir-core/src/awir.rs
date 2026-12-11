@@ -21,6 +21,7 @@ pub const KNOWN_FRAMEWORKS: &[&str] = &[
     "autogen",
     "openai-tools",
     "json-schema",
+    "langgraph",
 ];
 
 #[derive(Debug, thiserror::Error)]

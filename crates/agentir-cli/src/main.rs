@@ -185,13 +185,23 @@ enum AwirCmd {
     /// `openai-tools`: an OpenAI `tools`/`functions` spec — each
     /// function becomes llm_step (its `parameters` schema) → tool_call
     /// named after the function, chained sequentially to terminate.
+    /// `langgraph`: a `get_graph().to_json()` dump (`{"nodes":[…],
+    /// "edges":[…]}`) — __start__/__end__ become entry/terminate,
+    /// conditional edges become `branch` nodes (v0: they parse, the
+    /// executor rejects them — structure is lossless, semantics are
+    /// not executed). An optional top-level `schemas` object binds
+    /// `{node_id: <json-schema>}` to mark llm_steps; nodes without one
+    /// import as tool_calls (prompts live in user code, not the graph —
+    /// `--prompt` sets the step text). Cyclic graphs fail validation:
+    /// AW-IR v0 has no loop construct.
     /// Default `auto` detects: a `tools` array or `function` key ⇒
-    /// openai-tools, else json-schema.
+    /// openai-tools; `nodes`+`edges` arrays ⇒ langgraph; else
+    /// json-schema.
     Import {
         /// Path to the input spec (JSON)
         file: String,
         /// Input format
-        #[arg(long, default_value = "auto", value_parser = ["auto", "json-schema", "openai-tools"])]
+        #[arg(long, default_value = "auto", value_parser = ["auto", "json-schema", "openai-tools", "langgraph"])]
         from: String,
         /// workflow_id (default: filename stem / first function name)
         #[arg(long)]
@@ -212,6 +222,30 @@ enum AwirCmd {
         #[arg(long, default_value_t = 0)]
         mask_table_budget: usize,
         /// Write the .awir document here (required — never in-place)
+        #[arg(long)]
+        out: String,
+    },
+    /// Export a .awir document back to a framework spec — the
+    /// round-trip half of `awir import`.
+    ///
+    /// `openai-tools`: regenerates a `tools` array — one function per
+    /// `tool_call` node, `parameters` from the paired llm_step
+    /// artifact's `source_schema`; extra fields (description, strict,
+    /// …) restored from `meta.imports.openai_tools_raw`.
+    /// `langgraph`: regenerates a `get_graph().to_json()`-shaped dump —
+    /// runnable nodes, `__start__`/`__end__` sentinels, plain edges from
+    /// control edges, conditional edges from
+    /// `meta.imports.langgraph_conditional_edges`, node `data` from
+    /// `langgraph_node_data`, plus a `schemas` sidecar rebuilt from
+    /// llm_step artifact `source_schema`s.
+    /// `json-schema`: the `source_schema` of the doc's single artifact.
+    Export {
+        /// Path to a .awir document
+        file: String,
+        /// Target format
+        #[arg(long, value_parser = ["openai-tools", "langgraph", "json-schema"])]
+        to: String,
+        /// Write the exported spec here
         #[arg(long)]
         out: String,
     },
@@ -300,6 +334,7 @@ fn main() {
                 mask_table_budget,
                 &out,
             ),
+            AwirCmd::Export { file, to, out } => awir_export(&file, &to, &out),
         },
     }
 }
@@ -1406,7 +1441,8 @@ fn awir_import(
         std::process::exit(2);
     }
 
-    // Format detection: a `tools` array or a `function` key ⇒ openai.
+    // Format detection: `tools`/`function` keys ⇒ openai; a
+    // `nodes`+`edges` graph dump ⇒ langgraph; else bare json-schema.
     let detected = if input.get("tools").is_some()
         || input.get("function").is_some()
         || input
@@ -1418,43 +1454,12 @@ fn awir_import(
             .unwrap_or(false)
     {
         "openai-tools"
+    } else if input.get("nodes").is_some() && input.get("edges").is_some() {
+        "langgraph"
     } else {
         "json-schema"
     };
     let format = if from == "auto" { detected } else { from };
-
-    // (artifact_id, tool_name, schema) — tool_name is None for a bare
-    // schema import that produces no tool_call.
-    let imports: Vec<(String, Option<String>, serde_json::Value)> = match format {
-        "openai-tools" => match parse_openai_tools(&input) {
-            Ok(tools) if !tools.is_empty() => tools
-                .into_iter()
-                .map(|t| (artifact_id(&t.name), Some(t.name), t.schema))
-                .collect(),
-            Ok(_) => {
-                eprintln!("agentir awir import: no tools found in {file}");
-                std::process::exit(2);
-            }
-            Err(e) => {
-                eprintln!("agentir awir import: {e}");
-                std::process::exit(2);
-            }
-        },
-        "json-schema" => {
-            let tname = tool.map(str::to_string);
-            let aid = tname
-                .as_deref()
-                .map(artifact_id)
-                .unwrap_or_else(|| "args".into());
-            vec![(aid, tname, input)]
-        }
-        other => {
-            eprintln!(
-                "agentir awir import: unknown --from {other} (auto|json-schema|openai-tools)"
-            );
-            std::process::exit(2);
-        }
-    };
 
     let vocab = tokenizer.map(|p| {
         agentir_core::HfVocab::from_file(p).unwrap_or_else(|e| {
@@ -1463,27 +1468,136 @@ fn awir_import(
         })
     });
 
+    // Plan the document: (artifact_id, schema) pairs + node/edge JSON.
+    let plan = match format {
+        "langgraph" => langgraph_plan(&input, prompt),
+        "openai-tools" | "json-schema" => sequential_plan(&input, format, prompt, tool),
+        other => Err(format!(
+            "unknown --from {other} (auto|json-schema|openai-tools|langgraph)"
+        )),
+    }
+    .unwrap_or_else(|e| {
+        eprintln!("agentir awir import: {e}");
+        std::process::exit(2);
+    });
+    let ImportPlan {
+        artifacts,
+        nodes,
+        edges,
+        workflow_id_hint,
+        meta_extra,
+    } = plan;
+
     // Compile every schema into a hashed .air artifact.
-    let mut artifacts = Vec::new();
-    for (aid, _, schema) in &imports {
+    let mut artifact_json = Vec::new();
+    for (aid, schema) in &artifacts {
         let air = compile_air(schema, vocab.as_ref(), mask_table_budget).unwrap_or_else(|e| {
             eprintln!("agentir awir import: schema compile failed for {aid}: {e}");
             std::process::exit(2);
         });
-        artifacts.push(serde_json::json!({
+        artifact_json.push(serde_json::json!({
             "id": aid,
             "sha256": agentir_core::awir::hash_artifact(&air),
             "artifact": air,
+            "source_schema": schema,
         }));
     }
 
-    // Nodes + edges: per tool, llm_step → tool_call, chained
-    // sequentially into terminate. json-schema imports use fixed ids.
+    let workflow_id = name.map(str::to_string).unwrap_or_else(|| {
+        workflow_id_hint.unwrap_or_else(|| {
+            std::path::Path::new(file)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "imported".into())
+        })
+    });
+
+    let mut meta = serde_json::json!({
+        "purpose": "imported workflow",
+        "provenance": format!("imported by `agentir awir import` from {format} ({file})"),
+        "imported_from": file,
+    });
+    if let (Some(m), Some(x)) = (meta.as_object_mut(), meta_extra.as_object()) {
+        for (k, v) in x {
+            m.insert(k.clone(), v.clone());
+        }
+    }
+
+    let doc = serde_json::json!({
+        "awir_version": "0.1",
+        "workflow_id": workflow_id,
+        "version": "0.1.0",
+        "source_framework": format,
+        "meta": meta,
+        "schema_artifacts": artifact_json,
+        "nodes": nodes,
+        "edges": edges,
+    });
+    let text = serde_json::to_string_pretty(&doc).unwrap_or_default();
+
+    // Self-check: the emitted document must parse + validate.
+    if let Err(e) = agentir_core::parse_awir(&text) {
+        eprintln!("agentir awir import: internal error — emitted doc fails validation: {e}");
+        std::process::exit(1);
+    }
+    std::fs::write(out_path, format!("{text}\n")).unwrap_or_else(|e| {
+        eprintln!("agentir awir import: write {out_path}: {e}");
+        std::process::exit(2);
+    });
+    println!(
+        "agentir awir import: {format} → {out_path} (workflow_id={workflow_id}, {} artifact(s), {} nodes)",
+        artifacts.len(),
+        nodes_len(&doc),
+    );
+}
+
+/// An import plan: artifacts to compile + the doc's graph.
+struct ImportPlan {
+    /// (artifact_id, schema_json) — one per llm_step
+    artifacts: Vec<(String, serde_json::Value)>,
+    nodes: Vec<serde_json::Value>,
+    edges: Vec<serde_json::Value>,
+    workflow_id_hint: Option<String>,
+    /// Extra meta keys (e.g. preserved raw conditional edges)
+    meta_extra: serde_json::Value,
+}
+
+/// json-schema + openai-tools plans: each import → llm_step →
+/// (optional) tool_call, chained sequentially into terminate.
+fn sequential_plan(
+    input: &serde_json::Value,
+    format: &str,
+    prompt: &str,
+    tool: Option<&str>,
+) -> Result<ImportPlan, String> {
+    // (artifact_id, tool_name, schema)
+    let imports: Vec<(String, Option<String>, serde_json::Value)> = match format {
+        "openai-tools" => match parse_openai_tools(input) {
+            Ok(tools) if !tools.is_empty() => tools
+                .into_iter()
+                .map(|t| (artifact_id(&t.name), Some(t.name), t.schema))
+                .collect(),
+            Ok(_) => return Err("no tools found in input".into()),
+            Err(e) => return Err(e),
+        },
+        "json-schema" => {
+            let tname = tool.map(str::to_string);
+            let aid = tname
+                .as_deref()
+                .map(artifact_id)
+                .unwrap_or_else(|| "args".into());
+            vec![(aid, tname, input.clone())]
+        }
+        other => return Err(format!("unknown format {other}")),
+    };
+
+    let mut artifacts = Vec::new();
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
     let single = imports.len() == 1 && format == "json-schema";
     let mut prev: Option<String> = None;
-    for (i, (aid, tname, _)) in imports.iter().enumerate() {
+    for (i, (aid, tname, schema)) in imports.iter().enumerate() {
+        artifacts.push((aid.clone(), schema.clone()));
         let gen_id = if single {
             "gen".into()
         } else {
@@ -1518,55 +1632,540 @@ fn awir_import(
     }));
     edges.push(serde_json::json!({"from": last, "to": "done"}));
 
-    let workflow_id = name.map(str::to_string).unwrap_or_else(|| {
-        if format == "openai-tools" {
-            let first = imports
-                .first()
-                .and_then(|(_, t, _)| t.clone())
-                .unwrap_or_else(|| "imported".into());
-            if imports.len() == 1 {
-                first
-            } else {
-                format!("{first}-et-al")
-            }
+    let hint = if format == "openai-tools" {
+        imports
+            .first()
+            .and_then(|(_, t, _)| t.clone())
+            .map(|first| {
+                if imports.len() == 1 {
+                    first
+                } else {
+                    format!("{first}-et-al")
+                }
+            })
+    } else {
+        None
+    };
+    Ok(ImportPlan {
+        artifacts,
+        nodes,
+        edges,
+        workflow_id_hint: hint,
+        meta_extra: if format == "openai-tools" {
+            serde_json::json!({"imports": {"openai_tools_raw": input}})
         } else {
-            std::path::Path::new(file)
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "imported".into())
-        }
-    });
-
-    let doc = serde_json::json!({
-        "awir_version": "0.1",
-        "workflow_id": workflow_id,
-        "version": "0.1.0",
-        "source_framework": format,
-        "meta": {
-            "purpose": "imported workflow",
-            "provenance": format!("imported by `agentir awir import` from {format} ({file})"),
-            "imported_from": file,
+            serde_json::json!({})
         },
-        "schema_artifacts": artifacts,
-        "nodes": nodes,
-        "edges": edges,
-    });
-    let text = serde_json::to_string_pretty(&doc).unwrap_or_default();
+    })
+}
 
-    // Self-check: the emitted document must parse + validate.
-    if let Err(e) = agentir_core::parse_awir(&text) {
-        eprintln!("agentir awir import: internal error — emitted doc fails validation: {e}");
-        std::process::exit(1);
+/// langgraph `get_graph().to_json()` plan. The dump carries structure
+/// only — llm/tool classification comes from an optional top-level
+/// `schemas` object ({node_id: <json-schema>}); nodes without a schema
+/// import as tool_calls. Conditional edges group into synthetic
+/// `branch-<src>` nodes (v0 parses them, the executor rejects them —
+/// honest non-execution, never silent loss); the raw conditional edge
+/// list is preserved verbatim in meta.imports.langgraph_conditional_edges.
+fn langgraph_plan(input: &serde_json::Value, prompt: &str) -> Result<ImportPlan, String> {
+    const START: &str = "__start__";
+    const END: &str = "__end__";
+
+    let nodes_in = input
+        .get("nodes")
+        .and_then(|n| n.as_array())
+        .ok_or("langgraph import: missing `nodes` array (expected get_graph().to_json())")?;
+    let edges_in = input
+        .get("edges")
+        .and_then(|e| e.as_array())
+        .ok_or("langgraph import: missing `edges` array")?;
+    let schemas = input
+        .get("schemas")
+        .and_then(|s| s.as_object())
+        .cloned()
+        .unwrap_or_default();
+
+    // Provenance: node `data` objects and plain-edge extras are kept so
+    // `awir export --to langgraph` can restore them verbatim.
+    let mut node_data: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
+    for n in nodes_in {
+        if let (Some(id), Some(d)) = (n.get("id").and_then(|i| i.as_str()), n.get("data")) {
+            node_data.insert(id.to_string(), d.clone());
+        }
     }
-    std::fs::write(out_path, format!("{text}\n")).unwrap_or_else(|e| {
-        eprintln!("agentir awir import: write {out_path}: {e}");
+
+    // Map a langgraph id to an AW-IR node id.
+    let aw_id = |id: &str| -> Option<String> {
+        match id {
+            s if s == START => None,
+            s if s == END => Some("done".into()),
+            s => Some(s.to_string()),
+        }
+    };
+
+    // Node names from to_json: {"id", "data":{"name"}?}.
+    let mut artifacts = Vec::new();
+    let mut nodes = Vec::new();
+    let mut regular_ids: Vec<String> = Vec::new();
+    for n in nodes_in {
+        let id = n.get("id").and_then(|i| i.as_str()).unwrap_or_default();
+        if id.is_empty() || id == START || id == END {
+            continue;
+        }
+        regular_ids.push(id.to_string());
+        if let Some(schema) = schemas.get(id) {
+            let aid = artifact_id(id);
+            artifacts.push((aid.clone(), schema.clone()));
+            nodes.push(serde_json::json!({
+                "id": id, "type": "llm_step",
+                "prompt": prompt, "schema_artifact": aid,
+            }));
+        } else {
+            let tname = n
+                .pointer("/data/name")
+                .and_then(|x| x.as_str())
+                .unwrap_or(id)
+                .to_string();
+            nodes.push(serde_json::json!({
+                "id": id, "type": "tool_call", "tool": tname,
+            }));
+        }
+    }
+    if regular_ids.is_empty() {
+        return Err("langgraph import: graph has no user nodes".into());
+    }
+
+    // Split edges into unconditional and conditional (grouped by source).
+    let mut plain: Vec<(String, String)> = Vec::new();
+    let mut plain_edge_extra: Vec<serde_json::Value> = Vec::new();
+    let mut cond: std::collections::BTreeMap<String, Vec<serde_json::Value>> =
+        std::collections::BTreeMap::new();
+    for e in edges_in {
+        let src = e.get("source").and_then(|s| s.as_str()).unwrap_or_default();
+        let dst = e.get("target").and_then(|s| s.as_str()).unwrap_or_default();
+        if src == START || src.is_empty() || dst.is_empty() {
+            continue; // entry edges are implicit
+        }
+        if e.get("conditional")
+            .and_then(|c| c.as_bool())
+            .unwrap_or(false)
+        {
+            cond.entry(src.to_string()).or_default().push(e.clone());
+        } else {
+            let extra: serde_json::Map<String, serde_json::Value> = e
+                .as_object()
+                .map(|o| {
+                    o.iter()
+                        .filter(|(k, _)| k.as_str() != "source" && k.as_str() != "target")
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !extra.is_empty() {
+                plain_edge_extra
+                    .push(serde_json::json!({"source": src, "target": dst, "extra": extra}));
+            }
+            plain.push((src.to_string(), dst.to_string()));
+        }
+    }
+
+    // Unconditional edges → control edges (__end__ → done).
+    let mut edges = Vec::new();
+    for (src, dst) in &plain {
+        let (f, t) = (aw_id(src), aw_id(dst));
+        if let (Some(f), Some(t)) = (f, t) {
+            edges.push(serde_json::json!({"from": f, "to": t}));
+        }
+    }
+
+    // Conditional edge groups → synthetic branch nodes.
+    let mut cond_meta: Vec<serde_json::Value> = Vec::new();
+    for (src, group) in &cond {
+        let Some(src_aw) = aw_id(src) else { continue };
+        let bid = format!("branch-{src_aw}");
+        nodes.push(serde_json::json!({
+            "id": bid, "type": "branch",
+            "condition": format!("router:{src_aw}"),
+        }));
+        edges.push(serde_json::json!({"from": src_aw, "to": bid}));
+        for e in group {
+            let dst = e.get("target").and_then(|s| s.as_str()).unwrap_or_default();
+            if let Some(t) = aw_id(dst) {
+                edges.push(serde_json::json!({"from": bid, "to": t}));
+            }
+        }
+        cond_meta.extend(group.iter().cloned());
+    }
+    // A conditional source with NO plain edges keeps control reachability
+    // only via the branch — fine; a source with both keeps both paths.
+
+    // Terminate: done, output_from the sole plain-edge __end__ predecessor.
+    let end_preds: Vec<&String> = plain
+        .iter()
+        .filter(|(_, d)| d == END)
+        .map(|(s, _)| s)
+        .collect();
+    let output_from = if end_preds.len() == 1 {
+        aw_id(end_preds[0])
+    } else {
+        None
+    };
+    nodes.push(match output_from {
+        Some(of) => serde_json::json!({"id": "done", "type": "terminate", "output_from": of}),
+        None => serde_json::json!({"id": "done", "type": "terminate"}),
+    });
+
+    // tool_call input_from: sole plain (non-branch) predecessor, if unique.
+    let mut preds: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut pred_of: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    for (src, dst) in &plain {
+        if dst == END {
+            continue;
+        }
+        *preds.entry(dst.clone()).or_default() += 1;
+        pred_of.insert(dst.clone(), src.clone());
+    }
+    for n in nodes.iter_mut() {
+        if n.get("type").and_then(|t| t.as_str()) != Some("tool_call") {
+            continue;
+        }
+        let id = n
+            .get("id")
+            .and_then(|i| i.as_str())
+            .unwrap_or_default()
+            .to_string();
+        if preds.get(&id) == Some(&1) {
+            if let Some(p) = pred_of.get(&id) {
+                n.as_object_mut()
+                    .map(|o| o.insert("input_from".into(), serde_json::json!(p)));
+            }
+        }
+    }
+
+    Ok(ImportPlan {
+        artifacts,
+        nodes,
+        edges,
+        workflow_id_hint: regular_ids.first().map(|f| {
+            if regular_ids.len() == 1 {
+                f.clone()
+            } else {
+                format!("{f}-et-al")
+            }
+        }),
+        meta_extra: serde_json::json!({
+            "imports": {
+                "langgraph_conditional_edges": cond_meta,
+                "langgraph_node_data": node_data,
+                "langgraph_edge_extra": plain_edge_extra,
+                "langgraph_notes": "conditional edges became branch nodes (parse-only in v0); node prompts/tool impls are not serialized by get_graph().to_json()",
+            }
+        }),
+    })
+}
+
+/// `awir export` — regenerate a framework spec from a .awir doc.
+/// Structure is rebuilt from nodes/edges/artifacts; fields the dialect
+/// can't represent (function descriptions, node `data` objects, edge
+/// extras) are restored from the `meta.imports` provenance the importer
+/// records. Missing provenance fails loudly — export never guesses.
+fn awir_export(file: &str, to: &str, out_path: &str) {
+    let src = std::fs::read_to_string(file).unwrap_or_else(|e| {
+        eprintln!("agentir awir export: cannot read {file}: {e}");
         std::process::exit(2);
     });
-    println!(
-        "agentir awir import: {format} → {out_path} (workflow_id={workflow_id}, {} artifact(s), {} nodes)",
-        imports.len(),
-        nodes_len(&doc),
-    );
+    // Only export docs that validate.
+    if let Err(e) = agentir_core::parse_awir(&src) {
+        eprintln!("agentir awir export: doc fails validation: {e}");
+        std::process::exit(1);
+    }
+    let doc: serde_json::Value = serde_json::from_str(&src).unwrap_or_else(|e| {
+        eprintln!("agentir awir export: doc is not JSON: {e}");
+        std::process::exit(2);
+    });
+    let spec = match to {
+        "openai-tools" => export_openai_tools(&doc),
+        "langgraph" => export_langgraph(&doc),
+        "json-schema" => export_json_schema(&doc),
+        _ => unreachable!("clap restricts --to"),
+    }
+    .unwrap_or_else(|e| {
+        eprintln!("agentir awir export: {e}");
+        std::process::exit(1);
+    });
+    let text = serde_json::to_string_pretty(&spec).unwrap_or_default();
+    std::fs::write(out_path, format!("{text}\n")).unwrap_or_else(|e| {
+        eprintln!("agentir awir export: write {out_path}: {e}");
+        std::process::exit(2);
+    });
+    println!("agentir awir export: → {to} spec at {out_path}");
+}
+
+/// artifact id → source_schema, for docs written by `awir import`.
+fn source_schemas(doc: &serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+    let mut m = serde_json::Map::new();
+    if let Some(arts) = doc.get("schema_artifacts").and_then(|a| a.as_array()) {
+        for a in arts {
+            if let (Some(id), Some(schema)) =
+                (a.get("id").and_then(|i| i.as_str()), a.get("source_schema"))
+            {
+                m.insert(id.to_string(), schema.clone());
+            }
+        }
+    }
+    m
+}
+
+fn nodes_of<'a>(doc: &'a serde_json::Value, ty: &str) -> Vec<&'a serde_json::Value> {
+    doc.get("nodes")
+        .and_then(|n| n.as_array())
+        .map(|ns| {
+            ns.iter()
+                .filter(|n| n.get("type").and_then(|t| t.as_str()) == Some(ty))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn export_json_schema(doc: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let arts = doc
+        .get("schema_artifacts")
+        .and_then(|a| a.as_array())
+        .ok_or("doc has no schema_artifacts")?;
+    if arts.len() != 1 {
+        return Err(format!(
+            "json-schema export needs exactly 1 artifact, doc has {}",
+            arts.len()
+        ));
+    }
+    arts[0]
+        .get("source_schema")
+        .cloned()
+        .ok_or_else(|| "artifact has no source_schema (doc predates provenance recording)".into())
+}
+
+fn export_openai_tools(doc: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let schemas = source_schemas(doc);
+    let raw = doc
+        .pointer("/meta/imports/openai_tools_raw")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    // Index raw function entries by name for extra-field restoration.
+    let mut raw_fn: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
+    let tools_raw: Vec<&serde_json::Value> = match &raw {
+        serde_json::Value::Object(o) => o
+            .get("tools")
+            .and_then(|t| t.as_array())
+            .map(|a| a.iter().collect())
+            .unwrap_or_default(),
+        serde_json::Value::Array(a) => a.iter().collect(),
+        _ => Vec::new(),
+    };
+    for t in tools_raw {
+        let f = t.get("function").unwrap_or(t);
+        if let Some(n) = f.get("name").and_then(|n| n.as_str()) {
+            raw_fn.insert(n.to_string(), f.clone());
+        }
+    }
+
+    let calls = nodes_of(doc, "tool_call");
+    if calls.is_empty() {
+        return Err("doc has no tool_call nodes".into());
+    }
+    let steps: serde_json::Map<String, serde_json::Value> = nodes_of(doc, "llm_step")
+        .iter()
+        .filter_map(|n| {
+            n.get("id")
+                .and_then(|i| i.as_str())
+                .map(|i| (i.to_string(), (*n).clone()))
+        })
+        .collect();
+
+    let mut tools = Vec::new();
+    for c in calls {
+        let name = c
+            .get("tool")
+            .and_then(|t| t.as_str())
+            .ok_or("tool_call node missing `tool`")?;
+        // parameters: the llm_step this call takes input_from → its
+        // artifact's source_schema; fall back to args-<name>.
+        let step_aid = c
+            .get("input_from")
+            .and_then(|i| i.as_str())
+            .and_then(|sid| steps.get(sid))
+            .and_then(|st| st.get("schema_artifact"))
+            .and_then(|a| a.as_str());
+        let parameters = step_aid
+            .and_then(|aid| schemas.get(aid))
+            .or_else(|| schemas.get(&format!("args-{name}")))
+            .cloned()
+            .ok_or_else(|| format!("no schema provenance for tool `{name}`"))?;
+        // Extra fields (description, strict, …) restored from raw spec.
+        let mut func = serde_json::Map::new();
+        if let Some(rf) = raw_fn.get(name).and_then(|r| r.as_object()) {
+            for (k, v) in rf {
+                if k != "name" && k != "parameters" {
+                    func.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        func.insert("name".into(), serde_json::json!(name));
+        func.insert("parameters".into(), parameters);
+        tools.push(serde_json::json!({"type": "function", "function": func}));
+    }
+    Ok(serde_json::json!({"tools": tools}))
+}
+
+fn export_langgraph(doc: &serde_json::Value) -> Result<serde_json::Value, String> {
+    const START: &str = "__start__";
+    const END: &str = "__end__";
+    let node_data = doc
+        .pointer("/meta/imports/langgraph_node_data")
+        .and_then(|m| m.as_object())
+        .cloned()
+        .unwrap_or_default();
+    let cond_edges = doc
+        .pointer("/meta/imports/langgraph_conditional_edges")
+        .and_then(|e| e.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let edge_extra = doc
+        .pointer("/meta/imports/langgraph_edge_extra")
+        .and_then(|e| e.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let all = doc
+        .get("nodes")
+        .and_then(|n| n.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let regular: Vec<&serde_json::Value> = all
+        .iter()
+        .filter(|n| {
+            let id = n.get("id").and_then(|i| i.as_str()).unwrap_or_default();
+            n.get("type").and_then(|t| t.as_str()) != Some("terminate")
+                && !id.starts_with("branch-")
+        })
+        .collect();
+    if regular.is_empty() {
+        return Err("doc has no exportable nodes".into());
+    }
+    // A hand-authored branch (not from a langgraph import) can't be
+    // re-expressed — conditional structure lives only in provenance.
+    let stray_branch = all.iter().any(|n| {
+        n.get("type").and_then(|t| t.as_str()) == Some("branch")
+            && !n
+                .get("id")
+                .and_then(|i| i.as_str())
+                .map(|i| i.starts_with("branch-"))
+                .unwrap_or(false)
+    });
+    if stray_branch {
+        return Err("doc has a branch node with no langgraph provenance".into());
+    }
+
+    let mut nodes_out = Vec::new();
+    nodes_out.push(match node_data.get(START) {
+        Some(d) => serde_json::json!({"id": START, "type": "runnable", "data": d}),
+        None => serde_json::json!({"id": START}),
+    });
+    for n in &regular {
+        let id = n.get("id").and_then(|i| i.as_str()).unwrap_or_default();
+        let data = node_data
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({"name": id}));
+        nodes_out.push(serde_json::json!({"id": id, "type": "runnable", "data": data}));
+    }
+    nodes_out.push(match node_data.get(END) {
+        Some(d) => serde_json::json!({"id": END, "type": "runnable", "data": d}),
+        None => serde_json::json!({"id": END}),
+    });
+
+    // Entry: the unique regular node with no incoming control edges.
+    let mut incoming: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    if let Some(es) = doc.get("edges").and_then(|e| e.as_array()) {
+        for e in es {
+            if let Some(t) = e.get("to").and_then(|t| t.as_str()) {
+                incoming.insert(t.to_string());
+            }
+        }
+    }
+    let entries: Vec<String> = regular
+        .iter()
+        .filter_map(|n| n.get("id").and_then(|i| i.as_str()))
+        .filter(|id| !incoming.contains(*id))
+        .map(str::to_string)
+        .collect();
+    if entries.len() != 1 {
+        return Err(format!(
+            "cannot determine a unique entry node (candidates: {})",
+            entries.join(", ")
+        ));
+    }
+
+    let mut edges_out = vec![serde_json::json!({"source": START, "target": entries[0]})];
+    // Plain edges: control edges between regular nodes; →done maps to __end__.
+    let mut edge_index: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
+    for x in &edge_extra {
+        if let (Some(s0), Some(t0)) = (
+            x.get("source").and_then(|s| s.as_str()),
+            x.get("target").and_then(|t| t.as_str()),
+        ) {
+            edge_index.insert(
+                format!("{s0}->{t0}"),
+                x.get("extra").cloned().unwrap_or_default(),
+            );
+        }
+    }
+    if let Some(es) = doc.get("edges").and_then(|e| e.as_array()) {
+        for e in es {
+            let f = e.get("from").and_then(|f| f.as_str()).unwrap_or_default();
+            let t = e.get("to").and_then(|t| t.as_str()).unwrap_or_default();
+            if f.starts_with("branch-") || t.starts_with("branch-") {
+                continue; // conditional edges come from provenance
+            }
+            let src = f.to_string();
+            let dst = if t == "done" {
+                END.to_string()
+            } else {
+                t.to_string()
+            };
+            let mut obj = serde_json::Map::new();
+            obj.insert("source".into(), serde_json::json!(src));
+            obj.insert("target".into(), serde_json::json!(dst));
+            if let Some(ex) = edge_index
+                .get(&format!("{src}->{dst}"))
+                .and_then(|x| x.as_object())
+            {
+                for (k, v) in ex {
+                    obj.insert(k.clone(), v.clone());
+                }
+            }
+            edges_out.push(serde_json::Value::Object(obj));
+        }
+    }
+    edges_out.extend(cond_edges.iter().cloned());
+
+    // schemas sidecar: llm_step id → source_schema.
+    let schemas = source_schemas(doc);
+    let mut sidecar = serde_json::Map::new();
+    for n in nodes_of(doc, "llm_step") {
+        let id = n.get("id").and_then(|i| i.as_str()).unwrap_or_default();
+        if let Some(schema) = n
+            .get("schema_artifact")
+            .and_then(|a| a.as_str())
+            .and_then(|aid| schemas.get(aid))
+        {
+            sidecar.insert(id.to_string(), schema.clone());
+        }
+    }
+    let mut out = serde_json::json!({"nodes": nodes_out, "edges": edges_out});
+    if !sidecar.is_empty() {
+        out.as_object_mut()
+            .map(|o| o.insert("schemas".into(), serde_json::Value::Object(sidecar)));
+    }
+    Ok(out)
 }
 
 fn nodes_len(doc: &serde_json::Value) -> usize {

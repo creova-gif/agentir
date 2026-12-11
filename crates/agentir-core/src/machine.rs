@@ -421,9 +421,9 @@ impl Machine {
             Node::Enum(values) => {
                 // `-0` lexes to Int(0): normalize before prefix comparison.
                 let cmp = if text == "-0" { "0" } else { text };
-                values.iter().any(|v| {
-                    matches!(v, EnumValue::Int(i) if i.to_string().starts_with(cmp))
-                })
+                values
+                    .iter()
+                    .any(|v| matches!(v, EnumValue::Int(i) if i.to_string().starts_with(cmp)))
             }
             _ => false,
         }

@@ -233,7 +233,9 @@ pub fn table_from_json(v: &Value) -> Result<MaskTable, ArtifactError> {
             .ok_or_else(|| bad("missing `masks` pool"))?
             .iter()
             .map(|m| {
-                let hex = m.as_str().ok_or_else(|| bad("`masks` entry not a string"))?;
+                let hex = m
+                    .as_str()
+                    .ok_or_else(|| bad("`masks` entry not a string"))?;
                 let bytes = hex_decode(hex).ok_or_else(|| bad("`masks` entry not hex"))?;
                 Mask::from_bytes(&bytes, vocab_size)
                     .ok_or_else(|| bad("`masks` entry length != vocab_size"))
@@ -422,9 +424,9 @@ mod tests {
         }
         fn text(&self, id: usize) -> Option<&str> {
             [
-                "{", "}", "[", "]", ",", ":", "\"a\"", "\"b\"", "\"n", "a\"", "me\"",
-                "\"al", "ph", "a", "b", "e", "t", "1", "2", "3", "4", "5", "12", "23", "-",
-                "x", " ", "\"co", "un", "t\"", "ot", "e\"", "\"no",
+                "{", "}", "[", "]", ",", ":", "\"a\"", "\"b\"", "\"n", "a\"", "me\"", "\"al", "ph",
+                "a", "b", "e", "t", "1", "2", "3", "4", "5", "12", "23", "-", "x", " ", "\"co",
+                "un", "t\"", "ot", "e\"", "\"no",
             ]
             .get(id)
             .copied()
@@ -489,6 +491,9 @@ mod tests {
             }
         }
         assert!(visited > 50, "walk degenerate — visited {visited}");
-        assert_eq!(misses, 0, "{misses} runtime-reachable states missed the table");
+        assert_eq!(
+            misses, 0,
+            "{misses} runtime-reachable states missed the table"
+        );
     }
 }

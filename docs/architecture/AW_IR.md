@@ -133,16 +133,37 @@ AW-IR the exchange format (moat-B). `agentir awir import FILE
   becomes `llm_step` (its `parameters` schema) → `tool_call` named after
   the function, chained sequentially to `terminate`. Sequential import
   is the v0 model — `branch`/`parallel` remain unexecuted.
+- `langgraph` — a `get_graph().to_json()` dump (`{"nodes":[…],
+  "edges":[…]}`). `__start__`/`__end__` map to implicit entry +
+  `terminate`; plain edges become `control` edges; conditional edges
+  group into a synthetic `branch-<src>` node (parses; the v0 executor
+  rejects it honestly). An optional top-level `schemas` object binds
+  `{node_id: schema}` → `llm_step`; unmarked nodes import as
+  `tool_call`s (prompts/tool impls live in user code — the dump carries
+  none). Cyclic graphs fail DAG validation: v0 has no loop construct.
 
 Every schema compiles to an embedded `.air` artifact with a content
-hash; `--tokenizer`/`--mask-table-budget` bind a vocab the same way
-`agentir compile` does. The importer re-parses its own output with
-`parse_awir` before writing — an emitted doc can never fail validation.
+hash and a `source_schema` provenance copy; `--tokenizer`/
+`--mask-table-budget` bind a vocab the same way `agentir compile` does.
+Non-structural source fields (function descriptions, node `data`
+objects, edge extras, conditional-edge payloads) are preserved verbatim
+under `meta.imports.*` — enough to reconstruct the original spec. The
+importer re-parses its own output with `parse_awir` before writing — an
+emitted doc can never fail validation.
 
-Verified (2026-12-11): a 2-function OpenAI tools spec imported to a
-5-node workflow and a bare schema to `gen → weather_api → done`; the
-latter replay-verified end-to-end (13 tokens mask-checked, tool_call
-driven by generated args).
+`agentir awir export FILE --to <fmt> --out spec.json` is the
+round-trip half: structure regenerates from nodes/edges/artifacts and
+non-structural fields restore from `meta.imports` provenance. Missing
+provenance (e.g. a hand-written doc, or one imported before
+provenance recording) fails loudly rather than guessing.
+
+Verified (2026-12-11): lossless round-trips on both importers —
+`spec → import → export → canonical-JSON compare` is identical for a
+2-function OpenAI tools spec (descriptions + `strict` restored from
+provenance) and a real LangGraph `to_json` dump (nodes, edges,
+conditional edges, and the `schemas` sidecar all equal). The LangGraph
+doc also replay-verifies up to its `branch` node (5 tokens
+mask-checked, then honest `unsupported node type` rejection).
 
 ## Generation drivers (`awir run`)
 
