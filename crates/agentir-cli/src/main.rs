@@ -592,6 +592,12 @@ fn print_ir(node: &agentir_core::ir::Node, depth: usize) {
                 .collect();
             println!("{pad}enum [{}]", names.join(", "));
         }
+        Node::Union(alts) => {
+            println!("{pad}union ({} alternatives)", alts.len());
+            for a in alts.iter() {
+                print_ir(a, depth + 1);
+            }
+        }
     }
 }
 

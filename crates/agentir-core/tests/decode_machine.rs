@@ -203,3 +203,83 @@ fn allowed_sets_match_positions() {
         .allowed()
         .contains(&agentir_core::machine::Allowed::Punct("}")));
 }
+
+// ----- union alternatives (oneOf/anyOf/type arrays) -----
+
+#[test]
+fn union_scalar_alternatives() {
+    let schema = r#"{"oneOf":[{"type":"string"},{"type":"integer"}]}"#;
+    assert!(run(schema, r#""a""#).is_ok());
+    assert!(run(schema, "7").is_ok());
+    assert!(run(schema, "{}").is_err());
+    assert!(run(schema, "[]").is_err());
+}
+
+#[test]
+fn type_array_union() {
+    let schema = r#"{"type":["string","integer"]}"#;
+    assert!(run(schema, r#""x""#).is_ok());
+    assert!(run(schema, "3").is_ok());
+    assert!(run(schema, "{}").is_err());
+}
+
+#[test]
+fn union_allowed_merges_branch_tops() {
+    use agentir_core::machine::Allowed;
+    let mut m = machine_for(r#"{"oneOf":[{"type":"string"},{"type":"integer"}]}"#);
+    let a = m.allowed();
+    assert!(a.contains(&Allowed::AnyString), "{a:?}");
+    assert!(a.contains(&Allowed::AnyInt), "{a:?}");
+}
+
+#[test]
+fn union_disambiguates_object_branches() {
+    // Two object shapes sharing `{`; the first key resolves which
+    // alternative is live — the other branch's fields then reject.
+    let schema = r#"{"oneOf":[
+        {"type":"object","properties":{"a":{"type":"string"}},"required":["a"]},
+        {"type":"object","properties":{"b":{"type":"integer"}},"required":["b"]}
+    ]}"#;
+    assert!(run(schema, r#"{"a":"x"}"#).is_ok());
+    assert!(run(schema, r#"{"b":2}"#).is_ok());
+    // `"a"` selects branch 1; an int value there is not permitted.
+    assert!(run(schema, r#"{"a":2}"#).is_err());
+    // After branch 1 completes, branch 2's fields may not follow.
+    assert!(run(schema, r#"{"a":"x","b":2}"#).is_err());
+}
+
+#[test]
+fn union_inside_object_field() {
+    let schema = r#"{"type":"object","properties":{
+        "v":{"oneOf":[{"type":"string"},{"type":"integer"}]}
+    },"required":["v"]}"#;
+    assert!(run(schema, r#"{"v":"s"}"#).is_ok());
+    assert!(run(schema, r#"{"v":9}"#).is_ok());
+    assert!(run(schema, r#"{"v":{}}"#).is_err());
+}
+
+#[test]
+fn union_inside_array_elements() {
+    let schema = r#"{"type":"array","items":{"anyOf":[{"type":"string"},{"type":"integer"}]}}"#;
+    assert!(run(schema, r#"["a",1,"b"]"#).is_ok());
+    assert!(run(schema, r#"["a",{}]"#).is_err());
+}
+
+#[test]
+fn union_no_viable_branch_is_dead_end() {
+    let schema = r#"{"oneOf":[{"type":"string"},{"type":"integer"}]}"#;
+    let mut m = machine_for(schema);
+    assert!(m.feed(&Lexeme::LBrace).is_err());
+}
+
+#[test]
+fn union_nested_union_expands() {
+    let schema = r#"{"oneOf":[
+        {"type":"string"},
+        {"anyOf":[{"type":"integer"},{"type":"array","items":{"type":"integer"}}]}
+    ]}"#;
+    assert!(run(schema, r#""s""#).is_ok());
+    assert!(run(schema, "4").is_ok());
+    assert!(run(schema, "[1,2]").is_ok());
+    assert!(run(schema, r#"["a"]"#).is_err());
+}

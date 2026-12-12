@@ -5,20 +5,26 @@ Every node in three real schemas classified against the v0 whitelist
 (committed; re-runnable). Schemas fetched from schemastore.org — provenance
 URLs below; not committed (upstream licensing).
 
-| schema | schema nodes | v0 (baseline) | v0 + relax (2026-12-12) | top remaining blockers |
-|---|---|---|---|---|
-| `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 330 | 44.5% | **48.2%** | `$ref` 91, `oneOf` 19, `additionalProperties` 13, `boolean` 13 |
-| `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 483 | 19.5% | **35.2%** | `$ref` 84, `type:null` 26, `boolean` 13, `number` 12 |
-| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 587 | 11.9% | **13.8%** | `type:null` 167, `boolean` 110, `anyOf` 29, `pattern` 21 |
+| schema | schema nodes | v0 (baseline) | v0 + relax | v0 + unions (2026-12-12) | top remaining blockers |
+|---|---|---|---|---|---|
+| `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 330 | 44.5% | 48.2% | **54.5%** | `$ref` 91, `boolean` 14, `additionalProperties` 13, `patternProperties` 7 |
+| `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 483 | 19.5% | 35.2% | **44.7%** | `$ref` 146, `type:null` 26, `minItems` 19, `boolean` 17 |
+| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 587 | 11.9% | 13.8% | **42.9%** | `type:null` 167, `boolean` 110, `pattern` 21, `uniqueItems` 15 |
 
 The "v0 + relax" column measures the parser relaxations shipped the same
 day as this audit: ignorable-annotation whitelist (`default`, `$comment`,
 `format`, `markdownDescription`, `deprecated`, `readOnly`, `writeOnly`,
 `examples`, `doNotSuggest`, `allowComments`, `$id`, `$schema`, plus any
 `x-*` vendor key) and `enum`+`type` coexistence when every member's kind
-matches the declared type — both in `schema.rs`. github-workflow nearly
-doubled on annotations alone; tsconfig barely moves because its blockers
-are `type:null`/`boolean` — real grammar work, not parser surface.
+matches the declared type — both in `schema.rs`.
+
+The "v0 + unions" column adds `oneOf`/`anyOf` and `type:[scalar-kinds]`
+union support (nondeterministic `Expect::Union` branch simulation in the
+decode machine). tsconfig tripled — its option schemas are dense with
+`oneOf` containers. `oneOf` is treated as `anyOf` (exclusivity cannot be
+masked; a conformant superset). Union combos with enum/properties/items,
+and type-arrays containing null/boolean/number/object/array, still
+reject — those need leaf literals first.
 
 Each node reports its first blocker only — sub-schema blockers under a
 blocked parent still count independently (the audit walks into them).
@@ -33,10 +39,10 @@ Cross-schema node counts (first-blocker attribution):
 | `type:null` | **193** | leaf literal + nullable combinator |
 | `$ref` | **188** | recursion — see finding below |
 | `type:boolean` | **136** | leaf literal |
-| `oneOf`/`anyOf`/`not`/`allOf` | **~70** | unions — largest grammar feature |
+| `not`/`allOf` | ~12 | combinators — remaining after unions shipped |
 | `enum`+`type` coexist | **38** | parser relax (`type` redundant) |
 | `pattern`/`minLength`/bounds/`uniqueItems` | **~50** | constraint keywords |
-| `type:[multi]` (`["string","null"]`) | **~10** | nullable idiom |
+| `type:[multi]` with unsupported kinds (`["string","null"]`) | ~35 | nullable idiom |
 | `type:number` | **14** | leaf literal (float lexeme) |
 | `additionalProperties: <schema>` | **21** | map-of construct |
 
@@ -51,8 +57,10 @@ Cross-schema node counts (first-blocker attribution):
    github-workflow 483 → 404k). Real schemas have grammar cycles; v1
    needs a fixpoint story (bounded unfold, or named-type recursion in
    the FSM) before `$ref` resolution is even meaningful.
-5. **`oneOf`/`anyOf`** — true union support; subsumes most nullable
-   idioms too.
+5. ~~`oneOf`/`anyOf`~~ **SHIPPED 2026-12-12** — nondeterministic branch
+   simulation in the decode machine (`Expect::Union`), wire format
+   `{"kind":"union","alts":[...]}`. `type` arrays of supported scalar
+   kinds lower to unions. `not`/`allOf` remain (~12 nodes).
 6. **`additionalProperties: <schema>`** — map-of construct
    (dependency tables, config maps); unbounded-key object states.
 
@@ -63,7 +71,9 @@ Cross-schema node counts (first-blocker attribution):
   dialect coverage, not vocab size. Items 1–3 are parser-level work
   (~500 nodes of coverage, lifting these files to ~50–70%) without any
   FSM change.
-- Items 4–6 are the actual v1 grammar work (cycles, unions, maps).
+- Items 4–6 are the actual v1 grammar work — unions shipped; cycles
+  (`$ref`) and maps (`additionalProperties`) remain, alongside nullable/
+  boolean/number leaf literals which now dominate the blocker counts.
 - Importer path benefits identically — real OpenAI `tools` specs hit
   the same constructs (nested `anyOf` in parameter objects, `$ref` in
   shared definitions).

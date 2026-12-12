@@ -132,6 +132,15 @@ enum Expect {
     },
     /// After an array element: `,` or `]`.
     ArrNext { elem: Arc<Node>, kont: Kont },
+    /// Nondeterministic union (`oneOf`/`anyOf`/`type` arrays): each
+    /// alternative parses on its own expect stack. Every branch's stack
+    /// is the *private* continuation of the union position — when a
+    /// branch's stack empties its value is complete and the shared
+    /// `kont` applies; branches that reject a lexeme are dropped.
+    Union {
+        branches: Vec<Vec<Expect>>,
+        kont: Kont,
+    },
 }
 
 /// The decode machine. `accepted` means the top-level value completed;
@@ -160,51 +169,9 @@ impl Machine {
 
     /// Lexeme categories admitted at the current position.
     pub fn allowed(&self) -> Vec<Allowed> {
-        let Some(top) = self.stack.last() else {
-            return vec![];
-        };
-        match top {
-            Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => value_allowed(node),
-            Expect::ObjKeyOrEnd {
-                ctx, allow_close, ..
-            } => {
-                let mut out = vec![];
-                if *allow_close && ctx.required_done() {
-                    out.push(Allowed::Punct("}"));
-                }
-                let names: Vec<String> = ctx
-                    .fields
-                    .iter()
-                    .filter(|f| !ctx.used.contains(&f.name))
-                    .map(|f| f.name.clone())
-                    .collect();
-                if !names.is_empty() {
-                    out.push(Allowed::Strings(names));
-                }
-                out
-            }
-            Expect::ObjColon { .. } => vec![Allowed::Punct(":")],
-            Expect::ObjNext { ctx, .. } => {
-                let mut out = vec![];
-                if ctx.fields.iter().any(|f| !ctx.used.contains(&f.name)) {
-                    out.push(Allowed::Punct(","));
-                }
-                if ctx.required_done() {
-                    out.push(Allowed::Punct("}"));
-                }
-                out
-            }
-            Expect::ArrValue {
-                elem, allow_close, ..
-            } => {
-                let mut out = vec![];
-                if *allow_close {
-                    out.push(Allowed::Punct("]"));
-                }
-                out.extend(value_allowed(elem));
-                out
-            }
-            Expect::ArrNext { .. } => vec![Allowed::Punct(","), Allowed::Punct("]")],
+        match self.stack.last() {
+            Some(top) => expect_allowed(top),
+            None => vec![],
         }
     }
 
@@ -213,175 +180,10 @@ impl Machine {
         if self.accepted {
             return Err(dead("trailing data after complete document"));
         }
-
-        // `]` closes an array only where a close is allowed (fresh position,
-        // not after a comma — JSON forbids trailing commas).
-        if lx == &Lexeme::RBracket {
-            if let Some(Expect::ArrValue { allow_close, .. }) = self.stack.last() {
-                if *allow_close {
-                    let Some(Expect::ArrValue { kont, .. }) = self.stack.pop() else {
-                        return Err(dead("internal: stack underflow"));
-                    };
-                    return self.complete(kont);
-                }
-                return Err(dead("trailing comma in array"));
-            }
+        if feed_on_stack(&mut self.stack, lx)? {
+            self.accepted = true;
         }
-
-        let Some(top) = self.stack.pop() else {
-            return Err(dead("internal: empty expectation stack"));
-        };
-
-        // Normalize value positions into `Value` with the right continuation.
-        let top = match top {
-            Expect::ObjValue {
-                ctx,
-                name,
-                ty,
-                kont,
-            } => Expect::Value {
-                node: ty,
-                kont: Kont::ObjField {
-                    ctx,
-                    name,
-                    kont: Box::new(kont),
-                },
-            },
-            Expect::ArrValue { elem, kont, .. } => Expect::Value {
-                node: (*elem).clone(),
-                kont: Kont::ArrElem {
-                    elem,
-                    kont: Box::new(kont),
-                },
-            },
-            other => other,
-        };
-
-        match (top, lx.clone()) {
-            // ----- scalar completions -----
-            (Expect::Value { node, kont }, Lexeme::Str(s)) => match node {
-                Node::String => self.complete(kont),
-                Node::Enum(values) => {
-                    if values.contains(&EnumValue::Str(s)) {
-                        self.complete(kont)
-                    } else {
-                        Err(dead("string not in enum"))
-                    }
-                }
-                _ => Err(dead("string where non-string expected")),
-            },
-            (Expect::Value { node, kont }, Lexeme::Int(i)) => match node {
-                Node::Integer => self.complete(kont),
-                Node::Enum(values) => {
-                    if values.contains(&EnumValue::Int(i)) {
-                        self.complete(kont)
-                    } else {
-                        Err(dead("integer not in enum"))
-                    }
-                }
-                _ => Err(dead("integer where non-integer expected")),
-            },
-
-            // ----- container opens -----
-            (Expect::Value { node, kont }, Lexeme::LBrace) => match node {
-                Node::Object { fields } => {
-                    self.stack.push(Expect::ObjKeyOrEnd {
-                        ctx: ObjCtx::new(fields),
-                        kont,
-                        allow_close: true,
-                    });
-                    Ok(())
-                }
-                _ => Err(dead("`{` where non-object expected")),
-            },
-            (Expect::Value { node, kont }, Lexeme::LBracket) => match node {
-                Node::Array(elem) => {
-                    self.stack.push(Expect::ArrValue {
-                        elem,
-                        kont,
-                        allow_close: true,
-                    });
-                    Ok(())
-                }
-                _ => Err(dead("`[` where non-array expected")),
-            },
-
-            // ----- object internals -----
-            (
-                Expect::ObjKeyOrEnd {
-                    ctx,
-                    kont,
-                    allow_close,
-                },
-                Lexeme::RBrace,
-            ) => {
-                if allow_close && ctx.required_done() {
-                    self.complete(kont)
-                } else if !allow_close {
-                    Err(dead("trailing comma in object"))
-                } else {
-                    Err(dead("object closed with required fields missing"))
-                }
-            }
-            (Expect::ObjKeyOrEnd { ctx, kont, .. }, Lexeme::Str(name)) => match ctx.field(&name) {
-                Some(_) if !ctx.used.contains(&name) => {
-                    self.stack.push(Expect::ObjColon { ctx, name, kont });
-                    Ok(())
-                }
-                _ => Err(dead("key not permitted here (unknown or duplicate)")),
-            },
-            (Expect::ObjColon { ctx, name, kont }, Lexeme::Colon) => {
-                let ty = ctx
-                    .field(&name)
-                    .map(|f| f.ty.clone())
-                    .ok_or_else(|| dead("internal: colon for unknown field"))?;
-                self.stack.push(Expect::ObjValue {
-                    ctx,
-                    name,
-                    ty,
-                    kont,
-                });
-                Ok(())
-            }
-            (Expect::ObjNext { ctx, kont }, Lexeme::Comma) => {
-                // A comma promises another field; in a closed object
-                // where every field is used, nothing can follow — the
-                // next position (no close, no candidates) is a certain
-                // dead end, so reject the comma here instead.
-                if !ctx.fields.iter().any(|f| !ctx.used.contains(&f.name)) {
-                    return Err(dead("comma after last field"));
-                }
-                self.stack.push(Expect::ObjKeyOrEnd {
-                    ctx,
-                    kont,
-                    allow_close: false,
-                });
-                Ok(())
-            }
-            (Expect::ObjNext { ctx, kont }, Lexeme::RBrace) => {
-                if ctx.required_done() {
-                    self.complete(kont)
-                } else {
-                    Err(dead("object closed with required fields missing"))
-                }
-            }
-
-            // ----- array internals -----
-            (Expect::ArrNext { elem, kont }, Lexeme::Comma) => {
-                self.stack.push(Expect::ArrValue {
-                    elem,
-                    kont,
-                    allow_close: false,
-                });
-                Ok(())
-            }
-            (Expect::ArrNext { kont, .. }, Lexeme::RBracket) => self.complete(kont),
-
-            // ----- anything else is a dead end -----
-            (expect, got) => Err(DecodeError::DeadEnd {
-                path: format!("expected {}, got {got:?}", expect_kind(&expect)),
-            }),
-        }
+        Ok(())
     }
 
     /// Pending decoded string prefix admitted at the current position —
@@ -393,40 +195,17 @@ impl Machine {
     /// closing quote, so pruning here converts an unrecoverable dead end
     /// into a live mask restriction. Free `Node::String` admits anything.
     pub(crate) fn admits_string_prefix(&self, decoded: &[u8]) -> bool {
-        match self.stack.last() {
-            Some(Expect::Value { node, .. }) | Some(Expect::ObjValue { ty: node, .. }) => {
-                node_admits_string_prefix(node, decoded)
-            }
-            Some(Expect::ArrValue { elem, .. }) => node_admits_string_prefix(elem, decoded),
-            Some(Expect::ObjKeyOrEnd { ctx, .. }) => ctx
-                .fields
-                .iter()
-                .filter(|f| !ctx.used.contains(&f.name))
-                .any(|f| f.name.as_bytes().starts_with(decoded)),
-            _ => false,
-        }
+        self.stack
+            .last()
+            .is_some_and(|e| expect_admits_string_prefix(e, decoded))
     }
 
     /// Pending integer text (`-?[0-9]*`) admitted — borrow-based mirror
     /// of `Allowed::AnyInt`/`Ints` admissibility.
     pub(crate) fn admits_int_prefix(&self, text: &str) -> bool {
-        let node: &Node = match self.stack.last() {
-            Some(Expect::Value { node, .. }) | Some(Expect::ObjValue { ty: node, .. }) => node,
-            Some(Expect::ArrValue { elem, .. }) => elem,
-            _ => return false,
-        };
-        match node {
-            // Lexer guarantees `-?[0-9]*`; digit count is bounded at 19.
-            Node::Integer => true,
-            Node::Enum(values) => {
-                // `-0` lexes to Int(0): normalize before prefix comparison.
-                let cmp = if text == "-0" { "0" } else { text };
-                values
-                    .iter()
-                    .any(|v| matches!(v, EnumValue::Int(i) if i.to_string().starts_with(cmp)))
-            }
-            _ => false,
-        }
+        self.stack
+            .last()
+            .is_some_and(|e| expect_admits_int_prefix(e, text))
     }
 
     /// Signal end-of-input. Errors if the document is incomplete.
@@ -452,29 +231,428 @@ impl Machine {
         }
         h.finish()
     }
+}
 
-    /// Apply a completed value's continuation.
-    fn complete(&mut self, kont: Kont) -> Result<(), DecodeError> {
-        match kont {
-            Kont::Top => {
-                self.stack.clear();
-                self.accepted = true;
-                Ok(())
+/// Advance one expect-stack on an emitted lexeme. Returns `Ok(true)`
+/// when the stack was emptied by `Kont::Top` — i.e. the value this
+/// stack was parsing completed. Only reachable inside union branches;
+/// the top-level machine surfaces Top completion via `accepted`.
+fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme) -> Result<bool, DecodeError> {
+    // `]` closes an array only where a close is allowed (fresh position,
+    // not after a comma — JSON forbids trailing commas).
+    if lx == &Lexeme::RBracket {
+        if let Some(Expect::ArrValue { allow_close, .. }) = stack.last() {
+            if *allow_close {
+                let Some(Expect::ArrValue { kont, .. }) = stack.pop() else {
+                    return Err(dead("internal: stack underflow"));
+                };
+                return complete_on(stack, &kont);
             }
-            Kont::ObjField {
-                mut ctx,
+            return Err(dead("trailing comma in array"));
+        }
+    }
+
+    let Some(top) = stack.pop() else {
+        return Err(dead("internal: empty expectation stack"));
+    };
+
+    // Normalize value positions into `Value` with the right continuation.
+    let top = match top {
+        Expect::ObjValue {
+            ctx,
+            name,
+            ty,
+            kont,
+        } => Expect::Value {
+            node: ty,
+            kont: Kont::ObjField {
+                ctx,
                 name,
-                kont,
-            } => {
-                ctx.mark(&name);
-                self.stack.push(Expect::ObjNext { ctx, kont: *kont });
-                Ok(())
+                kont: Box::new(kont),
+            },
+        },
+        Expect::ArrValue { elem, kont, .. } => Expect::Value {
+            node: (*elem).clone(),
+            kont: Kont::ArrElem {
+                elem,
+                kont: Box::new(kont),
+            },
+        },
+        other => other,
+    };
+
+    // Union values expand into parallel branch stacks *before* the
+    // lexeme is consumed — re-dispatch the same lexeme at the union.
+    // Each branch is a private machine for the alternative's *value*
+    // (Kont::Top root); the union's shared kont applies once, on the
+    // main stack, when a branch's stack empties.
+    if let Expect::Value {
+        node: Node::Union(alts),
+        kont,
+    } = top
+    {
+        stack.push(Expect::Union {
+            branches: alts
+                .iter()
+                .map(|alt| {
+                    vec![Expect::Value {
+                        node: alt.clone(),
+                        kont: Kont::Top,
+                    }]
+                })
+                .collect(),
+            kont,
+        });
+        return feed_on_stack(stack, lx);
+    }
+
+    match (top, lx.clone()) {
+        // ----- scalar completions -----
+        (Expect::Value { node, kont }, Lexeme::Str(s)) => match node {
+            Node::String => complete_on(stack, &kont),
+            Node::Enum(values) => {
+                if values.contains(&EnumValue::Str(s)) {
+                    complete_on(stack, &kont)
+                } else {
+                    Err(dead("string not in enum"))
+                }
             }
-            Kont::ArrElem { elem, kont } => {
-                self.stack.push(Expect::ArrNext { elem, kont: *kont });
-                Ok(())
+            _ => Err(dead("string where non-string expected")),
+        },
+        (Expect::Value { node, kont }, Lexeme::Int(i)) => match node {
+            Node::Integer => complete_on(stack, &kont),
+            Node::Enum(values) => {
+                if values.contains(&EnumValue::Int(i)) {
+                    complete_on(stack, &kont)
+                } else {
+                    Err(dead("integer not in enum"))
+                }
+            }
+            _ => Err(dead("integer where non-integer expected")),
+        },
+
+        // ----- container opens -----
+        (Expect::Value { node, kont }, Lexeme::LBrace) => match node {
+            Node::Object { fields } => {
+                stack.push(Expect::ObjKeyOrEnd {
+                    ctx: ObjCtx::new(fields),
+                    kont,
+                    allow_close: true,
+                });
+                Ok(false)
+            }
+            _ => Err(dead("`{` where non-object expected")),
+        },
+        (Expect::Value { node, kont }, Lexeme::LBracket) => match node {
+            Node::Array(elem) => {
+                stack.push(Expect::ArrValue {
+                    elem,
+                    kont,
+                    allow_close: true,
+                });
+                Ok(false)
+            }
+            _ => Err(dead("`[` where non-array expected")),
+        },
+
+        // ----- object internals -----
+        (
+            Expect::ObjKeyOrEnd {
+                ctx,
+                kont,
+                allow_close,
+            },
+            Lexeme::RBrace,
+        ) => {
+            if allow_close && ctx.required_done() {
+                complete_on(stack, &kont)
+            } else if !allow_close {
+                Err(dead("trailing comma in object"))
+            } else {
+                Err(dead("object closed with required fields missing"))
             }
         }
+        (Expect::ObjKeyOrEnd { ctx, kont, .. }, Lexeme::Str(name)) => match ctx.field(&name) {
+            Some(_) if !ctx.used.contains(&name) => {
+                stack.push(Expect::ObjColon { ctx, name, kont });
+                Ok(false)
+            }
+            _ => Err(dead("key not permitted here (unknown or duplicate)")),
+        },
+        (Expect::ObjColon { ctx, name, kont }, Lexeme::Colon) => {
+            let ty = ctx
+                .field(&name)
+                .map(|f| f.ty.clone())
+                .ok_or_else(|| dead("internal: colon for unknown field"))?;
+            stack.push(Expect::ObjValue {
+                ctx,
+                name,
+                ty,
+                kont,
+            });
+            Ok(false)
+        }
+        (Expect::ObjNext { ctx, kont }, Lexeme::Comma) => {
+            // A comma promises another field; in a closed object
+            // where every field is used, nothing can follow — the
+            // next position (no close, no candidates) is a certain
+            // dead end, so reject the comma here instead.
+            if !ctx.fields.iter().any(|f| !ctx.used.contains(&f.name)) {
+                return Err(dead("comma after last field"));
+            }
+            stack.push(Expect::ObjKeyOrEnd {
+                ctx,
+                kont,
+                allow_close: false,
+            });
+            Ok(false)
+        }
+        (Expect::ObjNext { ctx, kont }, Lexeme::RBrace) => {
+            if ctx.required_done() {
+                complete_on(stack, &kont)
+            } else {
+                Err(dead("object closed with required fields missing"))
+            }
+        }
+
+        // ----- array internals -----
+        (Expect::ArrNext { elem, kont }, Lexeme::Comma) => {
+            stack.push(Expect::ArrValue {
+                elem,
+                kont,
+                allow_close: false,
+            });
+            Ok(false)
+        }
+        (Expect::ArrNext { kont, .. }, Lexeme::RBracket) => complete_on(stack, &kont),
+
+        // ----- union alternatives -----
+        (Expect::Union { branches, kont }, lx) => {
+            let mut survivors = Vec::with_capacity(branches.len());
+            let mut completed = false;
+            for mut b in branches {
+                match feed_on_stack(&mut b, &lx) {
+                    // Branch stack emptied — its value is done;
+                    // the union's shared kont applies.
+                    Ok(true) => {
+                        completed = true;
+                        break;
+                    }
+                    Ok(false) => survivors.push(b),
+                    // Dead alternative — drop the branch.
+                    Err(_) => {}
+                }
+            }
+            if completed {
+                return complete_on(stack, &kont);
+            }
+            if survivors.is_empty() {
+                return Err(dead("no union alternative admits this lexeme"));
+            }
+            stack.push(Expect::Union {
+                branches: survivors,
+                kont,
+            });
+            Ok(false)
+        }
+
+        // ----- anything else is a dead end -----
+        (expect, got) => Err(DecodeError::DeadEnd {
+            path: format!("expected {}, got {got:?}", expect_kind(&expect)),
+        }),
+    }
+}
+
+/// Apply a completed value's continuation to an expect-stack. Returns
+/// `Ok(true)` on `Kont::Top` — the stack is cleared and the value the
+/// stack was parsing is complete.
+fn complete_on(stack: &mut Vec<Expect>, kont: &Kont) -> Result<bool, DecodeError> {
+    match kont {
+        Kont::Top => {
+            stack.clear();
+            Ok(true)
+        }
+        Kont::ObjField { ctx, name, kont } => {
+            let mut ctx = ctx.clone();
+            ctx.mark(name);
+            stack.push(Expect::ObjNext {
+                ctx,
+                kont: (**kont).clone(),
+            });
+            Ok(false)
+        }
+        Kont::ArrElem { elem, kont } => {
+            stack.push(Expect::ArrNext {
+                elem: elem.clone(),
+                kont: (**kont).clone(),
+            });
+            Ok(false)
+        }
+    }
+}
+
+/// Lexeme categories admitted by a single expect — extracted so union
+/// branches (private expect stacks) can query their top the same way.
+fn expect_allowed(e: &Expect) -> Vec<Allowed> {
+    match e {
+        Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => value_allowed(node),
+        Expect::ObjKeyOrEnd {
+            ctx, allow_close, ..
+        } => {
+            let mut out = vec![];
+            if *allow_close && ctx.required_done() {
+                out.push(Allowed::Punct("}"));
+            }
+            let names: Vec<String> = ctx
+                .fields
+                .iter()
+                .filter(|f| !ctx.used.contains(&f.name))
+                .map(|f| f.name.clone())
+                .collect();
+            if !names.is_empty() {
+                out.push(Allowed::Strings(names));
+            }
+            out
+        }
+        Expect::ObjColon { .. } => vec![Allowed::Punct(":")],
+        Expect::ObjNext { ctx, .. } => {
+            let mut out = vec![];
+            if ctx.fields.iter().any(|f| !ctx.used.contains(&f.name)) {
+                out.push(Allowed::Punct(","));
+            }
+            if ctx.required_done() {
+                out.push(Allowed::Punct("}"));
+            }
+            out
+        }
+        Expect::ArrValue {
+            elem, allow_close, ..
+        } => {
+            let mut out = vec![];
+            if *allow_close {
+                out.push(Allowed::Punct("]"));
+            }
+            out.extend(value_allowed(elem));
+            out
+        }
+        Expect::ArrNext { .. } => vec![Allowed::Punct(","), Allowed::Punct("]")],
+        Expect::Union { branches, .. } => {
+            let mut out = vec![];
+            for b in branches {
+                if let Some(top) = b.last() {
+                    merge_allowed(&mut out, expect_allowed(top));
+                }
+            }
+            out
+        }
+    }
+}
+
+/// Set-union of allowed categories — `AnyString` subsumes `Strings`,
+/// `AnyInt` subsumes `Ints`, puncts and candidates dedup.
+fn merge_allowed(dst: &mut Vec<Allowed>, src: Vec<Allowed>) {
+    for a in src {
+        match a {
+            Allowed::AnyString => {
+                dst.retain(|x| !matches!(x, Allowed::Strings(_) | Allowed::AnyString));
+                dst.push(Allowed::AnyString);
+            }
+            Allowed::AnyInt => {
+                dst.retain(|x| !matches!(x, Allowed::Ints(_) | Allowed::AnyInt));
+                dst.push(Allowed::AnyInt);
+            }
+            Allowed::Strings(ss) => {
+                if dst.iter().any(|x| matches!(x, Allowed::AnyString)) {
+                    continue;
+                }
+                if let Some(Allowed::Strings(prev)) =
+                    dst.iter_mut().find(|x| matches!(x, Allowed::Strings(_)))
+                {
+                    for s in ss {
+                        if !prev.contains(&s) {
+                            prev.push(s);
+                        }
+                    }
+                } else {
+                    dst.push(Allowed::Strings(ss));
+                }
+            }
+            Allowed::Ints(is) => {
+                if dst.iter().any(|x| matches!(x, Allowed::AnyInt)) {
+                    continue;
+                }
+                if let Some(Allowed::Ints(prev)) =
+                    dst.iter_mut().find(|x| matches!(x, Allowed::Ints(_)))
+                {
+                    for i in is {
+                        if !prev.contains(&i) {
+                            prev.push(i);
+                        }
+                    }
+                } else {
+                    dst.push(Allowed::Ints(is));
+                }
+            }
+            Allowed::Punct(p) => {
+                if !dst
+                    .iter()
+                    .any(|x| matches!(x, Allowed::Punct(q) if *q == p))
+                {
+                    dst.push(Allowed::Punct(p));
+                }
+            }
+        }
+    }
+}
+
+/// Borrow-based string-prefix admissibility for a single expect —
+/// union recursion goes through branch tops.
+fn expect_admits_string_prefix(e: &Expect, decoded: &[u8]) -> bool {
+    match e {
+        Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => {
+            node_admits_string_prefix(node, decoded)
+        }
+        Expect::ArrValue { elem, .. } => node_admits_string_prefix(elem, decoded),
+        Expect::ObjKeyOrEnd { ctx, .. } => ctx
+            .fields
+            .iter()
+            .filter(|f| !ctx.used.contains(&f.name))
+            .any(|f| f.name.as_bytes().starts_with(decoded)),
+        Expect::Union { branches, .. } => branches.iter().any(|b| {
+            b.last()
+                .is_some_and(|t| expect_admits_string_prefix(t, decoded))
+        }),
+        _ => false,
+    }
+}
+
+/// Borrow-based int-prefix admissibility for a single expect.
+fn expect_admits_int_prefix(e: &Expect, text: &str) -> bool {
+    match e {
+        Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => {
+            node_admits_int_prefix(node, text)
+        }
+        Expect::ArrValue { elem, .. } => node_admits_int_prefix(elem, text),
+        Expect::Union { branches, .. } => branches
+            .iter()
+            .any(|b| b.last().is_some_and(|t| expect_admits_int_prefix(t, text))),
+        _ => false,
+    }
+}
+
+fn node_admits_int_prefix(node: &Node, text: &str) -> bool {
+    match node {
+        // Lexer guarantees `-?[0-9]*`; digit count is bounded at 19.
+        Node::Integer => true,
+        Node::Enum(values) => {
+            // `-0` lexes to Int(0): normalize before prefix comparison.
+            let cmp = if text == "-0" { "0" } else { text };
+            values
+                .iter()
+                .any(|v| matches!(v, EnumValue::Int(i) if i.to_string().starts_with(cmp)))
+        }
+        Node::Union(alts) => alts.iter().any(|a| node_admits_int_prefix(a, text)),
+        _ => false,
     }
 }
 
@@ -514,6 +692,13 @@ fn hash_node(h: &mut DefaultHasher, n: &Node) {
                         i.hash(h);
                     }
                 }
+            }
+        }
+        Node::Union(alts) => {
+            5u8.hash(h);
+            alts.len().hash(h);
+            for a in alts.iter() {
+                hash_node(h, a);
             }
         }
     }
@@ -606,6 +791,17 @@ fn hash_expect(h: &mut DefaultHasher, e: &Expect) {
             hash_node(h, elem);
             hash_kont(h, kont);
         }
+        Expect::Union { branches, kont } => {
+            7u8.hash(h);
+            hash_kont(h, kont);
+            branches.len().hash(h);
+            for b in branches {
+                b.len().hash(h);
+                for e in b {
+                    hash_expect(h, e);
+                }
+            }
+        }
     }
 }
 
@@ -615,6 +811,7 @@ fn node_admits_string_prefix(n: &Node, decoded: &[u8]) -> bool {
         Node::Enum(values) => values
             .iter()
             .any(|v| matches!(v, EnumValue::Str(s) if s.as_bytes().starts_with(decoded))),
+        Node::Union(alts) => alts.iter().any(|a| node_admits_string_prefix(a, decoded)),
         _ => false,
     }
 }
@@ -649,6 +846,13 @@ fn value_allowed(node: &Node) -> Vec<Allowed> {
             }
             out
         }
+        Node::Union(alts) => {
+            let mut out = vec![];
+            for a in alts.iter() {
+                merge_allowed(&mut out, value_allowed(a));
+            }
+            out
+        }
     }
 }
 
@@ -667,5 +871,6 @@ fn expect_kind(e: &Expect) -> &'static str {
         Expect::ObjNext { .. } => "comma-or-}",
         Expect::ArrValue { .. } => "array-value-or-]",
         Expect::ArrNext { .. } => "comma-or-]",
+        Expect::Union { .. } => "union-alternative",
     }
 }

@@ -61,15 +61,10 @@ moats:
       - AW-IR v0 document format with schema_artifacts + KV-prefix annotations
       - artifact hashing (fnv1a recorded in doc; sha256 for artifacts)
       - examples/support-triage.awir reference workflow
-      - benchmarks/workflows/ corpus: 3 synthetic docs (nested, kv-prefix, enum)
-        + deterministic regen script + replays
+      - "benchmarks/workflows/ corpus: 3 synthetic docs (nested, kv-prefix, enum) + deterministic regen script + replays"
       - agentir.hash_artifact Python binding for corpus/importer tooling
-      - `agentir awir import`: json-schema + openai-tools + langgraph
-        specs → .awir (compiled+hashed artifacts + source_schema
-        provenance, self-validating output)
-      - `agentir awir export`: .awir → openai-tools/langgraph/json-schema
-        — structure regenerated from graph, non-structural fields from
-        meta.imports provenance
+      - "`agentir awir import`: json-schema + openai-tools + langgraph specs → .awir (compiled+hashed artifacts + source_schema provenance, self-validating output)"
+      - "`agentir awir export`: .awir → openai-tools/langgraph/json-schema — structure regenerated from graph, non-structural fields from meta.imports provenance"
     implementation_status: prototype
     maturity: M3
     evidence:
@@ -102,8 +97,7 @@ moats:
       - artifact versioning + hash chain supports lineage
       - agentir-exec/0.1 evidence records accumulate in meta.executions
         (doc_fingerprint + per-event artifact hashes = lineage chain)
-      - failed-run records: status violated|failed + failed_at/error_kind,
-        partial-event trail retained on the executor
+      - "failed-run records: status violated|failed + failed_at/error_kind, partial-event trail retained on the executor"
     implementation_status: prototype
     maturity: M2
     evidence:
@@ -226,9 +220,7 @@ moats:
     capabilities:
       - table-driven mask computation (table.rs)
       - artifact reuse across runs (compiled once, hashed)
-      - fprint-bitmask-v3 wire format: dedup pool + zlib — 15.7x smaller
-        artifacts (1.47MB → 94KB on 718-state Qwen2.5 table), v1/v2
-        load-compatible
+      - "fprint-bitmask-v3 wire format: dedup pool + zlib — 15.7x smaller artifacts (1.47MB → 94KB on 718-state Qwen2.5 table), v1/v2 load-compatible"
     implementation_status: verified
     maturity: M3
     evidence:
@@ -247,4 +239,4 @@ moats:
     acceptance_threshold: "M3: mask overhead <2% of decode step at 128k vocab AND no >10x tail vs baseline on covered states"
     latest_verified_result: "parity-to-advantage vs xgrammar on both adversarial and realistic trajectories (0.90–1.08x mean, 100% table hits at 32k AND 151k vocab, real-trajectory replay 100%); RESULTS.md 2026-12-10"
     remaining_risks: [table memory may explode for large grammars (ObjCtx 2^n subsets), deeper grammars still grow pool count superlinearly, xgrammar baseline noisy on shared hardware]
-    next_milestone: real-schema tables STARTED (first 151k-vocab table from package.json subtree 2026-12-12 — blocked on dialect coverage 14-48%, not vocab); provider-captured trajectories (vLLM/Ollama serving path); parallel per-state mask compute if compile time goes interactive (~24min for 6.5k states at 151k); lzma codec evaluation (measured 70x vs zlib 18x on mask pool — codec swap if artifact size dominates again)
+    next_milestone: real-schema tables STARTED (first 151k-vocab table from package.json subtree 2026-12-12); dialect coverage lifted to 43-55% after oneOf/anyOf/type-array unions shipped 2026-12-12 (tsconfig 42.9%, pkg 54.5%, ghwf 44.7%) — remaining blockers: $ref cycles (needs fixpoint), boolean/null/number leaves, map-of; provider-captured trajectories (vLLM/Ollama serving path); parallel per-state mask compute if compile time goes interactive (~24min for 6.5k states at 151k); lzma codec evaluation (measured 70x vs zlib 18x on mask pool — codec swap if artifact size dominates again)

@@ -108,6 +108,7 @@ pub fn vocab_fingerprint(vocab: &dyn Vocab) -> u64 {
 //   {"kind":"array","elem":<node>}
 //   {"kind":"string"} | {"kind":"integer"}
 //   {"kind":"enum","values":[{"type":"str","value":..}|{"type":"int","value":..}]}
+//   {"kind":"union","alts":[<node>,...]}
 
 fn node_to_json(n: &Node) -> Value {
     match n {
@@ -128,6 +129,10 @@ fn node_to_json(n: &Node) -> Value {
                 EnumValue::Str(s) => json!({ "type": "str", "value": s }),
                 EnumValue::Int(i) => json!({ "type": "int", "value": i }),
             }).collect::<Vec<_>>(),
+        }),
+        Node::Union(alts) => json!({
+            "kind": "union",
+            "alts": alts.iter().map(node_to_json).collect::<Vec<_>>(),
         }),
     }
 }
@@ -213,6 +218,20 @@ fn value_to_node(v: &Value, depth: usize) -> Result<Node, ArtifactError> {
                 });
             }
             Ok(Node::Enum(std::sync::Arc::new(values)))
+        }
+        "union" => {
+            let alts_v = obj
+                .get("alts")
+                .and_then(Value::as_array)
+                .ok_or_else(|| bad("union node missing `alts` array"))?;
+            if alts_v.is_empty() {
+                return Err(bad("union node `alts` must be non-empty"));
+            }
+            let mut alts = Vec::with_capacity(alts_v.len());
+            for a in alts_v {
+                alts.push(value_to_node(a, depth + 1)?);
+            }
+            Ok(Node::Union(std::sync::Arc::new(alts)))
         }
         other => Err(bad(&format!("unknown IR node kind `{other}`"))),
     }
@@ -385,6 +404,15 @@ mod tests {
         let schema = r#"{"type":"object","properties":{
             "user":{"type":"object","properties":{"name":{"type":"string"},"tags":{"type":"array","items":{"type":"integer"}}},"required":["name"]},
             "mode":{"enum":["fast","safe"]}},"required":["user","mode"]}"#;
+        let a = Artifact::compile(schema).unwrap();
+        let b = Artifact::from_bytes(&a.to_bytes().unwrap()).unwrap();
+        assert_eq!(a.ir, b.ir);
+    }
+
+    #[test]
+    fn round_trip_union_ir() {
+        let schema =
+            r#"{"anyOf":[{"type":"string"},{"enum":["MIT","Apache-2.0"]},{"type":"integer"}]}"#;
         let a = Artifact::compile(schema).unwrap();
         let b = Artifact::from_bytes(&a.to_bytes().unwrap()).unwrap();
         assert_eq!(a.ir, b.ir);

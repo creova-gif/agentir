@@ -86,8 +86,6 @@ fn unsupported_type_rejected() {
 fn ref_and_combinators_rejected() {
     for kw in [
         r##""$ref":"#/$defs/x""##,
-        r#""anyOf":[{"type":"string"}]"#,
-        r#""oneOf":[{"type":"string"}]"#,
         r#""allOf":[{"type":"string"}]"#,
         r#""not":{}"#,
     ] {
@@ -95,6 +93,52 @@ fn ref_and_combinators_rejected() {
         assert!(
             matches!(err(&src), SchemaError::UnsupportedKeyword { .. }),
             "{kw}"
+        );
+    }
+}
+
+#[test]
+fn oneof_anyof_lower_to_union() {
+    for kw in ["oneOf", "anyOf"] {
+        let node = compile_ok(&format!(
+            r#"{{"{kw}":[{{"type":"string"}},{{"type":"integer"}}]}}"#
+        ));
+        let Node::Union(alts) = node else {
+            panic!("expected union for {kw}")
+        };
+        assert_eq!(alts.len(), 2);
+    }
+}
+
+#[test]
+fn union_combinations_rejected() {
+    // A union node cannot co-declare enum/properties/items or a second
+    // union keyword — one shape per node.
+    for src in [
+        r#"{"oneOf":[{"type":"string"},{"type":"integer"}],"enum":["a"]}"#,
+        r#"{"oneOf":[{"type":"string"},{"type":"integer"}],"properties":{}}"#,
+        r#"{"oneOf":[{"type":"string"},{"type":"integer"}],"anyOf":[{"type":"string"},{"type":"integer"}]}"#,
+    ] {
+        err(src);
+    }
+    // Non-array and empty alternatives are parse errors.
+    err(r#"{"oneOf":{"type":"string"}}"#);
+    err(r#"{"anyOf":[]}"#);
+}
+
+#[test]
+fn type_array_of_scalars_lowers_to_union() {
+    let node = compile_ok(r#"{"type":["string","integer"]}"#);
+    assert!(matches!(node, Node::Union(ref alts) if alts.len() == 2));
+    // Single-element array behaves like the scalar form.
+    assert!(matches!(compile_ok(r#"{"type":["string"]}"#), Node::String));
+    // null/boolean/number inside a type array still reject — they need
+    // lexer literals, not just parser cases.
+    for ty in ["null", "boolean", "number"] {
+        let src = format!(r#"{{"type":["{ty}","string"]}}"#);
+        assert!(
+            matches!(err(&src), SchemaError::UnsupportedType { .. }),
+            "{src}"
         );
     }
 }

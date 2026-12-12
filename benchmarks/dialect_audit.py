@@ -11,7 +11,9 @@ real frequencies, not guesses.
 v0 whitelist (crates/agentir-core/src/schema.rs):
   type: object|array|string|integer; enum: str/int literals only;
   properties, required, items (single), additionalProperties: false only,
-  description/title. Enum may not combine with `type`. Depth <= 8.
+  description/title; enum may co-declare a matching `type`;
+  oneOf/anyOf unions (>=2 alts, exclusive with enum/properties/items);
+  type:[kinds] of supported scalar kinds. Depth <= 8.
 
 Usage: python3 benchmarks/dialect_audit.py FILE.json [FILE2.json ...]
 """
@@ -23,13 +25,14 @@ from collections import Counter
 
 WHITELIST = {"type", "enum", "properties", "required", "items",
              "additionalProperties", "description", "title",
+             "oneOf", "anyOf",
              # ignorable annotations (whitelist, dropped at compile)
              "default", "$comment", "$id", "$schema", "examples",
              "deprecated", "format", "readOnly", "writeOnly",
              "markdownDescription", "markdownEnumDescriptions",
              "doNotSuggest", "allowComments"}
 SCHEMA_KEYS = WHITELIST | {
-    "$ref", "$defs", "definitions", "anyOf", "oneOf", "allOf", "not",
+    "$ref", "$defs", "definitions", "allOf", "not",
     "pattern", "minLength", "maxLength", "minimum", "maximum", "multipleOf",
     "patternProperties", "dependentRequired", "contains", "format",
 }
@@ -46,7 +49,12 @@ def first_blocker(node: dict, depth: int) -> str | None:
         return f"unknown:{sorted(extra)[0]}"
     if "$ref" in node:
         return "$ref"
-    for k in ("anyOf", "oneOf", "allOf", "not"):
+    unions = [k for k in ("oneOf", "anyOf") if k in node]
+    if len(unions) > 1:
+        return "oneOf+anyOf"
+    if unions and ({"enum", "properties", "items"} & set(node)):
+        return f"{unions[0]}+shape"
+    for k in ("allOf", "not"):
         if k in node:
             return k
     for k in ("pattern", "minLength", "maxLength", "minimum", "maximum",
@@ -55,7 +63,17 @@ def first_blocker(node: dict, depth: int) -> str | None:
             return k
     ty = node.get("type")
     if isinstance(ty, list):
-        return "type:[multi]"
+        # `type` arrays lower to scalar-kind unions (string/integer only)
+        if len(ty) == 1:
+            ty = ty[0]
+        elif ({"enum", "properties", "items"} & set(node)):
+            return "type:[multi]+shape"
+        elif not all(isinstance(k, str) for k in ty):
+            return "type:nonstandard"
+        else:
+            bad = next((k for k in ty if k not in {"string", "integer"}), None)
+            if bad is not None:
+                return f"type:{bad}"
     if ty is not None and not isinstance(ty, str):
         return "type:nonstandard"
     if ty is not None and ty not in SUPPORTED_TYPES:

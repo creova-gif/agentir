@@ -15,7 +15,12 @@
 //!   mask-relevant constraint. See benchmarks/DIALECT_AUDIT.md for the
 //!   real-schema frequencies that motivate this.
 //!
-//! Explicitly unsupported in v0: $ref/$defs, anyOf/oneOf/allOf/not,
+//! `oneOf`/`anyOf` lower to nondeterministic unions (oneOf's exclusivity
+//! is unenforced — treated as anyOf, a conformant superset); `type` arrays
+//! of supported scalar kinds lower the same way. Unions are exclusive
+//! with enum/properties/items/other-union keywords on the same node.
+//!
+//! Explicitly unsupported in v0: $ref/$defs, allOf/not,
 //! pattern/minLength/maxLength/minimum/maximum/multipleOf, boolean/null/
 //! number types, tuple items, additionalProperties: true|schema.
 //!
@@ -34,6 +39,8 @@ pub const MAX_DEPTH: usize = 8;
 pub const ALLOWED_KEYWORDS: &[&str] = &[
     "type",
     "enum",
+    "oneOf",
+    "anyOf",
     "properties",
     "required",
     "items",
@@ -76,6 +83,15 @@ pub enum Schema {
     Integer,
     /// `{"enum": [...]}` — string or integer literals only
     Enum(Vec<EnumValue>),
+    /// `{"oneOf": [...]}` / `{"anyOf": [...]}` — nondeterministic
+    /// alternatives. `oneOf`'s exclusivity constraint cannot be checked
+    /// by a local token mask (a value matching two alternatives would
+    /// only be detectable after the fact), so both keywords lower to
+    /// the same union: the mask admits a prefix whenever ANY
+    /// alternative still does. Sound (never masks a valid choice), a
+    /// superset for `oneOf` (may admit an ambiguous-but-conformant
+    /// value) — the standard approximation in constrained decoding.
+    Union(Vec<Schema>),
 }
 
 /// Enum member — v0 restricts to string/integer literals.
@@ -142,10 +158,14 @@ fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Schema, SchemaE
     // {"type":"string","enum":[...]} routinely). `properties`/`items`
     // remain mutually exclusive.
     if obj.contains_key("enum") {
-        if obj.contains_key("properties") || obj.contains_key("items") {
+        if obj.contains_key("properties")
+            || obj.contains_key("items")
+            || obj.contains_key("oneOf")
+            || obj.contains_key("anyOf")
+        {
             return Err(SchemaError::InvalidEnum {
                 path: path.to_string(),
-                reason: "enum cannot be combined with properties/items in v0".into(),
+                reason: "enum cannot be combined with properties/items/unions in v0".into(),
             });
         }
         let schema = parse_enum(obj.get("enum").unwrap(), path)?;
@@ -169,20 +189,108 @@ fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Schema, SchemaE
         return Ok(schema);
     }
 
-    let ty =
-        obj.get("type")
-            .and_then(Value::as_str)
-            .ok_or_else(|| SchemaError::UnsupportedType {
-                ty: format!(
-                    "missing (keys: {})",
-                    obj.keys().cloned().collect::<Vec<_>>().join(",")
-                ),
-                path: path.to_string(),
+    // `oneOf`/`anyOf` — union alternatives. Mutually exclusive with
+    // `enum`/`properties`/`items` (a node is one shape); a co-declared
+    // scalar `type` is tolerated as a consistent annotation (the
+    // alternatives carry their own kinds — the union is a subset).
+    for key in ["oneOf", "anyOf"] {
+        if let Some(alts) = obj.get(key) {
+            if obj.contains_key("enum")
+                || obj.contains_key("properties")
+                || obj.contains_key("items")
+                || (key == "oneOf" && obj.contains_key("anyOf"))
+                || (key == "anyOf" && obj.contains_key("oneOf"))
+            {
+                return Err(SchemaError::UnsupportedKeyword {
+                    keyword: format!("{key} combined with enum/properties/items/other-union"),
+                    path: child_path(path, key),
+                });
+            }
+            let arr = alts.as_array().ok_or_else(|| SchemaError::Parse {
+                line: 0,
+                column: 0,
+                message: format!("{key} must be a non-empty array of subschemas"),
             })?;
+            if arr.is_empty() {
+                return Err(SchemaError::Parse {
+                    line: 0,
+                    column: 0,
+                    message: format!("{key} must be a non-empty array of subschemas"),
+                });
+            }
+            let mut subs = Vec::with_capacity(arr.len());
+            for (i, sub) in arr.iter().enumerate() {
+                subs.push(parse_node(
+                    sub,
+                    &child_path(path, &format!("{key}[{i}]")),
+                    depth + 1,
+                )?);
+            }
+            return Ok(Schema::Union(subs));
+        }
+    }
+
+    // `type` may be an array of kind names — `{"type":["string","integer"]}`
+    // lowers to a union of the (supported) scalar kinds. A single-element
+    // array behaves like the scalar form (may combine with properties/items).
+    let ty =
+        match obj.get("type") {
+            Some(Value::Array(kinds)) => {
+                let mut names = Vec::with_capacity(kinds.len());
+                for (i, k) in kinds.iter().enumerate() {
+                    names.push(k.as_str().ok_or_else(|| SchemaError::Parse {
+                        line: 0,
+                        column: 0,
+                        message: format!("type[{i}] must be a kind-name string"),
+                    })?);
+                }
+                if names.len() == 1 {
+                    names[0]
+                } else {
+                    if obj.contains_key("properties")
+                        || obj.contains_key("items")
+                        || obj.contains_key("enum")
+                    {
+                        return Err(SchemaError::UnsupportedKeyword {
+                            keyword: "type-array combined with properties/items/enum".into(),
+                            path: child_path(path, "type"),
+                        });
+                    }
+                    let mut subs = Vec::with_capacity(names.len());
+                    for name in names {
+                        subs.push(scalar_kind(name, path)?);
+                    }
+                    return Ok(Schema::Union(subs));
+                }
+            }
+            _ => obj.get("type").and_then(Value::as_str).ok_or_else(|| {
+                SchemaError::UnsupportedType {
+                    ty: format!(
+                        "missing (keys: {})",
+                        obj.keys().cloned().collect::<Vec<_>>().join(",")
+                    ),
+                    path: path.to_string(),
+                }
+            })?,
+        };
 
     match ty {
         "object" => parse_object(obj, path, depth),
         "array" => parse_array(obj, path, depth),
+        "string" => Ok(Schema::String),
+        "integer" => Ok(Schema::Integer),
+        other => Err(SchemaError::UnsupportedType {
+            ty: other.to_string(),
+            path: path.to_string(),
+        }),
+    }
+}
+
+/// Scalar kind name inside a `type` array — `{"type":["string","integer"]}`.
+/// Only v0-supported kinds lower; `null`/`boolean`/`number` still reject
+/// (they need lexer literals, not just parser cases).
+fn scalar_kind(name: &str, path: &str) -> Result<Schema, SchemaError> {
+    match name {
         "string" => Ok(Schema::String),
         "integer" => Ok(Schema::Integer),
         other => Err(SchemaError::UnsupportedType {

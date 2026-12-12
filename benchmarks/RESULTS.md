@@ -348,3 +348,25 @@ dialect audit found (6 optional string fields).
 - Honest scope note: this is a pipeline proof on real schema
   structure, not full package.json — the dialect (not the vocab) is
   the ceiling. Coverage audit stands at 14-48% of real schema nodes.
+
+## Union (`oneOf`/`anyOf`/`type:[kinds]`) dialect support (2026-12-12)
+
+The audit's #2 blocker after `$ref` is now supported end to end:
+`Schema::Union` → `Node::Union` → wire `{"kind":"union","alts":[...]}` →
+`Expect::Union` nondeterministic branch simulation in the decode machine
+(each alternative parses on a private expect-stack; dead branches drop;
+first completing branch applies the shared kont; `allowed()` merges
+branch tops; `oneOf` treated as `anyOf` — a conformant superset since
+exclusivity cannot be masked).
+
+- Dialect coverage lift (dialect_audit.py re-run): package.json
+  48.2→**54.5%**, github-workflow 35.2→**44.7%**, tsconfig
+  13.8→**42.9%** (its option schemas are dense with `oneOf`).
+- Verified e2e on real schema structure: `definitions/license` of
+  package.json (`anyOf[string, 22-member enum]`) compiles and
+  round-trips through a bound `.air`; union decode covered by 8 new
+  machine tests + 3 dialect tests + artifact round-trip test.
+- Still rejected honestly: union+enum/properties/items combos,
+  type-arrays with null/boolean/number/object/array, `not`/`allOf`
+  (~12 nodes across the three schemas), `$ref` (146-188 blockers —
+  remains #1, needs the cycles fixpoint).

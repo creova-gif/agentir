@@ -30,6 +30,11 @@ pub enum Node {
     Integer,
     /// Closed set of literal values.
     Enum(Arc<Vec<EnumValue>>),
+    /// Nondeterministic alternatives — from `oneOf`/`anyOf`/`type` arrays.
+    /// The machine runs every alternative as a parallel branch and drops
+    /// branches as they fail; `oneOf`'s exclusivity is approximated as
+    /// `anyOf` (a local mask can't check uniqueness anyway).
+    Union(Arc<Vec<Node>>),
 }
 
 /// One object field: name + type + whether it may be omitted.
@@ -78,6 +83,12 @@ impl Node {
                     })
                     .collect::<Vec<_>>(),
             }),
+            Node::Union(alts) => json!({
+                "anyOf": alts
+                    .iter()
+                    .map(|a| a.to_json_schema())
+                    .collect::<Vec<_>>(),
+            }),
         }
     }
 }
@@ -108,5 +119,31 @@ pub fn lower(schema: &Schema) -> Node {
         Schema::String => Node::String,
         Schema::Integer => Node::Integer,
         Schema::Enum(values) => Node::Enum(Arc::new(values.clone())),
+        Schema::Union(subs) => {
+            // Flatten nested unions and dedup identical alternatives —
+            // the machine pays a branch per alternative at every feed.
+            let mut alts: Vec<Node> = Vec::new();
+            for sub in subs {
+                match lower(sub) {
+                    Node::Union(inner) => {
+                        for a in inner.iter() {
+                            if !alts.contains(a) {
+                                alts.push(a.clone());
+                            }
+                        }
+                    }
+                    other => {
+                        if !alts.contains(&other) {
+                            alts.push(other);
+                        }
+                    }
+                }
+            }
+            if let [only] = alts.as_slice() {
+                only.clone()
+            } else {
+                Node::Union(Arc::new(alts))
+            }
+        }
     }
 }
