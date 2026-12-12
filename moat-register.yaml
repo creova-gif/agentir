@@ -176,6 +176,7 @@ moats:
       - "AGENTS.md Moat Policy section"
       - "benchmarks/RESULTS.md: external-baseline comparison vs xgrammar 0.2.9 — honest parity/negative results published"
       - "benchmarks/results/: 12 committed raw-run JSONs (32k+151k, table+live+walk+greedy, v1+v2 encodings) backing every RESULTS.md number"
+      - ".github/workflows/ci.yml bench job (2026-12-12): corpus validate + 3 workflow replays + 3 real-model traces re-run on ubuntu-latest with sha256-pinned Qwen tokenizer — the cross-machine re-run of record"
     research_dependencies: []
     code_locations: [crates/agentir-cli/src/main.rs (bench), AGENTS.md, benchmarks/]
     ip_implications: none
@@ -184,8 +185,8 @@ moats:
     benchmark_baseline: "xgrammar 0.2.9 via benchmarks/mask_compare.py — committed results + raw JSONs"
     acceptance_threshold: "M3: published comparison with pinned methodology"
     latest_verified_result: "RESULTS.md numbers traceable to benchmarks/results/*.json; re-run script committed (2026-12-10)"
-    remaining_risks: [debug-build numbers must never leak into marketing; single-machine results only]
-    next_milestone: cross-machine re-run + CI-pinned benchmark job
+    remaining_risks: [debug-build numbers must never leak into marketing; single-machine results only — mitigated 2026-12-12: CI bench job is the cross-machine re-run of record]
+    next_milestone: third-party re-run (outside this repo's CI) — GitHub CI bench job landed 2026-12-12
 
   - id: moat-F-network-effects
     category: network_effects

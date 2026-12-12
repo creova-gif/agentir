@@ -20,3 +20,38 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  bench:
+    # CI-pinned benchmark corpus re-run (moat-E): every committed
+    # workflow validates and every committed replay/trace mask-checks
+    # on a clean machine — the cross-machine re-run of record.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p agentir-cli
+      - name: Pinned Qwen2.5 tokenizer (sha256-verified)
+        run: |
+          curl -sL --fail \
+            https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/resolve/main/tokenizer.json \
+            -o /tmp/qwen-tokenizer.json
+          echo "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539  /tmp/qwen-tokenizer.json" | sha256sum -c -
+      - name: Validate workflow corpus
+        run: |
+          for f in benchmarks/workflows/*.awir benchmarks/workflows/traces/*.awir; do
+            ./target/release/agentir awir validate "$f"
+          done
+      - name: Replay-verify committed replays
+        run: |
+          T=/tmp/qwen-tokenizer.json
+          ./target/release/agentir awir run benchmarks/workflows/invoice-audit.awir --tokenizer $T --replay benchmarks/workflows/replays/invoice-audit.json
+          ./target/release/agentir awir run benchmarks/workflows/order-lookup.awir --tokenizer $T --replay benchmarks/workflows/replays/order-lookup.json
+          ./target/release/agentir awir run benchmarks/workflows/kv-handoff.awir --tokenizer $T --replay benchmarks/workflows/replays/kv-handoff.json
+      - name: Replay-verify real-model traces
+        run: |
+          T=/tmp/qwen-tokenizer.json
+          for t in qwen-greedy qwen-adversarial qwen-strict; do
+            ./target/release/agentir awir run benchmarks/workflows/traces/person-card.awir \
+              --tokenizer $T --replay benchmarks/workflows/traces/$t.txt
+          done
