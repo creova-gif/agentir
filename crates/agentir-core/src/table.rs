@@ -216,8 +216,7 @@ pub fn table_to_json(t: &MaskTable) -> Value {
     // `vocab_size` arithmetic.
     let mask_len = pool.first().map(|m| m.len()).unwrap_or(0);
     let concat: Vec<u8> = pool.iter().flatten().copied().collect();
-    let mut enc =
-        flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+    let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
     use std::io::Write as _;
     enc.write_all(&concat).unwrap_or_default();
     let compressed = enc.finish().unwrap_or_default();
@@ -243,11 +242,7 @@ pub fn table_from_json(v: &Value) -> Result<MaskTable, ArtifactError> {
     let bad = |r: &str| ArtifactError::InvalidStructure(format!("mask_table: {r}"));
     let obj = v.as_object().ok_or_else(|| bad("must be an object"))?;
     let encoding = obj.get("encoding").and_then(Value::as_str);
-    let known = [
-        TABLE_ENCODING,
-        TABLE_ENCODING_V2,
-        TABLE_ENCODING_V1,
-    ];
+    let known = [TABLE_ENCODING, TABLE_ENCODING_V2, TABLE_ENCODING_V1];
     if !known.contains(&encoding.unwrap_or_default()) {
         return Err(bad("unknown or missing `encoding`"));
     }

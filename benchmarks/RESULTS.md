@@ -323,3 +323,28 @@ Alternatives measured on the raw pool (720,480 bytes): gzip-9 →
 option, not adopted (extra dep for ~74KB/doc).
 v1/v2 artifacts still load (`fprint-bitmask-v1/-v2` accepted on read;
 v3 always written).
+
+## Real-schema mask table at 151k vocab (2026-12-12)
+
+First table compiled from **real-world schema structure** (not a
+synthetic corpus schema): `$.properties.directories` of the npm
+`package.json` JSON schema — the largest v0-compatible subtree the
+dialect audit found (6 optional string fields).
+
+- `agentir compile` → `inspect`: **6,458 canonical states explored,
+  frontier 0, coverage 100%, budget_exceeded=false** at the
+  Qwen2.5 151,665-token vocab; v3 artifact 286,814 bytes.
+- Session verified live: `feed_text({"bin": "...", "man": "..."})` →
+  mask serves (18,960 u64 words), `finish` OK.
+- **Compile-cost finding:** ~24 min wall-clock on M-series hardware —
+  ≈220 ms/canonical state at 151k vocab (`compute_mask` O(vocab) +
+  per-successor `advance`/`canonical_key`). Cost scales
+  states × vocab: the 6-optional-field object fans out over the
+  `used`-set powerset (2^6 × positions ≈ 6.5k states). Offline-only,
+  amortized: the table is what makes per-step masking <2% of decode —
+  but schema authors on 100k+ vocabs will feel compile time; parallel
+  per-state mask computation (rayon over the BFS frontier) is the
+  honest next lever if compile time matters interactively.
+- Honest scope note: this is a pipeline proof on real schema
+  structure, not full package.json — the dialect (not the vocab) is
+  the ceiling. Coverage audit stands at 14-48% of real schema nodes.
