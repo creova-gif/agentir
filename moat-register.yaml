@@ -235,7 +235,8 @@ moats:
       - "RESULTS.md 2026-12-10: Qwen2.5 151,665-token vocab — same 971 canonical states (vocab-independent quotient), 100% table hits; live fallback p95 ~17ms bounded. Real-trajectory replay (4 tool calls w/ escapes+unicode): 100% hits, 1.5–11us/step engine-only, finish() verified. Transition-closure fuzz test guards quotient soundness (table.rs::tests::quotient_is_transition_closed_on_walks)."
       - "benchmarks/workflows/traces/ (2026-12-11): first real-model trajectory corpus — 3 Qwen2.5-0.5B decode-time traces (baseline/adversarial/strict, exact emitted substrings incl. whitespace) replay-verified 14/24/14 tokens mask-checked; regenerable via decode_time.py --save-trace"
       - "mask-table v3 compression (2026-12-12): dedup pool serialized as one zlib+base64 blob — 718-state 151k-vocab artifact 1,474,258 → 93,982 bytes (15.7x); zlib vs hex measured 18.4x on raw pool bytes; v1/v2 read-compat tests"
-    research_dependencies: [compute_mask residual cost at 128k+ vocabs (bounded ~17ms at 151k); mask serialization/compression for artifact size]
+      - "live decode overhead measured (2026-12-12, decode_time.py per-step timing, Qwen2.5-0.5B 151k): artifact table path 0.4-3.0% of decode (0.5-7ms/step; clean runs 0.4%/0.53ms) vs live-compile path 22.2% (58ms/step, O(vocab) compute_mask every state) — the table is what makes decode-time constraint cheap; mask_words()+frombuffer fast path ~6x cheaper marshalling"
+    research_dependencies: [compute_mask residual cost at 128k+ vocabs — MEASURED 2026-12-12: table path 0.5-7ms/step at 151k, live fallback 58ms/step; mask serialization/compression for artifact size]
     code_locations: ["crates/agentir-core/src/{table,mask,canon,lexer,ir,machine}.rs", "benchmarks/mask_compare.py"]
     ip_implications: decoded-prefix + suffix-trie quotients, Arc-shared decode machine — defensible implementation IP
     commercial_value: inference-cost reduction = pricing headroom

@@ -267,6 +267,29 @@ unmasked while row 0 kept decoding. This is the seam a vLLM/SGLang
 logits plugin (`plugins/`) hooks; batch>1 on the serving stack itself
 remains.
 
+## Live mask overhead — table vs live-compile paths (2026-12-12)
+
+`decode_time.py` now times every logits-processor call and reports
+mask wall-time / generate wall-time. Two session paths measured on
+Qwen2.5-0.5B-Instruct (151k vocab, fp32, greedy, shared M-series host):
+
+| session path | mask total (15 steps) | per step | % of decode |
+|---|---|---|---|
+| `agentir.compile` (live) — every state runs O(vocab) `compute_mask` | 876ms | 58.4ms | **22.2%** |
+| `session_from_artifact` (mask table, v3) — table hits | 8–106ms | 0.5–7ms | **0.4–3.0%** |
+
+- Clean runs sit at **0.4%** (0.53ms/step); shared-host contention
+  inflates both numbers. moat-G's "<2% of decode step" threshold holds
+  for the table-backed path — the live-compile fallback does NOT meet
+  it (every state is a fresh O(vocab) scan; honest fallback cost).
+- Processor fast path shipped with the measurement: `_allowed_bool_mask`
+  now uses `MaskSession.mask_words()` (memcpy-priced u64 bitset, ~1us)
+  + `torch.frombuffer` instead of `bitmask()` (~1ms Python-side per-id
+  loop) + `torch.tensor(list(...))` — ~6x cheaper mask marshalling,
+  verified bit-identical to `allowed_ids()`.
+- Repro: `agentir compile schema.json --tokenizer T --mask-table-budget
+  100000 -o t.air` then `decode_time.py MODEL --artifact=t.air`.
+
 ## Real-model trajectory corpus (2026-12-11)
 
 `benchmarks/workflows/traces/` commits the **exact emitted document

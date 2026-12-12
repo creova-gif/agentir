@@ -32,6 +32,12 @@ comma is now gated on remaining declared fields (`feed` errors, `allowed`
 omits it), so the model emits `}` directly. Post-fix adversarial runs
 complete with `finish: OK` and schema-conforming output.
 
+Session paths: `--artifact=PATH.air` loads a precomputed mask table
+(table hits — the shippable path; measured 0.4-3% of decode, clean
+runs 0.4%). Default `agentir.compile` is a live-compile session: EVERY
+state runs an O(vocab) compute_mask (measured 22% of decode, ~58ms/step
+at 151k) — the fallback path, kept for contrast.
+
 Mitigation knobs shipped with the processor for remaining liveness gaps
 (conformance is guaranteed; termination is not):
     --progress-bias=N  subtract N logits from whitespace-only tokens at
@@ -50,6 +56,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 import types
 
 # transformers 5.27 imports scipy.optimize for detection losses; some envs
@@ -86,6 +93,37 @@ ADVERSARIAL_PROMPT = "Describe a person. JSON:"
 
 # Batch>1 check: same schema, two prompts with distinct correct answers —
 # each row gets an independent MaskSession via AgentIRBatchProcessor.
+class _TimedProc:
+    """Times each logits-processor call → live mask overhead per step.
+
+    moat-G's acceptance threshold (<2% of decode step) is evidenced by
+    microbenchmarks vs xgrammar; this measures it under a real generate:
+    processor wall-time / generate wall-time."""
+
+    def __init__(self, inner):
+        self._inner = inner
+        self.total_s = 0.0
+        self.calls = 0
+
+    def __call__(self, input_ids, scores):
+        t0 = time.perf_counter()
+        out = self._inner(input_ids, scores)
+        self.total_s += time.perf_counter() - t0
+        self.calls += 1
+        return out
+
+
+def _report_overhead(timed: _TimedProc, decode_s: float) -> None:
+    if timed.calls:
+        print(
+            f"mask overhead: {timed.calls} steps, "
+            f"{timed.total_s * 1e3:.1f}ms mask total "
+            f"({timed.total_s / timed.calls * 1e3:.2f}ms/step) vs "
+            f"{decode_s * 1e3:.0f}ms decode — "
+            f"{timed.total_s / decode_s * 100:.1f}% of decode time"
+        )
+
+
 BATCH_PROMPTS = [
     "Output a JSON object with keys name, age, city where city is one of "
     "Paris, Tokyo, NYC. Now output the JSON for: Bob, 41, Paris. JSON:",
@@ -103,10 +141,7 @@ def batch_main(model_dir: str, progress_bias: float, strict: bool) -> None:
     model = AutoModelForCausalLM.from_pretrained(model_dir, dtype=torch.float32)
     model.eval()
 
-    sessions = [
-        agentir.compile(json.dumps(SCHEMA), f"{model_dir}/tokenizer.json")
-        for _ in BATCH_PROMPTS
-    ]
+    sessions = [_session(model_dir) for _ in BATCH_PROMPTS]
     enc = tok(BATCH_PROMPTS, return_tensors="pt", padding=True)
     ids, attn = enc.input_ids, enc.attention_mask
     proc = AgentIRBatchProcessor(
@@ -115,14 +150,18 @@ def batch_main(model_dir: str, progress_bias: float, strict: bool) -> None:
         progress_bias=progress_bias,
         strict_progress=strict,
     )
+    timed = _TimedProc(proc)
     with torch.no_grad():
+        t0 = time.perf_counter()
         out = model.generate(
             ids,
             attention_mask=attn,
-            logits_processor=[proc],
+            logits_processor=[timed],
             max_new_tokens=48,
             do_sample=False,
         )
+        decode_s = time.perf_counter() - t0
+    _report_overhead(timed, decode_s)
     save = next((a for a in sys.argv if a.startswith("--save-trace=")), None)
     for row, (sess, seq) in enumerate(zip(sessions, out)):
         text = tok.decode(seq[ids.shape[1] :])
@@ -144,6 +183,15 @@ def batch_main(model_dir: str, progress_bias: float, strict: bool) -> None:
     print("batch>1: all rows conforming, independent sessions")
 
 
+def _session(model_dir: str):
+    """`--artifact=PATH.air` → table-backed session; else live compile."""
+    flag = next((a for a in sys.argv if a.startswith("--artifact=")), None)
+    if flag:
+        path = flag.split("=", 1)[1]
+        return agentir.session_from_artifact(path, f"{model_dir}/tokenizer.json")
+    return agentir.compile(json.dumps(SCHEMA), f"{model_dir}/tokenizer.json")
+
+
 def main() -> None:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     model_dir = args[0] if args else "Qwen/Qwen2.5-0.5B-Instruct"
@@ -159,7 +207,7 @@ def main() -> None:
     model = AutoModelForCausalLM.from_pretrained(model_dir, dtype=torch.float32)
     model.eval()
 
-    session = agentir.compile(json.dumps(SCHEMA), f"{model_dir}/tokenizer.json")
+    session = _session(model_dir)
     assert session.vocab_size() <= model.config.vocab_size, "vocab mismatch"
 
     ids = tok(prompt, return_tensors="pt").input_ids
@@ -169,10 +217,14 @@ def main() -> None:
         progress_bias=progress_bias,
         strict_progress=strict,
     )
+    timed = _TimedProc(proc)
     with torch.no_grad():
+        t0 = time.perf_counter()
         out = model.generate(
-            ids, logits_processor=[proc], max_new_tokens=64, do_sample=False
+            ids, logits_processor=[timed], max_new_tokens=64, do_sample=False
         )
+        decode_s = time.perf_counter() - t0
+    _report_overhead(timed, decode_s)
     text = tok.decode(out[0][ids.shape[1] :])
     print("OUTPUT:", repr(text))
     session.finish()  # raises IncompleteOutputError if cut mid-lexeme
