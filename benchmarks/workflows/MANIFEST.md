@@ -27,6 +27,32 @@ same agentir build.
 
 Replays in `replays/` are compact JSON — see the fidelity note below.
 
+## `traces/` — real-model decode trajectories
+
+`traces/` holds trajectories emitted by a **real model under live
+decode-time constraint** (`benchmarks/decode_time.py --save-trace`),
+not synthetic replays. Each `.txt` is the exact emitted document
+substring — whitespace preserved — that `awir run --replay` re-encodes
+and mask-checks token by token.
+
+| trace | mode | tokens mask-checked |
+|---|---|---|
+| `qwen-greedy.txt` | baseline prompt + schema hint | 14 |
+| `qwen-adversarial.txt` | `--adversarial` (no schema in prompt) | 24 — incl. `\n`/indent whitespace |
+| `qwen-strict.txt` | `--strict` (vacuous-whitespace masked) | 14 |
+
+- Provenance: Qwen2.5-0.5B-Instruct, greedy, float32, M-series CPU,
+  2026-12-11 (`decode_time.py` docstring pins env).
+- Companion doc `person-card.awir`: `agentir awir import
+  /tmp/person-schema.json --from json-schema --tokenizer
+  qwen-tokenizer.json` (schema mirrors `decode_time.py:SCHEMA`).
+- The adversarial trace is pretty-printed JSON — its `\n`+indent
+  tokens decode to real whitespace and feed/replay cleanly, marking the
+  boundary of the `▁`-decode limitation below (Qwen never emits a
+  lone-decode-empty whitespace marker here).
+- Regenerate: `python3 benchmarks/decode_time.py <model_dir>
+  [--adversarial|--strict] --save-trace=benchmarks/workflows/traces/<name>.txt`.
+
 ## Verification commands
 
 ```bash

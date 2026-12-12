@@ -230,6 +230,7 @@ moats:
     evidence:
       - "benchmarks/RESULTS.md (2026-12-10): decoded-prefix quotient closed the escape-state coverage gap — table 231→971 states, 100% hit rate on BOTH policies. walk: 28.8us vs xgrammar 31.9us (0.90x); greedy: 39.4us vs 36.5us (1.08x); zero live computes in 4,096 steps. compute_mask fallback bounded via Arc-shared IR + borrow-based admissibility + rayon scan."
       - "RESULTS.md 2026-12-10: Qwen2.5 151,665-token vocab — same 971 canonical states (vocab-independent quotient), 100% table hits; live fallback p95 ~17ms bounded. Real-trajectory replay (4 tool calls w/ escapes+unicode): 100% hits, 1.5–11us/step engine-only, finish() verified. Transition-closure fuzz test guards quotient soundness (table.rs::tests::quotient_is_transition_closed_on_walks)."
+      - "benchmarks/workflows/traces/ (2026-12-11): first real-model trajectory corpus — 3 Qwen2.5-0.5B decode-time traces (baseline/adversarial/strict, exact emitted substrings incl. whitespace) replay-verified 14/24/14 tokens mask-checked; regenerable via decode_time.py --save-trace"
     research_dependencies: [compute_mask residual cost at 128k+ vocabs (bounded ~17ms at 151k); mask serialization/compression for artifact size]
     code_locations: ["crates/agentir-core/src/{table,mask,canon,lexer,ir,machine}.rs", "benchmarks/mask_compare.py"]
     ip_implications: decoded-prefix + suffix-trie quotients, Arc-shared decode machine — defensible implementation IP
@@ -239,4 +240,4 @@ moats:
     acceptance_threshold: "M3: mask overhead <2% of decode step at 128k vocab AND no >10x tail vs baseline on covered states"
     latest_verified_result: "parity-to-advantage vs xgrammar on both adversarial and realistic trajectories (0.90–1.08x mean, 100% table hits at 32k AND 151k vocab, real-trajectory replay 100%); RESULTS.md 2026-12-10"
     remaining_risks: [table memory may explode for large grammars (ObjCtx 2^n subsets), artifact size scales with vocab (37MB at 151k — compression needed), xgrammar baseline noisy on shared hardware]
-    next_milestone: mask compression/delta encoding for artifact size; 128k+ real-schema tables; real-model trajectory corpus (provider-captured)
+    next_milestone: mask compression/delta encoding for artifact size; 128k+ real-schema tables; provider-captured trajectories (vLLM/Ollama serving path)

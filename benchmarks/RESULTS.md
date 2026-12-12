@@ -266,3 +266,19 @@ each row's mask independent — row 1 completed early and flushed EOS
 unmasked while row 0 kept decoding. This is the seam a vLLM/SGLang
 logits plugin (`plugins/`) hooks; batch>1 on the serving stack itself
 remains.
+
+## Real-model trajectory corpus (2026-12-11)
+
+`benchmarks/workflows/traces/` commits the **exact emitted document
+substring** of each decode above (`decode_time.py --save-trace`) as a
+replay fixture — real-model trajectories, not synthetic replays:
+
+| trace | mode | tokens mask-checked |
+|---|---|---|
+| `qwen-greedy.txt` | baseline | 14 |
+| `qwen-adversarial.txt` | `--adversarial` | 24 (pretty-printed `\n`/indent whitespace incl.) |
+| `qwen-strict.txt` | `--strict` | 14 |
+
+Each replays clean through `agentir awir run benchmarks/workflows/
+traces/person-card.awir --tokenizer <qwen> --replay <trace>`.
+MANIFEST.md records provenance and regeneration.

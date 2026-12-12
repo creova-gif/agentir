@@ -38,6 +38,9 @@ Mitigation knobs shipped with the processor for remaining liveness gaps
                        clean (between-lexeme) states, pre-mask
     --strict           mask vacuous whitespace-only tokens at clean
                        states entirely (every token must progress)
+    --save-trace=PATH  write the exact emitted document substring to
+                       PATH (batch: PATH-row{i}.txt) — replay-verify
+                       with `agentir awir run --replay`
 Both rely on `MaskSession.vacuous_ids()` (agentir-py). Note the mask
 releases once `is_complete()` — post-document tokens (EOS, a second
 document) are outside its scope by design.
@@ -120,14 +123,22 @@ def batch_main(model_dir: str, progress_bias: float, strict: bool) -> None:
             max_new_tokens=48,
             do_sample=False,
         )
+    save = next((a for a in sys.argv if a.startswith("--save-trace=")), None)
     for row, (sess, seq) in enumerate(zip(sessions, out)):
         text = tok.decode(seq[ids.shape[1] :])
         print(f"ROW {row} OUTPUT:", repr(text))
         sess.finish()
-        parsed, _ = json.JSONDecoder().raw_decode(
-            text.split("<|endoftext|>")[0].strip()
-        )
+        raw = text.split("<|endoftext|>")[0]
+        parsed, end = json.JSONDecoder().raw_decode(raw.lstrip())
+        lead = len(raw) - len(raw.lstrip())
         print(f"ROW {row} finish: OK — parsed {parsed}")
+        if save:
+            path = save.split("=", 1)[1]
+            stem, dot, ext = path.rpartition(".")
+            out_p = f"{stem}-row{row}.{ext}" if dot else f"{path}-row{row}"
+            with open(out_p, "w") as f:
+                f.write(raw[: lead + end])
+            print(f"ROW {row} trace saved: {out_p}")
         assert set(parsed) >= {"name", "age", "city"}
         assert parsed["city"] in {"Paris", "Tokyo", "NYC"}
     print("batch>1: all rows conforming, independent sessions")
@@ -166,14 +177,23 @@ def main() -> None:
     print("OUTPUT:", repr(text))
     session.finish()  # raises IncompleteOutputError if cut mid-lexeme
     print("finish: OK")
-    doc = text.split("<|endoftext|>")[0].strip()
     # the model may keep generating after the document closes (mask
     # releases at complete) — parse just the first JSON document
-    parsed, _ = json.JSONDecoder().raw_decode(doc)
+    raw = text.split("<|endoftext|>")[0]
+    parsed, end = json.JSONDecoder().raw_decode(raw.lstrip())
+    lead = len(raw) - len(raw.lstrip())
+    emitted_doc = raw[: lead + end]  # exact emitted substring, ws intact
     print("valid JSON:", parsed)
     assert set(parsed) >= {"name", "age", "city"}
     assert parsed["city"] in {"Paris", "Tokyo", "NYC"}
     print("schema-conforming: OK")
+
+    save = next((a for a in sys.argv if a.startswith("--save-trace=")), None)
+    if save:
+        path = save.split("=", 1)[1]
+        with open(path, "w") as f:
+            f.write(emitted_doc)
+        print(f"trace saved: {path} ({len(emitted_doc)} chars) — replay-verify with `agentir awir run --replay`")
 
 
 if __name__ == "__main__":
