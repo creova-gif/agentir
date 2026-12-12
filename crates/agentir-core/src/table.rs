@@ -147,15 +147,24 @@ pub fn table_index(table: &MaskTable) -> HashMap<u64, Arc<Mask>> {
 // v2: `masks:["hex",...]` (deduplicated pool) + `entries:[{"fp,"m":idx}]`
 //     — masks repeat heavily across canonical states (measured 971
 //     entries → 38 unique), so dedup cuts the section ~20x on large
-//     vocabularies. v1 is still accepted on load for old artifacts.
+//     vocabularies.
+// v3: `masks_b64` — the deduplicated pool as ONE zlib-compressed,
+//     base64 blob (`mask_len` bytes per mask, `count` masks). Bitmasks
+//     compress ~18x (measured 1,440,960 hex chars → 105,469 zlib bytes
+//     on a 151k-vocab table), so the section shrinks ~13x over v2.
+//     v1/v2 artifacts still load.
 // Coverage fields are serialized so a partial table stays honestly
 // labeled inside the artifact (moat policy: no fabricated completeness).
 
 /// Encoding tag written into `mask_table.encoding`.
-pub const TABLE_ENCODING: &str = "fprint-bitmask-v2";
+pub const TABLE_ENCODING: &str = "fprint-bitmask-v3";
+/// v2 tag — accepted on load, never written.
+const TABLE_ENCODING_V2: &str = "fprint-bitmask-v2";
 /// v1 tag — accepted on load, never written.
 const TABLE_ENCODING_V1: &str = "fprint-bitmask-v1";
 
+/// Test-only: v1 fixtures still serialize masks as hex strings.
+#[cfg(test)]
 fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut s = String::with_capacity(bytes.len() * 2);
@@ -187,20 +196,32 @@ fn hex_decode(s: &str) -> Option<Vec<u8>> {
 
 /// Serialize a mask table to its `.air` `mask_table` JSON value.
 pub fn table_to_json(t: &MaskTable) -> Value {
-    let mut pool: HashMap<String, usize> = HashMap::new();
-    let mut masks_hex: Vec<String> = Vec::new();
+    // Dedup identical masks into a shared pool.
+    let mut pool_idx: HashMap<Vec<u8>, usize> = HashMap::new();
+    let mut pool: Vec<Vec<u8>> = Vec::new();
     let entries: Vec<Value> = t
         .entries
         .iter()
         .map(|e| {
-            let hex = hex_encode(&e.mask.as_bytes());
-            let idx = *pool.entry(hex.clone()).or_insert_with(|| {
-                masks_hex.push(hex);
-                masks_hex.len() - 1
+            let bytes = e.mask.as_bytes().to_vec();
+            let idx = *pool_idx.entry(bytes.clone()).or_insert_with(|| {
+                pool.push(bytes);
+                pool.len() - 1
             });
             json!({"fp": e.key, "m": idx})
         })
         .collect();
+    // One compressed blob for the whole pool — zlib over concatenated
+    // bitvectors. `mask_len` lets the reader chunk without trusting
+    // `vocab_size` arithmetic.
+    let mask_len = pool.first().map(|m| m.len()).unwrap_or(0);
+    let concat: Vec<u8> = pool.iter().flatten().copied().collect();
+    let mut enc =
+        flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+    use std::io::Write as _;
+    enc.write_all(&concat).unwrap_or_default();
+    let compressed = enc.finish().unwrap_or_default();
+    use base64::Engine as _;
     json!({
         "encoding": TABLE_ENCODING,
         "vocab_size": t.vocab_size,
@@ -208,7 +229,10 @@ pub fn table_to_json(t: &MaskTable) -> Value {
         "frontier": t.frontier,
         "skipped_exact": t.skipped_exact,
         "budget_exceeded": t.budget_exceeded,
-        "masks": masks_hex,
+        "codec": "zlib",
+        "mask_len": mask_len,
+        "count": pool.len(),
+        "masks_b64": base64::engine::general_purpose::STANDARD.encode(compressed),
         "entries": entries,
     })
 }
@@ -219,15 +243,56 @@ pub fn table_from_json(v: &Value) -> Result<MaskTable, ArtifactError> {
     let bad = |r: &str| ArtifactError::InvalidStructure(format!("mask_table: {r}"));
     let obj = v.as_object().ok_or_else(|| bad("must be an object"))?;
     let encoding = obj.get("encoding").and_then(Value::as_str);
-    if encoding != Some(TABLE_ENCODING) && encoding != Some(TABLE_ENCODING_V1) {
+    let known = [
+        TABLE_ENCODING,
+        TABLE_ENCODING_V2,
+        TABLE_ENCODING_V1,
+    ];
+    if !known.contains(&encoding.unwrap_or_default()) {
         return Err(bad("unknown or missing `encoding`"));
     }
-    let v2 = encoding == Some(TABLE_ENCODING);
+    let v3 = encoding == Some(TABLE_ENCODING);
+    let v2 = encoding == Some(TABLE_ENCODING_V2);
     let vocab_size = obj
         .get("vocab_size")
         .and_then(Value::as_u64)
         .ok_or_else(|| bad("missing `vocab_size`"))? as usize;
-    let pool: Vec<Mask> = if v2 {
+    let pool: Vec<Mask> = if v3 {
+        let codec = obj.get("codec").and_then(Value::as_str);
+        if codec != Some("zlib") {
+            return Err(bad("unknown or missing `codec`"));
+        }
+        let mask_len = obj
+            .get("mask_len")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| bad("missing `mask_len`"))? as usize;
+        let count = obj
+            .get("count")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| bad("missing `count`"))? as usize;
+        let b64 = obj
+            .get("masks_b64")
+            .and_then(Value::as_str)
+            .ok_or_else(|| bad("missing `masks_b64`"))?;
+        use base64::Engine as _;
+        let compressed = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|_| bad("`masks_b64` not base64"))?;
+        let mut raw = Vec::new();
+        use std::io::Read as _;
+        flate2::read::ZlibDecoder::new(&compressed[..])
+            .read_to_end(&mut raw)
+            .map_err(|_| bad("`masks_b64` zlib stream corrupt"))?;
+        if mask_len == 0 || raw.len() != mask_len * count {
+            return Err(bad("`masks_b64` decompressed length != mask_len*count"));
+        }
+        raw.chunks(mask_len)
+            .map(|bytes| {
+                Mask::from_bytes(bytes, vocab_size)
+                    .ok_or_else(|| bad("`masks_b64` mask length != vocab_size"))
+            })
+            .collect::<Result<_, _>>()?
+    } else if v2 {
         obj.get("masks")
             .and_then(Value::as_array)
             .ok_or_else(|| bad("missing `masks` pool"))?
@@ -258,7 +323,7 @@ pub fn table_from_json(v: &Value) -> Result<MaskTable, ArtifactError> {
             .get("fp")
             .and_then(Value::as_u64)
             .ok_or_else(|| bad("entry missing `fp`"))?;
-        let mask = if v2 {
+        let mask = if v2 || v3 {
             let idx = eo
                 .get("m")
                 .and_then(Value::as_u64)
@@ -365,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn v2_json_round_trip_preserves_masks() {
+    fn v3_json_round_trip_preserves_masks() {
         let n = schema_node(
             r#"{"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"string"}},"required":["a","b"]}"#,
         );
@@ -374,7 +439,7 @@ mod tests {
         assert_eq!(v["encoding"], TABLE_ENCODING);
         // Dedup actually engages on this table: repeated structural
         // masks must pool to fewer entries than `entries`.
-        let pool_len = v["masks"].as_array().unwrap().len();
+        let pool_len = v["count"].as_u64().unwrap() as usize;
         assert!(
             pool_len <= t.entries.len(),
             "pool {pool_len} larger than entries {}",

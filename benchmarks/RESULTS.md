@@ -282,3 +282,21 @@ replay fixture — real-model trajectories, not synthetic replays:
 Each replays clean through `agentir awir run benchmarks/workflows/
 traces/person-card.awir --tokenizer <qwen> --replay <trace>`.
 MANIFEST.md records provenance and regeneration.
+
+## Mask-table compression — v3 wire format (2026-12-12)
+
+`fprint-bitmask-v3` serializes the deduplicated mask pool as one
+zlib-compressed, base64 blob (`codec`, `mask_len`, `count`,
+`masks_b64`). Measured on the Qwen2.5 (151,665-token) table:
+
+| format | artifact bytes | vs v2 |
+|---|---|---|
+| naive bitvector pool | 36,914,000 est. | — |
+| v2 (hex, deduped) | 1,474,258 | 1x |
+| **v3 (zlib+base64)** | **93,982** | **15.7x smaller** |
+
+Alternatives measured on the raw pool (720,480 bytes): gzip-9 →
+78,595 (9.2x); xz/lzma → 20,372 (35x) — recorded as a future codec
+option, not adopted (extra dep for ~74KB/doc).
+v1/v2 artifacts still load (`fprint-bitmask-v1/-v2` accepted on read;
+v3 always written).
