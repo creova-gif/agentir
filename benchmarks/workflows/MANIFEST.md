@@ -21,7 +21,7 @@ same agentir build.
 | doc | nodes | exercises | verified |
 |---|---|---|---|
 | `invoice-audit.awir` | llm_step → tool_call → terminate | nested object + array-of-object + enum + integer schema | `awir validate` + replay (63 tokens, mask-checked) |
-| `kv-handoff.awir` | 2×llm_step → tool_call → terminate | shared `kv_prefix` across steps (PrefixCache hit path) | `awir validate`; prefix-hit path covered by `awexec` unit tests |
+| `kv-handoff.awir` | 2×llm_step → tool_call → terminate | shared `kv_prefix` across steps (PrefixCache hit path) | `awir validate` + multi-step replay (12+5 tokens, mask-checked; prefix miss→hit verified live) |
 | `order-lookup.awir` | llm_step → tool_call → terminate | enum + integer fields; single-step replay conformance | `awir validate` + replay (20 tokens, mask-checked) |
 | `../examples/support-triage.awir` | llm_step → tool_call → terminate | reference workflow (kept in examples) | `awir validate` + `--replay` e2e |
 

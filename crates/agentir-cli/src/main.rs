@@ -813,23 +813,36 @@ impl agentir_core::ToolRunner for EchoTools {
 /// id against the live allowed-mask. This is a conformance check — it
 /// proves the artifact admits exactly the intended document — not a
 /// generative model.
+/// Multi-step replay: one token queue per `llm_step` (execution
+/// order). `begin_step` advances the active queue; a workflow with more
+/// steps than provided queues reuses the last queue (documented for
+/// homogeneous repeat loops).
 struct ReplayGen {
-    ids: Vec<u32>,
-    pos: usize,
+    queues: Vec<std::collections::VecDeque<u32>>,
+    step: usize,
+    tok_pos: usize,
 }
 impl agentir_core::Generator for ReplayGen {
+    fn begin_step(
+        &mut self,
+        _prompt: &str,
+        _schema: &serde_json::Value,
+    ) -> Result<(), agentir_core::AwError> {
+        self.step += 1;
+        Ok(())
+    }
     fn pick(&mut self, allowed: &[u32]) -> Result<Option<u32>, agentir_core::AwError> {
-        if self.pos >= self.ids.len() {
+        let qi = (self.step.max(1) - 1).min(self.queues.len().saturating_sub(1));
+        let Some(id) = self.queues.get_mut(qi).and_then(|q| q.pop_front()) else {
             return Ok(None);
-        }
-        let id = self.ids[self.pos];
+        };
         if !allowed.contains(&id) {
             return Err(agentir_core::AwError::Masked {
                 token: id,
-                step: self.pos,
+                step: self.tok_pos,
             });
         }
-        self.pos += 1;
+        self.tok_pos += 1;
         Ok(Some(id))
     }
 }
@@ -1074,28 +1087,58 @@ fn awir_run(
                 eprintln!("agentir awir run: replay file produced no documents");
                 std::process::exit(2);
             }
-            // v0: replay covers a single llm_step (multi-step replay needs
-            // per-step id queues — Phase 2b).
+            // Multi-step replay: docs[i] feeds llm_step i (execution
+            // order); fewer docs than steps reuses the last doc.
             let llm_steps = doc
                 .nodes
                 .iter()
                 .filter(|n| matches!(n.kind, agentir_core::AwNodeKind::LlmStep { .. }))
                 .count();
-            if llm_steps != 1 {
+            if docs.len() > llm_steps {
                 eprintln!(
-                    "agentir awir run: --replay supports workflows with exactly 1 llm_step (found {llm_steps}); multi-step replay lands in Phase 2b"
+                    "agentir awir run: replay has {} documents but the workflow has {llm_steps} llm_step(s)",
+                    docs.len()
                 );
                 std::process::exit(2);
             }
-            let ids = vocab.encode(&docs[0]).unwrap_or_else(|e| {
-                eprintln!("agentir awir run: replay encode failed: {e}");
-                std::process::exit(2);
-            });
+            if docs.len() != llm_steps {
+                eprintln!(
+                    "agentir awir run: note — {} replay doc(s) for {llm_steps} llm_step(s); last doc repeats",
+                    docs.len()
+                );
+            }
+            let mut queues: Vec<std::collections::VecDeque<u32>> = docs
+                .iter()
+                .enumerate()
+                .map(|(i, d)| {
+                    vocab
+                        .encode(d)
+                        .unwrap_or_else(|e| {
+                            eprintln!("agentir awir run: replay encode failed (doc {i}): {e}");
+                            std::process::exit(2);
+                        })
+                        .into()
+                })
+                .collect();
+            // Fewer docs than steps: each remaining step gets its own
+            // copy of the last doc's tokens (queues drain on use).
+            while queues.len() < llm_steps {
+                if let Some(last) = queues.last() {
+                    queues.push(last.clone());
+                } else {
+                    break;
+                }
+            }
             eprintln!(
-                "agentir awir run: replay mode — {} tokens for llm_step, mask-checked",
-                ids.len()
+                "agentir awir run: replay mode — {} doc(s), {} tokens mask-checked",
+                queues.len(),
+                queues.iter().map(|q| q.len()).sum::<usize>()
             );
-            Box::new(ReplayGen { ids, pos: 0 })
+            Box::new(ReplayGen {
+                queues,
+                step: 0,
+                tok_pos: 0,
+            })
         }
         None => match provider.model {
             Some(model) => {
