@@ -5,11 +5,20 @@ Every node in three real schemas classified against the v0 whitelist
 (committed; re-runnable). Schemas fetched from schemastore.org — provenance
 URLs below; not committed (upstream licensing).
 
-| schema | schema nodes | v0-compatible | top blockers (nodes) |
-|---|---|---|---|
-| `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 330 | **44.5%** | `$ref` 90, `oneOf` 19, `additionalProperties` 13, `boolean` 13, `type:[multi]` 8, `pattern` 6, `patternProperties` 6 |
-| `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 483 | **19.5%** | `$comment` 150, `$ref` 84, `enum+type` 29, `type:null` 26, `default` 26, `boolean` 13, `number` 12 |
-| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 587 | **11.9%** | `type:null` 167, `boolean` 110, `default` 101, `markdownDescription` 47, `anyOf` 29, `pattern` 21 |
+| schema | schema nodes | v0 (baseline) | v0 + relax (2026-12-12) | top remaining blockers |
+|---|---|---|---|---|
+| `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 330 | 44.5% | **48.2%** | `$ref` 91, `oneOf` 19, `additionalProperties` 13, `boolean` 13 |
+| `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 483 | 19.5% | **35.2%** | `$ref` 84, `type:null` 26, `boolean` 13, `number` 12 |
+| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 587 | 11.9% | **13.8%** | `type:null` 167, `boolean` 110, `anyOf` 29, `pattern` 21 |
+
+The "v0 + relax" column measures the parser relaxations shipped the same
+day as this audit: ignorable-annotation whitelist (`default`, `$comment`,
+`format`, `markdownDescription`, `deprecated`, `readOnly`, `writeOnly`,
+`examples`, `doNotSuggest`, `allowComments`, `$id`, `$schema`, plus any
+`x-*` vendor key) and `enum`+`type` coexistence when every member's kind
+matches the declared type — both in `schema.rs`. github-workflow nearly
+doubled on annotations alone; tsconfig barely moves because its blockers
+are `type:null`/`boolean` — real grammar work, not parser surface.
 
 Each node reports its first blocker only — sub-schema blockers under a
 blocked parent still count independently (the audit walks into them).
@@ -31,11 +40,12 @@ Cross-schema node counts (first-blocker attribution):
 | `type:number` | **14** | leaf literal (float lexeme) |
 | `additionalProperties: <schema>` | **21** | map-of construct |
 
-1. **Ignore annotations** — biggest single coverage win (~330 nodes),
-   zero grammar cost: whitelist-and-ignore like `description`/`title`.
+1. ~~Ignore annotations~~ **SHIPPED 2026-12-12** — whitelist covers the
+   annotation families measured here plus `x-*` vendor keys.
 2. **Nullable + boolean + number leaves** — ~340 nodes combined —
    small leaf-literal FSM additions plus a nullable combinator.
-3. **`enum` + `type` coexistence** — pure parser relax.
+3. ~~`enum` + `type` coexistence~~ **SHIPPED 2026-12-12** — member-kind
+   check against the declared type, then parse as plain `enum`.
 4. **`$ref` is NOT a preprocessing problem** — naive inlining exploded
    package.json 330 → 1.1M nodes (exports/fallback types are recursive;
    github-workflow 483 → 404k). Real schemas have grammar cycles; v1

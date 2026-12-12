@@ -22,7 +22,12 @@ import sys
 from collections import Counter
 
 WHITELIST = {"type", "enum", "properties", "required", "items",
-             "additionalProperties", "description", "title"}
+             "additionalProperties", "description", "title",
+             # ignorable annotations (whitelist, dropped at compile)
+             "default", "$comment", "$id", "$schema", "examples",
+             "deprecated", "format", "readOnly", "writeOnly",
+             "markdownDescription", "markdownEnumDescriptions",
+             "doNotSuggest", "allowComments"}
 SCHEMA_KEYS = WHITELIST | {
     "$ref", "$defs", "definitions", "anyOf", "oneOf", "allOf", "not",
     "pattern", "minLength", "maxLength", "minimum", "maximum", "multipleOf",
@@ -36,6 +41,7 @@ def first_blocker(node: dict, depth: int) -> str | None:
     if depth > 8:
         return "depth>8"
     extra = set(node) - SCHEMA_KEYS
+    extra -= {k for k in extra if k.startswith("x-")}
     if extra:
         return f"unknown:{sorted(extra)[0]}"
     if "$ref" in node:
@@ -50,16 +56,21 @@ def first_blocker(node: dict, depth: int) -> str | None:
     ty = node.get("type")
     if isinstance(ty, list):
         return "type:[multi]"
+    if ty is not None and not isinstance(ty, str):
+        return "type:nonstandard"
     if ty is not None and ty not in SUPPORTED_TYPES:
         return f"type:{ty}"
     if "enum" in node:
-        if ty is not None:
-            return "enum+type"
         if not node["enum"]:
             return "enum:empty"
+        kinds = set()
         for v in node["enum"]:
             if not isinstance(v, (str, int)) or isinstance(v, bool):
                 return f"enum:{type(v).__name__}"
+            kinds.add("string" if isinstance(v, str) else "integer")
+        # type may co-declare when every member's kind matches
+        if ty is not None and kinds != {ty}:
+            return "enum+type-mismatch"
     if "required" in node and not isinstance(node["required"], list):
         return "required:non-array"
     ap = node.get("additionalProperties", False)

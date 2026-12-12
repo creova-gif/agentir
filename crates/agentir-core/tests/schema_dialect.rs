@@ -153,11 +153,28 @@ fn enum_rejects_empty_bool_float_object_members() {
 }
 
 #[test]
-fn enum_cannot_mix_with_type() {
+fn enum_may_codeclare_matching_type() {
+    // {"type":"string","enum":[...]} — the type is redundant, allowed
+    // when every member's kind agrees (real schemas write this).
+    compile_ok(r#"{"type":"string","enum":["a","b"]}"#);
+    compile_ok(r#"{"type":"integer","enum":[1,2]}"#);
+    // kind mismatch still rejects honestly
     assert!(matches!(
-        err(r#"{"type":"string","enum":["a"]}"#),
+        err(r#"{"type":"string","enum":[1]}"#),
         SchemaError::InvalidEnum { .. }
     ));
+    // structural combos remain rejected
+    assert!(matches!(
+        err(r#"{"type":"object","enum":["a"],"properties":{"a":{"type":"string"}}}"#),
+        SchemaError::InvalidEnum { .. }
+    ));
+}
+
+#[test]
+fn ignorable_annotations_accepted() {
+    compile_ok(
+        r#"{"type":"string","default":"x","$comment":"note","format":"f","x-vendor":1,"markdownDescription":"m","deprecated":true}"#,
+    );
 }
 
 #[test]

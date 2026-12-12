@@ -8,6 +8,12 @@
 //!   items           — single subschema (tuple form unsupported)
 //!   additionalProperties — absent or `false` only
 //!   description, title — annotations, ignored by compilation
+//!   `enum` may co-declare `type` when every member's JSON kind matches
+//!   ({"type":"string","enum":[...]} — the `type` is redundant, not a
+//!   constraint). Ignorable annotations (default, $comment, format, etc,
+//!   and any `x-` vendor key) are whitelisted and dropped — they carry no
+//!   mask-relevant constraint. See benchmarks/DIALECT_AUDIT.md for the
+//!   real-schema frequencies that motivate this.
 //!
 //! Explicitly unsupported in v0: $ref/$defs, anyOf/oneOf/allOf/not,
 //! pattern/minLength/maxLength/minimum/maximum/multipleOf, boolean/null/
@@ -22,7 +28,9 @@ use crate::error::SchemaError;
 
 pub const MAX_DEPTH: usize = 8;
 
-/// Keywords recognized by the v0 dialect.
+/// Keywords recognized by the v0 dialect — constraint-bearing terms plus
+/// ignorable annotations (non-validating metadata real schemas carry:
+/// defaults, comments, formats, editor hints, vendor docs).
 pub const ALLOWED_KEYWORDS: &[&str] = &[
     "type",
     "enum",
@@ -32,7 +40,25 @@ pub const ALLOWED_KEYWORDS: &[&str] = &[
     "additionalProperties",
     "description",
     "title",
+    "default",
+    "$comment",
+    "$id",
+    "$schema",
+    "examples",
+    "deprecated",
+    "format",
+    "readOnly",
+    "writeOnly",
+    "markdownDescription",
+    "markdownEnumDescriptions",
+    "doNotSuggest",
+    "allowComments",
 ];
+
+/// `x-*` vendor extension keys are always ignorable annotations.
+fn ignorable_key(key: &str) -> bool {
+    ALLOWED_KEYWORDS.contains(&key) || key.starts_with("x-")
+}
 
 /// A validated subschema in the supported fragment.
 #[derive(Debug, Clone, PartialEq)]
@@ -103,7 +129,7 @@ fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Schema, SchemaE
     }
 
     for key in obj.keys() {
-        if !ALLOWED_KEYWORDS.contains(&key.as_str()) {
+        if !ignorable_key(key) {
             return Err(SchemaError::UnsupportedKeyword {
                 keyword: key.clone(),
                 path: child_path(path, key),
@@ -111,15 +137,36 @@ fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Schema, SchemaE
         }
     }
 
-    // `enum` and `type` are mutually exclusive schema forms in v0.
+    // `enum` may co-declare `type` when redundant — every member's JSON
+    // kind must agree with the declared type (real schemas write
+    // {"type":"string","enum":[...]} routinely). `properties`/`items`
+    // remain mutually exclusive.
     if obj.contains_key("enum") {
-        if obj.contains_key("type") || obj.contains_key("properties") || obj.contains_key("items") {
+        if obj.contains_key("properties") || obj.contains_key("items") {
             return Err(SchemaError::InvalidEnum {
                 path: path.to_string(),
-                reason: "enum cannot be combined with type/properties/items in v0".into(),
+                reason: "enum cannot be combined with properties/items in v0".into(),
             });
         }
-        return parse_enum(obj.get("enum").unwrap(), path);
+        let schema = parse_enum(obj.get("enum").unwrap(), path)?;
+        if let Some(ty) = obj.get("type").and_then(Value::as_str) {
+            let Schema::Enum(members) = &schema else {
+                unreachable!()
+            };
+            let ok = members.iter().all(|m| {
+                matches!(
+                    (ty, m),
+                    ("string", EnumValue::Str(_)) | ("integer", EnumValue::Int(_))
+                )
+            });
+            if !ok {
+                return Err(SchemaError::InvalidEnum {
+                    path: path.to_string(),
+                    reason: format!("enum members do not match declared type {ty}"),
+                });
+            }
+        }
+        return Ok(schema);
     }
 
     let ty =
