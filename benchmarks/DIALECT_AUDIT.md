@@ -5,11 +5,11 @@ Every node in three real schemas classified against the v0 whitelist
 (committed; re-runnable). Schemas fetched from schemastore.org — provenance
 URLs below; not committed (upstream licensing).
 
-| schema | schema nodes | v0 (baseline) | v0 + relax | v0 + unions (2026-12-12) | top remaining blockers |
-|---|---|---|---|---|---|
-| `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 330 | 44.5% | 48.2% | **54.5%** | `$ref` 91, `boolean` 14, `additionalProperties` 13, `patternProperties` 7 |
-| `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 483 | 19.5% | 35.2% | **44.7%** | `$ref` 146, `type:null` 26, `minItems` 19, `boolean` 17 |
-| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 587 | 11.9% | 13.8% | **42.9%** | `type:null` 167, `boolean` 110, `pattern` 21, `uniqueItems` 15 |
+| schema | schema nodes | v0 (baseline) | v0 + relax | v0 + unions | v0 + literal leaves (2026-12-12) | top remaining blockers |
+|---|---|---|---|---|---|---|
+| `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 332 | 44.5% | 48.2% | 54.5% | **58.4%** | `$ref` 91, `additionalProperties` 13, `patternProperties` 7, `pattern` 6 |
+| `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 483 | 19.5% | 35.2% | 44.7% | **56.1%** | `$ref` 146, `minItems` 19, `not` 9, `pattern` 5 |
+| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 587 | 11.9% | 13.8% | 42.9% | **90.5%** | `pattern` 21, `uniqueItems` 15, `$ref` 14, `additionalProperties` 3 |
 
 The "v0 + relax" column measures the parser relaxations shipped the same
 day as this audit: ignorable-annotation whitelist (`default`, `$comment`,
@@ -22,9 +22,15 @@ The "v0 + unions" column adds `oneOf`/`anyOf` and `type:[scalar-kinds]`
 union support (nondeterministic `Expect::Union` branch simulation in the
 decode machine). tsconfig tripled — its option schemas are dense with
 `oneOf` containers. `oneOf` is treated as `anyOf` (exclusivity cannot be
-masked; a conformant superset). Union combos with enum/properties/items,
-and type-arrays containing null/boolean/number/object/array, still
-reject — those need leaf literals first.
+masked; a conformant superset).
+
+The "literal leaves" column adds `type:boolean`/`null`/`number` leaf
+nodes, `enum` literal members (bool/null/float), and literal members in
+`type` arrays — the `["T","null"]` nullable idiom is now expressible.
+tsconfig nearly doubles again to 90.5%: its option schemas are dense
+with boolean leaves and literal unions. Node counts shift slightly
+(332 vs 330 on package.json) because literal-capable nodes change which
+subtrees the walker reaches as schema-position.
 
 Each node reports its first blocker only — sub-schema blockers under a
 blocked parent still count independently (the audit walks into them).
@@ -36,20 +42,25 @@ Cross-schema node counts (first-blocker attribution):
 | construct | nodes | nature |
 |---|---|---|
 | ignorable annotations (`$comment`, `default`, `markdownDescription`, `markdownEnumDescriptions`, `$id`, misc vendor keys) | **~330** | parser whitelist — zero grammar cost |
-| `type:null` | **193** | leaf literal + nullable combinator |
 | `$ref` | **188** | recursion — see finding below |
-| `type:boolean` | **136** | leaf literal |
+| ~~`type:null`~~ **SHIPPED** | ~~193~~ | leaf literal + nullable combinator |
+| ~~`type:boolean`~~ **SHIPPED** | ~~136~~ | leaf literal |
 | `not`/`allOf` | ~12 | combinators — remaining after unions shipped |
 | `enum`+`type` coexist | **38** | parser relax (`type` redundant) |
 | `pattern`/`minLength`/bounds/`uniqueItems` | **~50** | constraint keywords |
-| `type:[multi]` with unsupported kinds (`["string","null"]`) | ~35 | nullable idiom |
-| `type:number` | **14** | leaf literal (float lexeme) |
+| ~~`type:[multi]` with unsupported kinds (`["string","null"]`)~~ **SHIPPED** | ~~35~~ | nullable idiom |
+| ~~`type:number`~~ **SHIPPED** | ~~14~~ | leaf literal (float lexeme) |
 | `additionalProperties: <schema>` | **21** | map-of construct |
 
 1. ~~Ignore annotations~~ **SHIPPED 2026-12-12** — whitelist covers the
    annotation families measured here plus `x-*` vendor keys.
-2. **Nullable + boolean + number leaves** — ~340 nodes combined —
-   small leaf-literal FSM additions plus a nullable combinator.
+2. ~~**Nullable + boolean + number leaves**~~ **SHIPPED 2026-12-12** —
+   ~340 nodes: `Lexeme::Bool/Null/Float` in the incremental lexer
+   (prefix-checked literals spanning tokens), `Node::Boolean/Null/Number`,
+   `EnumValue::Bool/Null/Float`, `Allowed::Lits/AnyNum/Floats` mask
+   candidates, float-shape cursor classes in the canonical fingerprint.
+   Verified: real tsconfig boolean/null/number leaves compile; partial-
+   literal tokens (`"tr"`) mask-admit only viable continuations.
 3. ~~`enum` + `type` coexistence~~ **SHIPPED 2026-12-12** — member-kind
    check against the declared type, then parse as plain `enum`.
 4. **`$ref` is NOT a preprocessing problem** — naive inlining exploded
@@ -71,9 +82,10 @@ Cross-schema node counts (first-blocker attribution):
   dialect coverage, not vocab size. Items 1–3 are parser-level work
   (~500 nodes of coverage, lifting these files to ~50–70%) without any
   FSM change.
-- Items 4–6 are the actual v1 grammar work — unions shipped; cycles
-  (`$ref`) and maps (`additionalProperties`) remain, alongside nullable/
-  boolean/number leaf literals which now dominate the blocker counts.
+- Items 4–6 are the actual v1 grammar work — unions and literal leaves
+  shipped; cycles (`$ref`) and maps (`additionalProperties`) are the
+  remaining frontier, plus constraint keywords (`pattern`, `uniqueItems`,
+  `minItems`) which are now the #2 blocker class after `$ref`.
 - Importer path benefits identically — real OpenAI `tools` specs hit
   the same constructs (nested `anyOf` in parameter objects, `$ref` in
   shared definitions).
@@ -83,4 +95,5 @@ Cross-schema node counts (first-blocker attribution):
     python3 benchmarks/dialect_audit.py package.json github-workflow.json tsconfig.json
 
 (schema files fetched 2026-12-12 from json.schemastore.org; the audit
-counts every dict containing a schema-position keyword as a node.)
+counts every dict containing a schema-position keyword as a node.
+Literal-leaf numbers measured the same day post-ship, commit pending.)

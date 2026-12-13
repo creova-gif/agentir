@@ -1,5 +1,7 @@
 //! Decode-machine tests — lexeme-level validity over the grammar IR.
 //! Simulates generation: feed lexemes, assert accept/reject per contract.
+//! (The `lex` helper is a naive fixture tokenizer — for literal/float
+//! coverage `run_lex` feeds `Lexeme`s directly.)
 
 use agentir_core::machine::{Lexeme, Machine};
 use agentir_core::{compile_schema, ir::Node};
@@ -46,12 +48,35 @@ fn lex(json: &str) -> Vec<Lexeme> {
                 out.push(Lexeme::Str(json[start..j].to_string()));
                 i = j + 1;
             }
-            c if c.is_ascii_digit() => {
+            c if c.is_ascii_digit() || (c == b'-' && b[i + 1].is_ascii_digit()) => {
                 let start = i;
-                while i < b.len() && b[i].is_ascii_digit() {
+                i += 1;
+                while i < b.len()
+                    && (b[i].is_ascii_digit() || matches!(b[i], b'.' | b'e' | b'E' | b'+' | b'-'))
+                {
                     i += 1;
                 }
-                out.push(Lexeme::Int(json[start..i].parse().unwrap()));
+                let text = &json[start..i];
+                if text.contains(['.', 'e', 'E']) {
+                    out.push(Lexeme::Float(text.to_string()));
+                } else {
+                    out.push(Lexeme::Int(text.parse().unwrap()));
+                }
+            }
+            b't' => {
+                assert!(json[i..].starts_with("true"));
+                out.push(Lexeme::Bool(true));
+                i += 4;
+            }
+            b'f' => {
+                assert!(json[i..].starts_with("false"));
+                out.push(Lexeme::Bool(false));
+                i += 5;
+            }
+            b'n' => {
+                assert!(json[i..].starts_with("null"));
+                out.push(Lexeme::Null);
+                i += 4;
             }
             c => panic!("test tokenizer: unexpected byte {c}"),
         }
@@ -282,4 +307,91 @@ fn union_nested_union_expands() {
     assert!(run(schema, "4").is_ok());
     assert!(run(schema, "[1,2]").is_ok());
     assert!(run(schema, r#"["a"]"#).is_err());
+}
+
+// ----- literal leaves (boolean / null / number) -----
+
+#[test]
+fn boolean_leaf() {
+    run(r#"{"type":"boolean"}"#, "true").unwrap();
+    run(r#"{"type":"boolean"}"#, "false").unwrap();
+    assert!(run(r#"{"type":"boolean"}"#, "null").is_err());
+    assert!(run(r#"{"type":"boolean"}"#, "\"true\"").is_err());
+}
+
+#[test]
+fn null_leaf() {
+    run(r#"{"type":"null"}"#, "null").unwrap();
+    assert!(run(r#"{"type":"null"}"#, "0").is_err());
+}
+
+#[test]
+fn number_leaf_accepts_int_and_float() {
+    run(r#"{"type":"number"}"#, "42").unwrap();
+    run(r#"{"type":"number"}"#, "-3.14").unwrap();
+    run(r#"{"type":"number"}"#, "2e3").unwrap();
+    assert!(run(r#"{"type":"number"}"#, "\"1.5\"").is_err());
+    // integer type still rejects floats
+    assert!(run(r#"{"type":"integer"}"#, "1.5").is_err());
+}
+
+#[test]
+fn literal_leaves_in_object() {
+    let schema = r#"{"type":"object","properties":{
+        "active":{"type":"boolean"},
+        "score":{"type":"number"},
+        "note":{"type":"null"}
+    },"required":["active","score"]}"#;
+    run(schema, r#"{"active":true,"score":9.5,"note":null}"#).unwrap();
+    run(schema, r#"{"active":false,"score":9}"#).unwrap(); // optional omitted
+    assert!(run(schema, r#"{"active":null,"score":9.5}"#).is_err());
+}
+
+#[test]
+fn enum_with_literals_and_floats() {
+    run(r#"{"enum":["a",1,2.5,true,null]}"#, "true").unwrap();
+    run(r#"{"enum":["a",1,2.5,true,null]}"#, "2.5").unwrap();
+    run(r#"{"enum":["a",1,2.5,true,null]}"#, "null").unwrap();
+    run(r#"{"enum":["a",1,2.5,true,null]}"#, "1").unwrap();
+    assert!(run(r#"{"enum":["a",1,2.5,true,null]}"#, "2.6").is_err());
+    assert!(run(r#"{"enum":["a",1,2.5,true,null]}"#, "false").is_err());
+}
+
+#[test]
+fn enum_float_equivalent_spellings() {
+    // f64-equal literal spellings accept at completion.
+    run(r#"{"enum":[1.5]}"#, "1.50").unwrap();
+}
+
+#[test]
+fn nullable_idiom_via_type_array() {
+    // `{"type":["string","null"]}` — the dominant real-schema union.
+    run(r#"{"type":["string","null"]}"#, "\"x\"").unwrap();
+    run(r#"{"type":["string","null"]}"#, "null").unwrap();
+    assert!(run(r#"{"type":["string","null"]}"#, "5").is_err());
+    run(r#"{"type":["number","boolean"]}"#, "true").unwrap();
+    run(r#"{"type":["number","boolean"]}"#, "1.5").unwrap();
+    run(r#"{"type":["number","boolean"]}"#, "7").unwrap();
+    assert!(run(r#"{"type":["number","boolean"]}"#, "\"x\"").is_err());
+}
+
+#[test]
+fn union_of_literal_leaves() {
+    run(r#"{"oneOf":[{"type":"boolean"},{"type":"null"}]}"#, "true").unwrap();
+    run(r#"{"oneOf":[{"type":"boolean"},{"type":"null"}]}"#, "null").unwrap();
+    assert!(run(r#"{"oneOf":[{"type":"boolean"},{"type":"null"}]}"#, "0").is_err());
+}
+
+#[test]
+fn literals_inside_array() {
+    run(
+        r#"{"type":"array","items":{"type":"boolean"}}"#,
+        "[true,false,true]",
+    )
+    .unwrap();
+    assert!(run(
+        r#"{"type":"array","items":{"type":"boolean"}}"#,
+        "[true,null]"
+    )
+    .is_err());
 }

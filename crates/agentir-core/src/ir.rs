@@ -28,6 +28,12 @@ pub enum Node {
     String,
     /// JSON integer.
     Integer,
+    /// JSON number — integer or float literal.
+    Number,
+    /// JSON `true`/`false`.
+    Boolean,
+    /// JSON `null`.
+    Null,
     /// Closed set of literal values.
     Enum(Arc<Vec<EnumValue>>),
     /// Nondeterministic alternatives — from `oneOf`/`anyOf`/`type` arrays.
@@ -74,12 +80,20 @@ impl Node {
             }),
             Node::String => json!({"type": "string"}),
             Node::Integer => json!({"type": "integer"}),
+            Node::Number => json!({"type": "number"}),
+            Node::Boolean => json!({"type": "boolean"}),
+            Node::Null => json!({"type": "null"}),
             Node::Enum(values) => json!({
                 "enum": values
                     .iter()
                     .map(|v| match v {
                         crate::schema::EnumValue::Str(s) => Value::String(s.clone()),
                         crate::schema::EnumValue::Int(i) => json!(i),
+                        crate::schema::EnumValue::Float(r) => {
+                            serde_json::from_str(r).unwrap_or(Value::Null)
+                        }
+                        crate::schema::EnumValue::Bool(b) => json!(b),
+                        crate::schema::EnumValue::Null => Value::Null,
                     })
                     .collect::<Vec<_>>(),
             }),
@@ -118,6 +132,9 @@ pub fn lower(schema: &Schema) -> Node {
         Schema::Array(inner) => Node::Array(Arc::new(lower(inner))),
         Schema::String => Node::String,
         Schema::Integer => Node::Integer,
+        Schema::Number => Node::Number,
+        Schema::Boolean => Node::Boolean,
+        Schema::Null => Node::Null,
         Schema::Enum(values) => Node::Enum(Arc::new(values.clone())),
         Schema::Union(subs) => {
             // Flatten nested unions and dedup identical alternatives —

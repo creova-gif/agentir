@@ -330,5 +330,6 @@ fn pending_ok(m: &Machine, lx: &Lexer) -> bool {
         // dead-ends at its closing quote. Free strings admit anything.
         Pending::Str => m.admits_string_prefix(&lx.decoded_str_prefix().unwrap_or_default()),
         Pending::Int(text) => m.admits_int_prefix(&text),
+        Pending::Lit(text) => m.admits_lit_prefix(&text),
     }
 }

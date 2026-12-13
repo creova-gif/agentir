@@ -81,6 +81,12 @@ pub enum Schema {
     String,
     /// `{"type": "integer"}`
     Integer,
+    /// `{"type": "number"}` — integer or float literal.
+    Number,
+    /// `{"type": "boolean"}`
+    Boolean,
+    /// `{"type": "null"}`
+    Null,
     /// `{"enum": [...]}` — string or integer literals only
     Enum(Vec<EnumValue>),
     /// `{"oneOf": [...]}` / `{"anyOf": [...]}` — nondeterministic
@@ -94,11 +100,23 @@ pub enum Schema {
     Union(Vec<Schema>),
 }
 
-/// Enum member — v0 restricts to string/integer literals.
+/// Enum member — scalar JSON literals.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EnumValue {
     Str(String),
     Int(i64),
+    /// Non-integer number, stored as its source literal repr (e.g.
+    /// `1.5`, `2e-3`). Completion compares by parsed f64; prefix
+    /// admission compares the pending text against the repr — an
+    /// equivalent-but-differently-spelled literal the model emits (e.g.
+    /// `1.50` for member `1.5`) is admitted by text but rejected at
+    /// completion... no: it compares equal by f64 and accepts. A
+    /// different-precision *prefix* (e.g. member `1.5`, pending `1.50`)
+    /// is conservatively rejected during buffering — documented
+    /// completeness gap, same class as `oneOf`→`anyOf`.
+    Float(String),
+    Bool(bool),
+    Null,
 }
 
 /// Parse + validate a schema document (JSON text) into the dialect AST.
@@ -176,7 +194,11 @@ fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Schema, SchemaE
             let ok = members.iter().all(|m| {
                 matches!(
                     (ty, m),
-                    ("string", EnumValue::Str(_)) | ("integer", EnumValue::Int(_))
+                    ("string", EnumValue::Str(_))
+                        | ("integer", EnumValue::Int(_))
+                        | ("number", EnumValue::Int(_) | EnumValue::Float(_))
+                        | ("boolean", EnumValue::Bool(_))
+                        | ("null", EnumValue::Null)
                 )
             });
             if !ok {
@@ -279,6 +301,9 @@ fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Schema, SchemaE
         "array" => parse_array(obj, path, depth),
         "string" => Ok(Schema::String),
         "integer" => Ok(Schema::Integer),
+        "number" => Ok(Schema::Number),
+        "boolean" => Ok(Schema::Boolean),
+        "null" => Ok(Schema::Null),
         other => Err(SchemaError::UnsupportedType {
             ty: other.to_string(),
             path: path.to_string(),
@@ -287,12 +312,15 @@ fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Schema, SchemaE
 }
 
 /// Scalar kind name inside a `type` array — `{"type":["string","integer"]}`.
-/// Only v0-supported kinds lower; `null`/`boolean`/`number` still reject
-/// (they need lexer literals, not just parser cases).
+/// Every supported scalar kind lowers; object/array remain rejected
+/// (a union entry needs its own shape keywords).
 fn scalar_kind(name: &str, path: &str) -> Result<Schema, SchemaError> {
     match name {
         "string" => Ok(Schema::String),
         "integer" => Ok(Schema::Integer),
+        "number" => Ok(Schema::Number),
+        "boolean" => Ok(Schema::Boolean),
+        "null" => Ok(Schema::Null),
         other => Err(SchemaError::UnsupportedType {
             ty: other.to_string(),
             path: path.to_string(),
@@ -316,13 +344,14 @@ fn parse_enum(value: &Value, path: &str) -> Result<Schema, SchemaError> {
         let member = match v {
             Value::String(s) => EnumValue::Str(s.clone()),
             Value::Number(n) => {
-                n.as_i64()
-                    .map(EnumValue::Int)
-                    .ok_or_else(|| SchemaError::InvalidEnum {
-                        path: child_path(path, &format!("enum[{i}]")),
-                        reason: "non-integer number".into(),
-                    })?
+                if let Some(i) = n.as_i64() {
+                    EnumValue::Int(i)
+                } else {
+                    EnumValue::Float(n.to_string())
+                }
             }
+            Value::Bool(b) => EnumValue::Bool(*b),
+            Value::Null => EnumValue::Null,
             other => {
                 return Err(SchemaError::InvalidEnum {
                     path: child_path(path, &format!("enum[{i}]")),

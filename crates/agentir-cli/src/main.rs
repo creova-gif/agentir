@@ -582,12 +582,18 @@ fn print_ir(node: &agentir_core::ir::Node, depth: usize) {
         }
         Node::String => println!("{pad}string"),
         Node::Integer => println!("{pad}integer"),
+        Node::Number => println!("{pad}number"),
+        Node::Boolean => println!("{pad}boolean"),
+        Node::Null => println!("{pad}null"),
         Node::Enum(values) => {
             let names: Vec<String> = values
                 .iter()
                 .map(|v| match v {
                     agentir_core::schema::EnumValue::Str(s) => format!("\"{s}\""),
                     agentir_core::schema::EnumValue::Int(i) => i.to_string(),
+                    agentir_core::schema::EnumValue::Float(r) => r.clone(),
+                    agentir_core::schema::EnumValue::Bool(b) => b.to_string(),
+                    agentir_core::schema::EnumValue::Null => "null".to_string(),
                 })
                 .collect();
             println!("{pad}enum [{}]", names.join(", "));

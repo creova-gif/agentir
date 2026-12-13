@@ -5,8 +5,10 @@
 //! *completed* lexemes. It validates escape syntax and number shape
 //! eagerly so malformed continuations are rejected at the earliest token.
 //!
-//! Dialect note: only integers are supported (no floats/literals), so
-//! `.`/`e` after digits and bare `true`/`false`/`null` are lexical errors.
+//! Dialect note: floats and the `true`/`false`/`null` literals are
+//! supported. Number shape is validated eagerly — `.`, `e`, and exponent
+//! signs must appear in JSON-legal positions; literals are prefix-checked
+//! per byte.
 
 use std::hash::{Hash, Hasher};
 
@@ -20,8 +22,10 @@ pub enum Pending {
     None,
     /// Inside a string literal (raw bytes buffered, not yet decoded).
     Str,
-    /// Inside a number literal; raw text so far (e.g. `-12`).
+    /// Inside a number literal; raw text so far (e.g. `-12`, `1.5e3`).
     Int(String),
+    /// Inside a `true`/`false`/`null` literal; raw text so far.
+    Lit(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -39,6 +43,27 @@ enum State {
     Clean,
     Str { raw: Vec<u8>, esc: Esc },
     Num { text: String },
+    Lit { text: String },
+}
+
+/// Where the byte-level number recognizer currently sits. `Whole` means
+/// the integer part; the rest track `.`/`e` sections. Completion is only
+/// legal from `Whole` (integer), `Frac`, or `ExpDigits` (float).
+#[derive(Debug, Clone, PartialEq)]
+enum NumPart {
+    /// Integer digits so far; `zero` marks the leading-zero position
+    /// (`0` may not be followed by another digit).
+    Whole { zero: bool },
+    /// Just consumed `.` — next byte must be a digit.
+    FracDot,
+    /// Fraction digits seen.
+    Frac,
+    /// Just consumed `e`/`E` — next byte must be sign or digit.
+    ExpMark,
+    /// Consumed exponent sign — next byte must be a digit.
+    ExpSign,
+    /// Exponent digits seen.
+    ExpDigits,
 }
 
 /// Escape-parser position inside a pending string — public summary of
@@ -122,23 +147,104 @@ impl Lexer {
                         // first char is always legal; consume it.
                         i += 1;
                     }
+                    b't' | b'f' | b'n' => {
+                        self.state = State::Lit {
+                            text: (b as char).to_string(),
+                        };
+                        i += 1;
+                    }
                     _ => return Err(lex_err("unexpected byte outside value")),
                 },
                 State::Num { text } => {
-                    if b.is_ascii_digit() {
-                        let digits = text.strip_prefix('-').unwrap_or(text);
-                        // JSON: no leading zeros; i64 bounds digit count.
-                        if digits == "0" || digits.len() >= 19 {
-                            return Err(lex_err("malformed integer literal"));
+                    match num_part(text) {
+                        NumPart::Whole { zero } => match b {
+                            b'0'..=b'9' => {
+                                let digits = text.strip_prefix('-').unwrap_or(text);
+                                // JSON: no leading zeros; i64 bounds the
+                                // integer part's digit count (floats with
+                                // longer int parts reject too — f64 can't
+                                // represent them anyway).
+                                if zero || digits.len() >= 19 {
+                                    return Err(lex_err("malformed integer literal"));
+                                }
+                                text.push(b as char);
+                                i += 1;
+                            }
+                            b'.' | b'e' | b'E' => {
+                                text.push(b as char);
+                                i += 1;
+                            }
+                            _ => {
+                                let n: i64 = text
+                                    .parse()
+                                    .map_err(|_| lex_err("integer literal out of range"))?;
+                                out.push(Lexeme::Int(n));
+                                self.state = State::Clean;
+                                // no i += 1 — reprocess b
+                            }
+                        },
+                        NumPart::FracDot => {
+                            if !b.is_ascii_digit() {
+                                return Err(lex_err("digit expected after `.`"));
+                            }
+                            text.push(b as char);
+                            i += 1;
                         }
+                        NumPart::Frac => match b {
+                            b'0'..=b'9' | b'e' | b'E' => {
+                                text.push(b as char);
+                                i += 1;
+                            }
+                            _ => {
+                                out.push(Lexeme::Float(text.clone()));
+                                self.state = State::Clean;
+                            }
+                        },
+                        NumPart::ExpMark => match b {
+                            b'0'..=b'9' | b'+' | b'-' => {
+                                text.push(b as char);
+                                i += 1;
+                            }
+                            _ => return Err(lex_err("digit or sign expected after `e`")),
+                        },
+                        NumPart::ExpSign => {
+                            if !b.is_ascii_digit() {
+                                return Err(lex_err("digit expected after exponent sign"));
+                            }
+                            text.push(b as char);
+                            i += 1;
+                        }
+                        NumPart::ExpDigits => match b {
+                            b'0'..=b'9' => {
+                                text.push(b as char);
+                                i += 1;
+                            }
+                            _ => {
+                                out.push(Lexeme::Float(text.clone()));
+                                self.state = State::Clean;
+                            }
+                        },
+                    }
+                }
+                State::Lit { text } => {
+                    if b.is_ascii_alphabetic() {
                         text.push(b as char);
+                        if !["true", "false", "null"]
+                            .iter()
+                            .any(|l| l.starts_with(text.as_str()))
+                        {
+                            return Err(lex_err("unknown literal"));
+                        }
                         i += 1;
                     } else {
-                        // Delimiter ends the number; reprocess in Clean.
-                        let n: i64 = text
-                            .parse()
-                            .map_err(|_| lex_err("integer literal out of range"))?;
-                        out.push(Lexeme::Int(n));
+                        match text.as_str() {
+                            "true" => out.push(Lexeme::Bool(true)),
+                            "false" => out.push(Lexeme::Bool(false)),
+                            "null" => out.push(Lexeme::Null),
+                            // Prefix-checked per push, so only a strict
+                            // prefix can land here (e.g. `tru` + `,`).
+                            _ => return Err(lex_err("truncated literal")),
+                        }
                         self.state = State::Clean;
                         // no i += 1 — reprocess b
                     }
@@ -196,6 +302,7 @@ impl Lexer {
         match &self.state {
             State::Clean => Pending::None,
             State::Num { text } => Pending::Int(text.clone()),
+            State::Lit { text } => Pending::Lit(text.clone()),
             State::Str { .. } => Pending::Str,
         }
     }
@@ -243,6 +350,10 @@ impl Lexer {
             State::Clean => 0u8.hash(&mut h),
             State::Num { text } => {
                 1u8.hash(&mut h);
+                text.hash(&mut h);
+            }
+            State::Lit { text } => {
+                3u8.hash(&mut h);
                 text.hash(&mut h);
             }
             State::Str { raw, esc } => {
@@ -413,6 +524,31 @@ fn push_char(out: &mut Vec<u8>, cp: u32) -> Result<(), DecodeError> {
     let mut buf = [0u8; 4];
     out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
     Ok(())
+}
+
+/// Position inside a pending number literal, derived from the buffered
+/// text. Recomputed per byte (texts are ~25 chars — cheaper than
+/// tracking state alongside).
+fn num_part(text: &str) -> NumPart {
+    let body = text.strip_prefix('-').unwrap_or(text);
+    if let Some(ei) = body.find(['e', 'E']) {
+        let exp = &body[ei + 1..];
+        return if exp.is_empty() {
+            NumPart::ExpMark
+        } else if exp == "+" || exp == "-" {
+            NumPart::ExpSign
+        } else {
+            NumPart::ExpDigits
+        };
+    }
+    if let Some(di) = body.find('.') {
+        return if di == body.len() - 1 {
+            NumPart::FracDot
+        } else {
+            NumPart::Frac
+        };
+    }
+    NumPart::Whole { zero: body == "0" }
 }
 
 fn lex_err(reason: &str) -> DecodeError {

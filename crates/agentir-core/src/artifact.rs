@@ -107,8 +107,9 @@ pub fn vocab_fingerprint(vocab: &dyn Vocab) -> u64 {
 //   {"kind":"object","fields":[{"name":..,"required":..,"ty":<node>}]}
 //   {"kind":"array","elem":<node>}
 //   {"kind":"string"} | {"kind":"integer"}
-//   {"kind":"enum","values":[{"type":"str","value":..}|{"type":"int","value":..}]}
+//   {"kind":"enum","values":[{"type":"str"|"int"|"float"|"bool"|"null","value":..}]}
 //   {"kind":"union","alts":[<node>,...]}
+//   {"kind":"number"} / {"kind":"boolean"} / {"kind":"null"}
 
 fn node_to_json(n: &Node) -> Value {
     match n {
@@ -123,11 +124,17 @@ fn node_to_json(n: &Node) -> Value {
         Node::Array(elem) => json!({ "kind": "array", "elem": node_to_json(elem) }),
         Node::String => json!({ "kind": "string" }),
         Node::Integer => json!({ "kind": "integer" }),
+        Node::Number => json!({ "kind": "number" }),
+        Node::Boolean => json!({ "kind": "boolean" }),
+        Node::Null => json!({ "kind": "null" }),
         Node::Enum(values) => json!({
             "kind": "enum",
             "values": values.iter().map(|v| match v {
                 EnumValue::Str(s) => json!({ "type": "str", "value": s }),
                 EnumValue::Int(i) => json!({ "type": "int", "value": i }),
+                EnumValue::Float(r) => json!({ "type": "float", "value": r }),
+                EnumValue::Bool(b) => json!({ "type": "bool", "value": b }),
+                EnumValue::Null => json!({ "type": "null", "value": Value::Null }),
             }).collect::<Vec<_>>(),
         }),
         Node::Union(alts) => json!({
@@ -187,6 +194,9 @@ fn value_to_node(v: &Value, depth: usize) -> Result<Node, ArtifactError> {
         )?))),
         "string" => Ok(Node::String),
         "integer" => Ok(Node::Integer),
+        "number" => Ok(Node::Number),
+        "boolean" => Ok(Node::Boolean),
+        "null" => Ok(Node::Null),
         "enum" => {
             let values_v = obj
                 .get("values")
@@ -214,7 +224,17 @@ fn value_to_node(v: &Value, depth: usize) -> Result<Node, ArtifactError> {
                         val.as_i64()
                             .ok_or_else(|| bad("int enum value not an integer"))?,
                     ),
-                    _ => return Err(bad("enum value type must be `str` or `int`")),
+                    "float" => EnumValue::Float(
+                        val.as_str()
+                            .ok_or_else(|| bad("float enum value not a repr string"))?
+                            .to_string(),
+                    ),
+                    "bool" => EnumValue::Bool(
+                        val.as_bool()
+                            .ok_or_else(|| bad("bool enum value not a boolean"))?,
+                    ),
+                    "null" => EnumValue::Null,
+                    _ => return Err(bad("enum value type must be str/int/float/bool/null")),
                 });
             }
             Ok(Node::Enum(std::sync::Arc::new(values)))
@@ -413,6 +433,16 @@ mod tests {
     fn round_trip_union_ir() {
         let schema =
             r#"{"anyOf":[{"type":"string"},{"enum":["MIT","Apache-2.0"]},{"type":"integer"}]}"#;
+        let a = Artifact::compile(schema).unwrap();
+        let b = Artifact::from_bytes(&a.to_bytes().unwrap()).unwrap();
+        assert_eq!(a.ir, b.ir);
+    }
+
+    #[test]
+    fn round_trip_literal_leaves() {
+        let schema = r#"{"type":"object","properties":{
+            "ok":{"type":"boolean"},"n":{"type":"null"},"f":{"type":"number"},
+            "pick":{"enum":[1.5,true,null,"x"]}},"required":["ok","pick"]}"#;
         let a = Artifact::compile(schema).unwrap();
         let b = Artifact::from_bytes(&a.to_bytes().unwrap()).unwrap();
         assert_eq!(a.ir, b.ir);

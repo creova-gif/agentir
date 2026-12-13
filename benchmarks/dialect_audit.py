@@ -9,9 +9,11 @@ Produces the coverage table that defines the v1 dialect priority list —
 real frequencies, not guesses.
 
 v0 whitelist (crates/agentir-core/src/schema.rs):
-  type: object|array|string|integer; enum: str/int literals only;
-  properties, required, items (single), additionalProperties: false only,
-  description/title; enum may co-declare a matching `type`;
+  type: object|array|string|integer|number|boolean|null;
+  enum: str/int/float/bool/null literals; properties, required,
+  items (single), additionalProperties: false only,
+  description/title; enum may co-declare a compatible `type`
+  (number accepts int+float members);
   oneOf/anyOf unions (>=2 alts, exclusive with enum/properties/items);
   type:[kinds] of supported scalar kinds. Depth <= 8.
 
@@ -36,7 +38,7 @@ SCHEMA_KEYS = WHITELIST | {
     "pattern", "minLength", "maxLength", "minimum", "maximum", "multipleOf",
     "patternProperties", "dependentRequired", "contains", "format",
 }
-SUPPORTED_TYPES = {"object", "array", "string", "integer"}
+SUPPORTED_TYPES = {"object", "array", "string", "integer", "number", "boolean", "null"}
 
 
 def first_blocker(node: dict, depth: int) -> str | None:
@@ -71,7 +73,7 @@ def first_blocker(node: dict, depth: int) -> str | None:
         elif not all(isinstance(k, str) for k in ty):
             return "type:nonstandard"
         else:
-            bad = next((k for k in ty if k not in {"string", "integer"}), None)
+            bad = next((k for k in ty if k not in SUPPORTED_TYPES - {"object", "array"}), None)
             if bad is not None:
                 return f"type:{bad}"
     if ty is not None and not isinstance(ty, str):
@@ -83,12 +85,26 @@ def first_blocker(node: dict, depth: int) -> str | None:
             return "enum:empty"
         kinds = set()
         for v in node["enum"]:
-            if not isinstance(v, (str, int)) or isinstance(v, bool):
+            if isinstance(v, bool):
+                kinds.add("boolean")
+            elif isinstance(v, (dict, list)):
                 return f"enum:{type(v).__name__}"
-            kinds.add("string" if isinstance(v, str) else "integer")
-        # type may co-declare when every member's kind matches
-        if ty is not None and kinds != {ty}:
-            return "enum+type-mismatch"
+            elif v is None:
+                kinds.add("null")
+            elif isinstance(v, int):
+                kinds.add("integer")
+            elif isinstance(v, float):
+                kinds.add("number")
+            elif isinstance(v, str):
+                kinds.add("string")
+        # type may co-declare when every member kind is compatible —
+        # `number` covers int+float members
+        if ty is not None:
+            compat = {k: {k} for k in ("string", "boolean", "null")}
+            compat["integer"] = {"integer"}
+            compat["number"] = {"integer", "number"}
+            if ty not in compat or not kinds <= compat[ty]:
+                return "enum+type-mismatch"
     if "required" in node and not isinstance(node["required"], list):
         return "required:non-array"
     ap = node.get("additionalProperties", False)

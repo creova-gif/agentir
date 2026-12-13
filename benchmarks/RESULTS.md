@@ -370,3 +370,34 @@ exclusivity cannot be masked).
   type-arrays with null/boolean/number/object/array, `not`/`allOf`
   (~12 nodes across the three schemas), `$ref` (146-188 blockers —
   remains #1, needs the cycles fixpoint).
+
+## Literal leaves (`boolean`/`null`/`number`) dialect support (2026-12-12)
+
+The audit's #2 priority item (~340 nodes across the three real schemas):
+bare literals `true`/`false`/`null` and float numbers now decode.
+
+- **Lexer**: `State::Lit` prefix-checks each buffered byte against
+  `true`/`false`/`null` (literals span tokens — `"tr"` pending admits
+  only `true`-continuations); `State::Num` accepts float shapes
+  (`-2.5e3`, `1.50`); emits `Lexeme::Bool/Null/Float(repr)`.
+  Malformed shapes (`01`, `1.`, `1e`, `12a`) still reject.
+- **Machine**: `Node::Boolean/Null/Number` leaf nodes;
+  `EnumValue::Bool/Null/Float(repr)` (repr-prefix pending matching,
+  f64 equality at completion — `enum:[1.5]` accepts literal `1.50`);
+  `Allowed::Lits/AnyNum/Floats` candidates; `Pending::Lit` quotient
+  bounded (≤3 literals × ≤5 chars).
+- **Schema**: `type:"boolean"|"null"|"number"`, literal enum members,
+  literal members in `type:[kinds]` arrays — the `["T","null"]`
+  nullable idiom is now expressible.
+- **Coverage lift** (dialect_audit.py re-run): package.json
+  54.5→**58.4%**, github-workflow 44.7→**56.1%**, tsconfig
+  42.9→**90.5%** — tsconfig options are dense with boolean leaves.
+- Verified e2e on real schema nodes: tsconfig `type:boolean`/`null`/
+  `number` leaves validate + compile + inspect; mask test proves
+  partial-literal token filtering (`"tr"` admits `"u"`/`"ue"` only).
+- Tests: +3 lexer, +9 machine, +1 mask, +3 dialect, +1 artifact
+  round-trip (49 literal-leaf assertions total).
+
+Remaining frontier unchanged: `$ref` cycles (needs grammar fixpoint),
+constraint keywords (`pattern`/`uniqueItems`/`minItems` — now the #2
+blocker class), `additionalProperties:<schema>` maps.

@@ -32,6 +32,10 @@ pub enum Lexeme {
     Comma,
     Str(String),
     Int(i64),
+    /// Non-integer JSON number; raw literal text (e.g. `1.5`, `-2e3`).
+    Float(String),
+    Bool(bool),
+    Null,
 }
 
 /// What the machine currently admits. Concrete candidates (field names,
@@ -48,6 +52,12 @@ pub enum Allowed {
     AnyInt,
     /// Specific integer candidates (enum members).
     Ints(Vec<i64>),
+    /// Any JSON number — integer or float literal.
+    AnyNum,
+    /// Specific float candidates (enum members), raw literal reprs.
+    Floats(Vec<String>),
+    /// Specific `true`/`false`/`null` literal candidates.
+    Lits(Vec<&'static str>),
 }
 
 #[derive(Debug, Clone)]
@@ -208,6 +218,15 @@ impl Machine {
             .is_some_and(|e| expect_admits_int_prefix(e, text))
     }
 
+    /// `true`/`false`/`null` literal prefix viability — the lexer only
+    /// surfaces texts that prefix-match one of the three literals; the
+    /// machine narrows which literal candidates this position admits.
+    pub(crate) fn admits_lit_prefix(&self, text: &str) -> bool {
+        self.stack
+            .last()
+            .is_some_and(|e| expect_admits_lit_prefix(e, text))
+    }
+
     /// Signal end-of-input. Errors if the document is incomplete.
     pub fn eof(&self) -> Result<(), DecodeError> {
         if self.accepted {
@@ -320,7 +339,7 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme) -> Result<bool, DecodeErr
             _ => Err(dead("string where non-string expected")),
         },
         (Expect::Value { node, kont }, Lexeme::Int(i)) => match node {
-            Node::Integer => complete_on(stack, &kont),
+            Node::Integer | Node::Number => complete_on(stack, &kont),
             Node::Enum(values) => {
                 if values.contains(&EnumValue::Int(i)) {
                     complete_on(stack, &kont)
@@ -329,6 +348,43 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme) -> Result<bool, DecodeErr
                 }
             }
             _ => Err(dead("integer where non-integer expected")),
+        },
+        (Expect::Value { node, kont }, Lexeme::Float(text)) => match node {
+            Node::Number => complete_on(stack, &kont),
+            Node::Enum(values) => {
+                if values.iter().any(|v| match v {
+                    EnumValue::Float(r) => r.parse::<f64>().ok() == text.parse::<f64>().ok(),
+                    EnumValue::Int(i) => text.parse::<f64>().ok() == Some(*i as f64),
+                    _ => false,
+                }) {
+                    complete_on(stack, &kont)
+                } else {
+                    Err(dead("number not in enum"))
+                }
+            }
+            _ => Err(dead("number where non-number expected")),
+        },
+        (Expect::Value { node, kont }, Lexeme::Bool(b)) => match node {
+            Node::Boolean => complete_on(stack, &kont),
+            Node::Enum(values) => {
+                if values.contains(&EnumValue::Bool(b)) {
+                    complete_on(stack, &kont)
+                } else {
+                    Err(dead("boolean not in enum"))
+                }
+            }
+            _ => Err(dead("boolean where non-boolean expected")),
+        },
+        (Expect::Value { node, kont }, Lexeme::Null) => match node {
+            Node::Null => complete_on(stack, &kont),
+            Node::Enum(values) => {
+                if values.contains(&EnumValue::Null) {
+                    complete_on(stack, &kont)
+                } else {
+                    Err(dead("null not in enum"))
+                }
+            }
+            _ => Err(dead("null where non-null expected")),
         },
 
         // ----- container opens -----
@@ -593,6 +649,44 @@ fn merge_allowed(dst: &mut Vec<Allowed>, src: Vec<Allowed>) {
                     dst.push(Allowed::Ints(is));
                 }
             }
+            Allowed::AnyNum => {
+                dst.retain(|x| {
+                    !matches!(
+                        x,
+                        Allowed::Ints(_) | Allowed::Floats(_) | Allowed::AnyInt | Allowed::AnyNum
+                    )
+                });
+                dst.push(Allowed::AnyNum);
+            }
+            Allowed::Floats(fs) => {
+                if dst.iter().any(|x| matches!(x, Allowed::AnyNum)) {
+                    continue;
+                }
+                if let Some(Allowed::Floats(prev)) =
+                    dst.iter_mut().find(|x| matches!(x, Allowed::Floats(_)))
+                {
+                    for f in fs {
+                        if !prev.contains(&f) {
+                            prev.push(f);
+                        }
+                    }
+                } else {
+                    dst.push(Allowed::Floats(fs));
+                }
+            }
+            Allowed::Lits(ls) => {
+                if let Some(Allowed::Lits(prev)) =
+                    dst.iter_mut().find(|x| matches!(x, Allowed::Lits(_)))
+                {
+                    for l in ls {
+                        if !prev.contains(&l) {
+                            prev.push(l);
+                        }
+                    }
+                } else {
+                    dst.push(Allowed::Lits(ls));
+                }
+            }
             Allowed::Punct(p) => {
                 if !dst
                     .iter()
@@ -630,9 +724,9 @@ fn expect_admits_string_prefix(e: &Expect, decoded: &[u8]) -> bool {
 fn expect_admits_int_prefix(e: &Expect, text: &str) -> bool {
     match e {
         Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => {
-            node_admits_int_prefix(node, text)
+            node_admits_num_prefix(node, text)
         }
-        Expect::ArrValue { elem, .. } => node_admits_int_prefix(elem, text),
+        Expect::ArrValue { elem, .. } => node_admits_num_prefix(elem, text),
         Expect::Union { branches, .. } => branches
             .iter()
             .any(|b| b.last().is_some_and(|t| expect_admits_int_prefix(t, text))),
@@ -640,18 +734,55 @@ fn expect_admits_int_prefix(e: &Expect, text: &str) -> bool {
     }
 }
 
-fn node_admits_int_prefix(node: &Node, text: &str) -> bool {
+/// Pending-number viability. The lexer guarantees `text` is a
+/// JSON-shaped number prefix (`-?[0-9]*([.][0-9]*)?([eE][+-]?[0-9]*)?`
+/// possibly truncated); `Node::Number` admits any such shape,
+/// `Node::Integer` only shapes still completable as integers.
+fn node_admits_num_prefix(node: &Node, text: &str) -> bool {
     match node {
-        // Lexer guarantees `-?[0-9]*`; digit count is bounded at 19.
-        Node::Integer => true,
+        Node::Number => true,
+        // Float syntax has begun (`.`/`e` present) — no integer
+        // completion exists.
+        Node::Integer => !text.contains(['.', 'e', 'E']),
         Node::Enum(values) => {
             // `-0` lexes to Int(0): normalize before prefix comparison.
             let cmp = if text == "-0" { "0" } else { text };
-            values
-                .iter()
-                .any(|v| matches!(v, EnumValue::Int(i) if i.to_string().starts_with(cmp)))
+            values.iter().any(|v| match v {
+                EnumValue::Int(i) => i.to_string().starts_with(cmp),
+                EnumValue::Float(r) => r.starts_with(cmp),
+                _ => false,
+            })
         }
-        Node::Union(alts) => alts.iter().any(|a| node_admits_int_prefix(a, text)),
+        Node::Union(alts) => alts.iter().any(|a| node_admits_num_prefix(a, text)),
+        _ => false,
+    }
+}
+
+fn expect_admits_lit_prefix(e: &Expect, text: &str) -> bool {
+    match e {
+        Expect::Value { node, .. } => node_admits_lit_prefix(node, text),
+        Expect::ObjValue { ty, .. } => node_admits_lit_prefix(ty, text),
+        Expect::ArrValue { elem, .. } => node_admits_lit_prefix(elem, text),
+        Expect::Union { branches, .. } => branches
+            .iter()
+            .any(|b| b.last().is_some_and(|e| expect_admits_lit_prefix(e, text))),
+        _ => false,
+    }
+}
+
+fn node_admits_lit_prefix(node: &Node, text: &str) -> bool {
+    match node {
+        Node::Boolean => "true".starts_with(text) || "false".starts_with(text),
+        Node::Null => "null".starts_with(text),
+        Node::Enum(values) => values.iter().any(|v| match v {
+            EnumValue::Bool(b) => {
+                let lit: &str = if *b { "true" } else { "false" };
+                lit.starts_with(text)
+            }
+            EnumValue::Null => "null".starts_with(text),
+            _ => false,
+        }),
+        Node::Union(alts) => alts.iter().any(|a| node_admits_lit_prefix(a, text)),
         _ => false,
     }
 }
@@ -678,6 +809,9 @@ fn hash_node(h: &mut DefaultHasher, n: &Node) {
         }
         Node::String => 2u8.hash(h),
         Node::Integer => 3u8.hash(h),
+        Node::Number => 6u8.hash(h),
+        Node::Boolean => 7u8.hash(h),
+        Node::Null => 8u8.hash(h),
         Node::Enum(values) => {
             4u8.hash(h);
             values.len().hash(h);
@@ -691,6 +825,15 @@ fn hash_node(h: &mut DefaultHasher, n: &Node) {
                         1u8.hash(h);
                         i.hash(h);
                     }
+                    crate::schema::EnumValue::Float(r) => {
+                        2u8.hash(h);
+                        r.hash(h);
+                    }
+                    crate::schema::EnumValue::Bool(b) => {
+                        3u8.hash(h);
+                        b.hash(h);
+                    }
+                    crate::schema::EnumValue::Null => 4u8.hash(h),
                 }
             }
         }
@@ -822,6 +965,9 @@ fn value_allowed(node: &Node) -> Vec<Allowed> {
         Node::Array(_) => vec![Allowed::Punct("[")],
         Node::String => vec![Allowed::AnyString],
         Node::Integer => vec![Allowed::AnyInt],
+        Node::Number => vec![Allowed::AnyNum],
+        Node::Boolean => vec![Allowed::Lits(vec!["true", "false"])],
+        Node::Null => vec![Allowed::Lits(vec!["null"])],
         Node::Enum(values) => {
             let strs: Vec<String> = values
                 .iter()
@@ -837,12 +983,35 @@ fn value_allowed(node: &Node) -> Vec<Allowed> {
                     _ => None,
                 })
                 .collect();
+            let floats: Vec<String> = values
+                .iter()
+                .filter_map(|v| match v {
+                    EnumValue::Float(r) => Some(r.clone()),
+                    _ => None,
+                })
+                .collect();
+            let mut lits: Vec<&'static str> = vec![];
+            if values.iter().any(|v| matches!(v, EnumValue::Bool(true))) {
+                lits.push("true");
+            }
+            if values.iter().any(|v| matches!(v, EnumValue::Bool(false))) {
+                lits.push("false");
+            }
+            if values.iter().any(|v| matches!(v, EnumValue::Null)) {
+                lits.push("null");
+            }
             let mut out = vec![];
             if !strs.is_empty() {
                 out.push(Allowed::Strings(strs));
             }
             if !ints.is_empty() {
                 out.push(Allowed::Ints(ints));
+            }
+            if !floats.is_empty() {
+                out.push(Allowed::Floats(floats));
+            }
+            if !lits.is_empty() {
+                out.push(Allowed::Lits(lits));
             }
             out
         }

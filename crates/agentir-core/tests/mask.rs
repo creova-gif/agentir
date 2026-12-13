@@ -53,6 +53,10 @@ fn allowed(p: &mut MaskProvider, _v: &ToyVocab) -> Vec<usize> {
     p.mask().iter_allowed().collect()
 }
 
+fn allowed_ids<V: Vocab>(p: &mut MaskProvider, _v: &V) -> Vec<usize> {
+    p.mask().iter_allowed().collect()
+}
+
 #[test]
 fn start_state_only_allows_object_open() {
     let v = ToyVocab::new();
@@ -268,4 +272,59 @@ fn trailing_comma_dead_end() {
     let ids = allowed(&mut p2, &v);
     assert!(ids.contains(&v.id(",")));
     assert!(ids.contains(&v.id("}")));
+}
+
+#[test]
+fn literal_prefix_tokens_admitted() {
+    // Vocab pieces that split `true`/`false`/`null` mid-literal.
+    const LIT_PIECES: &[&str] = &[
+        "t", "tr", "tru", "true", "f", "fal", "false", "n", "nu", "nul", "null", "u", "ue", "x",
+    ];
+    struct LitVocab {
+        texts: Vec<String>,
+    }
+    impl Vocab for LitVocab {
+        fn len(&self) -> usize {
+            self.texts.len()
+        }
+        fn text(&self, id: usize) -> Option<&str> {
+            self.texts.get(id).map(String::as_str)
+        }
+    }
+    let v = LitVocab {
+        texts: LIT_PIECES.iter().map(|s| s.to_string()).collect(),
+    };
+    let id = |t: &str| v.texts.iter().position(|x| x == t).unwrap();
+
+    // boolean: t*/f* pieces viable, n*/x not
+    let n = compile_schema(r#"{"type":"boolean"}"#).unwrap();
+    let mut p = MaskProvider::new(
+        &n,
+        LitVocab {
+            texts: LIT_PIECES.iter().map(|s| s.to_string()).collect(),
+        },
+    );
+    let ids = allowed_ids(&mut p, &v);
+    for t in ["t", "tr", "tru", "true", "f", "fal", "false"] {
+        assert!(ids.contains(&id(t)), "boolean should admit {t:?}");
+    }
+    for t in ["n", "nu", "nul", "null", "x"] {
+        assert!(!ids.contains(&id(t)), "boolean must not admit {t:?}");
+    }
+
+    // after feeding "tr", only pieces that *extend* the pending buffer
+    // toward `true` stay viable — "tr"+token must itself be a valid
+    // prefix or completion. "true" is rejected: "trtrue" is malformed.
+    p.feed_text("tr").unwrap();
+    let ids = allowed_ids(&mut p, &v);
+    for t in ["u", "ue"] {
+        assert!(ids.contains(&id(t)), "pending `tr` should admit {t:?}");
+    }
+    for t in [
+        "t", "tr", "tru", "true", "f", "fal", "false", "n", "nu", "nul", "null", "x",
+    ] {
+        assert!(!ids.contains(&id(t)), "pending `tr` must not admit {t:?}");
+    }
+    p.feed_text("ue").unwrap(); // completes `true`
+    assert!(p.feed_text("x").is_err());
 }

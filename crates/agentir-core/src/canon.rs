@@ -78,14 +78,19 @@ enum IntClass {
     /// Bare `-`: only digit continuations viable (no value yet).
     BareMinus,
     /// `0` or `-0`: digit continuations rejected (leading-zero rule).
-    Zero,
-    /// `AnyInt` admitted and text is ordinary digits — value irrelevant.
-    Any,
-    /// Enum-int candidates only: sorted suffix each candidate still
-    /// needs (`""` present = pending text completes a candidate). This
-    /// is the transition-closed quotient — the *matching-candidates*
-    /// set alone was unsound: "1" and "12" both match {123,124} but
-    /// have different futures ("12"+"3" completes, "1"+"3" dies).
+    /// `float_ok` distinguishes AnyInt (int-only future) from AnyNum
+    /// (`.5`/`e3` continuations also viable).
+    Zero { float_ok: bool },
+    /// Unconstrained admission and text is ordinary digits — value
+    /// irrelevant. `float_ok` distinguishes AnyInt from AnyNum.
+    Any { float_ok: bool },
+    /// AnyNum admitted and float syntax has begun (`.`/`e` present) —
+    /// every well-shaped continuation is viable.
+    FloatAny,
+    /// Enum-number candidates only: sorted suffix each candidate still
+    /// needs (`""` present = pending text completes a candidate). Int
+    /// candidates contribute their decimal repr; float candidates their
+    /// source repr — pending text prefixes either uniformly.
     Cands(Vec<String>),
 }
 
@@ -96,20 +101,33 @@ fn int_cursor(machine: &Machine, text: &str) -> IntClass {
         return IntClass::BareMinus;
     }
     let allowed = machine.allowed();
+    let has_float = text.contains(['.', 'e', 'E']);
+    let any_num = allowed.iter().any(|a| matches!(a, Allowed::AnyNum));
     let any_int = allowed.iter().any(|a| matches!(a, Allowed::AnyInt));
-    if any_int {
+    if any_num {
+        if has_float {
+            return IntClass::FloatAny;
+        }
+        return if text == "0" || text == "-0" {
+            IntClass::Zero { float_ok: true }
+        } else {
+            IntClass::Any { float_ok: true }
+        };
+    }
+    if any_int && !has_float {
         // `0`/`-0` stay distinct: digit continuations die via the
         // leading-zero rule, unlike ordinary digits under AnyInt.
         return if text == "0" || text == "-0" {
-            IntClass::Zero
+            IntClass::Zero { float_ok: false }
         } else {
-            IntClass::Any
+            IntClass::Any { float_ok: false }
         };
     }
-    let cands: Vec<i64> = allowed
+    let cands: Vec<String> = allowed
         .iter()
         .flat_map(|a| match a {
-            Allowed::Ints(v) => v.to_vec(),
+            Allowed::Ints(v) => v.iter().map(i64::to_string).collect(),
+            Allowed::Floats(v) => v.clone(),
             _ => Vec::new(),
         })
         .collect();
@@ -117,11 +135,29 @@ fn int_cursor(machine: &Machine, text: &str) -> IntClass {
     let cmp = if text == "-0" { "0" } else { text };
     let mut suffixes: Vec<String> = cands
         .iter()
-        .filter_map(|c| c.to_string().strip_prefix(cmp).map(str::to_string))
+        .filter_map(|c| c.strip_prefix(cmp).map(str::to_string))
         .collect();
     suffixes.sort_unstable();
     suffixes.dedup();
     IntClass::Cands(suffixes)
+}
+
+/// Quotient for a pending `true`/`false`/`null` literal — always
+/// candidate-bounded, so the remaining-suffix set is the whole class
+/// (max 3 literals × ≤5 chars; the empty set means dead).
+fn lit_cursor(machine: &Machine, text: &str) -> Vec<String> {
+    let mut suffixes: Vec<String> = machine
+        .allowed()
+        .iter()
+        .flat_map(|a| match a {
+            Allowed::Lits(v) => v.clone(),
+            _ => Vec::new(),
+        })
+        .filter_map(|c| c.strip_prefix(text).map(str::to_string))
+        .collect();
+    suffixes.sort_unstable();
+    suffixes.dedup();
+    suffixes
 }
 
 /// Human-readable quotient-class tag for a `(machine, lexer)` state —
@@ -130,11 +166,13 @@ pub fn state_class(machine: &Machine, lexer: &Lexer) -> &'static str {
     match lexer.pending() {
         Pending::None => "clean",
         Pending::Int(text) => match int_cursor(machine, &text) {
-            IntClass::BareMinus => "int-bare-minus",
-            IntClass::Zero => "int-zero",
-            IntClass::Any => "int-any",
-            IntClass::Cands(..) => "int-cands",
+            IntClass::BareMinus => "num-bare-minus",
+            IntClass::Zero { .. } => "num-zero",
+            IntClass::Any { .. } => "num-any",
+            IntClass::FloatAny => "num-float-any",
+            IntClass::Cands(..) => "num-cands",
         },
+        Pending::Lit(_) => "lit",
         Pending::Str => {
             let dec = lexer.decoded_str_prefix().unwrap_or_default();
             match string_cursor(machine, &dec) {
@@ -157,6 +195,10 @@ pub fn canonical_key(machine: &Machine, lexer: &Lexer) -> u64 {
         Pending::Int(text) => {
             1u8.hash(&mut h);
             int_cursor(machine, &text).hash(&mut h);
+        }
+        Pending::Lit(text) => {
+            3u8.hash(&mut h);
+            lit_cursor(machine, &text).hash(&mut h);
         }
         Pending::Str => {
             2u8.hash(&mut h);

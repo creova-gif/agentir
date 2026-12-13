@@ -86,23 +86,60 @@ fn negative_integer() {
 
 #[test]
 fn malformed_numbers_rejected() {
-    for bad in ["01", "1.5", "1e3", "-", "-x", "12a"] {
-        // "-" alone is a valid *prefix* — only errors once a bad byte
-        // or delimiter follows; test the full-bad cases directly.
-        let _ = bad;
-    }
     assert!(feed_all(&["01,"]).is_err()); // leading zero
-    assert!(feed_all(&["1.5"]).is_err()); // float unsupported
-    assert!(feed_all(&["1e3"]).is_err()); // exponent unsupported
+    assert!(feed_all(&["1.", "x"]).is_err()); // `.` needs a digit next
+    assert!(feed_all(&["1e,"]).is_err()); // `e` needs digit/sign
+    assert!(feed_all(&["1e+,"]).is_err()); // sign needs a digit
     assert!(feed_all(&["-"]).is_ok()); // pending prefix is fine...
     assert!(feed_all(&["-x"]).is_err()); // ...but a letter kills it
+    assert!(feed_all(&["12a"]).is_err()); // letter after digits = literal start... no —
+                                          // `a` isn't t/f/n → lex err
     assert!(feed_all(&["99999999999999999999,"]).is_err()); // i64 overflow
 }
 
 #[test]
+fn float_literals() {
+    for (src, repr) in [
+        ("1.5,", "1.5"),
+        ("-2.5e3]", "-2.5e3"),
+        ("0.25 ", "0.25"),
+        ("1e-2,", "1e-2"),
+        ("3.14E+10}", "3.14E+10"),
+    ] {
+        let out = feed_all(&[src]).unwrap();
+        assert_eq!(out[0], Lexeme::Float(repr.to_string()), "{src}");
+    }
+    // Int still emits for integer-shaped literals
+    assert_eq!(feed_all(&["42,"]).unwrap()[0], Lexeme::Int(42));
+}
+
+#[test]
+fn true_false_null_literals() {
+    let out = feed_all(&["true,false,null,"]).unwrap();
+    assert_eq!(
+        out,
+        vec![
+            Lexeme::Bool(true),
+            Lexeme::Comma,
+            Lexeme::Bool(false),
+            Lexeme::Comma,
+            Lexeme::Null,
+            Lexeme::Comma
+        ]
+    );
+}
+
+#[test]
 fn literals_rejected() {
-    assert!(feed_all(&["true"]).is_err());
-    assert!(feed_all(&["nul"]).is_err());
+    assert!(feed_all(&["nul,"]).is_err()); // truncated
+    assert!(feed_all(&["truex"]).is_err()); // `x` not a valid continuation
+    assert!(feed_all(&["truely"]).is_err());
+    // pending literal buffers across chunks
+    let mut lx = Lexer::new();
+    assert!(lx.feed(b"tr").unwrap().is_empty());
+    assert_eq!(lx.pending(), Pending::Lit("tr".into()));
+    let out = lx.feed(b"ue ").unwrap();
+    assert_eq!(out, vec![Lexeme::Bool(true)]);
 }
 
 #[test]

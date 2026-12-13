@@ -74,11 +74,23 @@ fn unsupported_keyword_names_path() {
 
 #[test]
 fn unsupported_type_rejected() {
-    for ty in ["number", "boolean", "null"] {
+    for ty in ["date", "uint32", "any"] {
         match err(&format!(r#"{{"type":"{ty}"}}"#)) {
             SchemaError::UnsupportedType { .. } => {}
             other => panic!("type {ty}: expected UnsupportedType, got {other}"),
         }
+    }
+}
+
+#[test]
+fn literal_leaf_types_accepted() {
+    for (ty, want) in [
+        ("boolean", "Boolean"),
+        ("null", "Null"),
+        ("number", "Number"),
+    ] {
+        let node = compile_ok(&format!(r#"{{"type":"{ty}"}}"#));
+        assert_eq!(format!("{node:?}").split('(').next().unwrap(), want, "{ty}");
     }
 }
 
@@ -132,15 +144,17 @@ fn type_array_of_scalars_lowers_to_union() {
     assert!(matches!(node, Node::Union(ref alts) if alts.len() == 2));
     // Single-element array behaves like the scalar form.
     assert!(matches!(compile_ok(r#"{"type":["string"]}"#), Node::String));
-    // null/boolean/number inside a type array still reject — they need
-    // lexer literals, not just parser cases.
+    // Literal leaf types participate in type arrays too — the dominant
+    // `["T","null"]` nullable idiom.
     for ty in ["null", "boolean", "number"] {
         let src = format!(r#"{{"type":["{ty}","string"]}}"#);
         assert!(
-            matches!(err(&src), SchemaError::UnsupportedType { .. }),
+            matches!(compile_ok(&src), Node::Union(ref a) if a.len() == 2),
             "{src}"
         );
     }
+    // Genuinely unknown members still reject.
+    err(r#"{"type":["string","uint32"]}"#);
 }
 
 #[test]
@@ -184,15 +198,25 @@ fn enum_accepts_string_and_integer_literals() {
 }
 
 #[test]
-fn enum_rejects_empty_bool_float_object_members() {
+fn enum_rejects_empty_and_object_members() {
     for bad in [
         r#"{"enum":[]}"#,
-        r#"{"enum":[true]}"#,
-        r#"{"enum":[1.5]}"#,
         r#"{"enum":[{}]}"#,
+        r#"{"enum":[["a"]]}"#,
         r#"{"enum":"red"}"#,
     ] {
         assert!(matches!(err(bad), SchemaError::InvalidEnum { .. }), "{bad}");
+    }
+    // Literal members — bool, null, float — are accepted (literal leaves).
+    for (src, n) in [
+        (r#"{"enum":[true,false]}"#, 2),
+        (r#"{"enum":[null]}"#, 1),
+        (r#"{"enum":[1.5,"x",true]}"#, 3),
+    ] {
+        assert!(
+            matches!(compile_ok(src), Node::Enum(ref v) if v.len() == n),
+            "{src}"
+        );
     }
 }
 
