@@ -118,7 +118,9 @@ pub fn vocab_fingerprint(vocab: &dyn Vocab) -> u64 {
 //   {"kind":"enum","values":[{"type":"str"|"int"|"float"|"bool"|"null","value":..}]}
 //   {"kind":"union","alts":[<node>,...]}
 //   {"kind":"ref","id":<u32>,"name":<str>} — arena index into top-level `defs`
-//   {"kind":"boolean"} / {"kind":"null"}
+//   {"kind":"boolean"} / {"kind":"null"} / {"kind":"any"}
+// Object `map` member: {"patterns":[{"regex":<str>,"value":<node>},...],
+// "additional":<node>|null} — omitted for closed objects.
 // Constraint fields are omitted at defaults (back-compat: v1 readers
 // default them to unconstrained).
 
@@ -126,6 +128,7 @@ fn node_to_json(n: &Node) -> Value {
     match n {
         Node::Object {
             fields,
+            map,
             min_props,
             max_props,
         } => {
@@ -142,6 +145,16 @@ fn node_to_json(n: &Node) -> Value {
             }
             if let Some(mx) = max_props {
                 m["max_props"] = json!(mx);
+            }
+            if let Some(map) = map {
+                m["map"] = json!({
+                    "patterns": map.patterns.iter().map(|(p, ty)| json!({
+                        "regex": p.source(),
+                        "value": node_to_json(ty),
+                    })).collect::<Vec<_>>(),
+                    "additional": map.additional.as_ref().map(node_to_json)
+                        .unwrap_or(Value::Bool(false)),
+                });
             }
             m
         }
@@ -207,6 +220,7 @@ fn node_to_json(n: &Node) -> Value {
             "alts": alts.iter().map(node_to_json).collect::<Vec<_>>(),
         }),
         Node::Ref { id, name } => json!({ "kind": "ref", "id": id, "name": name.as_ref() }),
+        Node::Any => json!({ "kind": "any" }),
     }
 }
 
@@ -249,8 +263,45 @@ fn value_to_node(v: &Value, depth: usize) -> Result<Node, ArtifactError> {
                 )?;
                 fields.push(Field { name, ty, required });
             }
+            let map = match obj.get("map") {
+                None => None,
+                Some(mv) => {
+                    let mo = mv.as_object().ok_or_else(|| bad("map must be an object"))?;
+                    let mut patterns = Vec::new();
+                    if let Some(ps) = mo.get("patterns").and_then(Value::as_array) {
+                        for pv in ps {
+                            let po = pv
+                                .as_object()
+                                .ok_or_else(|| bad("map pattern must be object"))?;
+                            let src = po
+                                .get("regex")
+                                .and_then(Value::as_str)
+                                .ok_or_else(|| bad("map pattern missing `regex`"))?;
+                            let dfa = Arc::new(
+                                crate::pattern::PatternDfa::compile(src)
+                                    .map_err(|e| bad(&format!("map pattern: {e}")))?,
+                            );
+                            let ty = value_to_node(
+                                po.get("value")
+                                    .ok_or_else(|| bad("map pattern missing `value`"))?,
+                                depth + 1,
+                            )?;
+                            patterns.push((dfa, ty));
+                        }
+                    }
+                    let additional = match mo.get("additional") {
+                        None | Some(Value::Bool(false)) => None,
+                        Some(av) => Some(value_to_node(av, depth + 1)?),
+                    };
+                    Some(std::sync::Arc::new(crate::ir::MapSpec {
+                        patterns,
+                        additional,
+                    }))
+                }
+            };
             Ok(Node::Object {
                 fields: std::sync::Arc::new(fields),
+                map,
                 min_props: u32_field(obj, "min_props")?.unwrap_or(0),
                 max_props: u32_field(obj, "max_props")?,
             })
@@ -286,6 +337,7 @@ fn value_to_node(v: &Value, depth: usize) -> Result<Node, ArtifactError> {
         }),
         "boolean" => Ok(Node::Boolean),
         "null" => Ok(Node::Null),
+        "any" => Ok(Node::Any),
         "enum" => {
             let values_v = obj
                 .get("values")
@@ -435,7 +487,20 @@ fn validate_ref_ids(n: &Node, len: u32) -> Result<(), ArtifactError> {
             }
             Ok(())
         }
-        Node::Object { fields, .. } => fields.iter().try_for_each(|f| validate_ref_ids(&f.ty, len)),
+        Node::Object { fields, map, .. } => {
+            fields
+                .iter()
+                .try_for_each(|f| validate_ref_ids(&f.ty, len))?;
+            if let Some(m) = map {
+                m.patterns
+                    .iter()
+                    .try_for_each(|(_, ty)| validate_ref_ids(ty, len))?;
+                if let Some(a) = &m.additional {
+                    validate_ref_ids(a, len)?;
+                }
+            }
+            Ok(())
+        }
         Node::Array { elem, .. } => validate_ref_ids(elem, len),
         Node::Union(alts) => alts.iter().try_for_each(|a| validate_ref_ids(a, len)),
         _ => Ok(()),
@@ -815,6 +880,20 @@ mod tests {
             "note":{"type":"string"}
         },"required":["id"]}"#;
         let a = Artifact::compile(schema).unwrap();
+        let b = Artifact::from_bytes(&a.to_bytes().unwrap()).unwrap();
+        assert_eq!(a.ir, b.ir);
+    }
+
+    #[test]
+    fn round_trip_map_object() {
+        let schema = r#"{"type":"object","patternProperties":{
+            "^x-":{"type":"integer"}},
+            "additionalProperties":{"type":"string"}}"#;
+        let a = Artifact::compile(schema).unwrap();
+        let b = Artifact::from_bytes(&a.to_bytes().unwrap()).unwrap();
+        assert_eq!(a.ir, b.ir);
+        // `additionalProperties:true` lowers to the open `any` node.
+        let a = Artifact::compile(r#"{"type":"object","additionalProperties":true}"#).unwrap();
         let b = Artifact::from_bytes(&a.to_bytes().unwrap()).unwrap();
         assert_eq!(a.ir, b.ir);
     }

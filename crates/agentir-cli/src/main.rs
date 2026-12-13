@@ -512,7 +512,7 @@ fn validate(schema: &str, json_out: bool) {
 fn ir_stats(node: &agentir_core::Node) -> (usize, usize, usize) {
     use agentir_core::Node;
     match node {
-        Node::Object { fields, .. } => {
+        Node::Object { fields, map, .. } => {
             let mut n = 1;
             let mut f = fields.len();
             let mut e = 0;
@@ -521,6 +521,20 @@ fn ir_stats(node: &agentir_core::Node) -> (usize, usize, usize) {
                 n += cn;
                 f += cf;
                 e += ce;
+            }
+            if let Some(m) = map {
+                for (_, ty) in m.patterns.iter() {
+                    let (cn, cf, ce) = ir_stats(ty);
+                    n += cn;
+                    f += cf;
+                    e += ce;
+                }
+                if let Some(a) = &m.additional {
+                    let (cn, cf, ce) = ir_stats(a);
+                    n += cn;
+                    f += cf;
+                    e += ce;
+                }
             }
             (n, f, e)
         }
@@ -608,6 +622,7 @@ fn print_ir(node: &agentir_core::ir::Node, depth: usize) {
     match node {
         Node::Object {
             fields,
+            map,
             min_props,
             max_props,
         } => {
@@ -617,6 +632,16 @@ fn print_ir(node: &agentir_core::ir::Node, depth: usize) {
                 let req = if f.required { "required" } else { "optional" };
                 println!("{pad}  .{} ({req})", f.name);
                 print_ir(&f.ty, depth + 2);
+            }
+            if let Some(m) = map {
+                for (p, ty) in m.patterns.iter() {
+                    println!("{pad}  /{}/ (pattern)", p.source());
+                    print_ir(ty, depth + 2);
+                }
+                if let Some(a) = &m.additional {
+                    println!("{pad}  * (additional)");
+                    print_ir(a, depth + 2);
+                }
             }
         }
         Node::Array {
@@ -667,6 +692,7 @@ fn print_ir(node: &agentir_core::ir::Node, depth: usize) {
             }
         }
         Node::Ref { id, name } => println!("{pad}$ref → defs[{id}] ({name})"),
+        Node::Any => println!("{pad}any"),
     }
 }
 

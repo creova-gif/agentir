@@ -48,6 +48,11 @@ enum Cursor {
     Pat(u32, u32),
     /// Decoded prefix that is a prefix of ≥1 candidate.
     Prefix(Vec<u8>),
+    /// Pending key under a map object — `(remaining suffixes of
+    /// prefix-matched unwritten fields, per-pattern DFA states,
+    /// additional-open)`. Bounded, unlike the raw key prefix (an open
+    /// map admits arbitrary key text).
+    MapKey(Vec<Vec<u8>>, Vec<u32>, bool),
     /// Decoded prefix matching no candidate.
     Dead,
 }
@@ -57,6 +62,17 @@ enum Cursor {
 /// `AnyString` short-circuits to `Cursor::Any`).
 fn string_cursor(machine: &Machine, decoded: &[u8]) -> Cursor {
     let allowed = machine.allowed();
+    // Map-key positions advertise `AnyString` but gate the *completed*
+    // key — the bounded quotient is (remaining field-name suffixes,
+    // per-pattern DFA states, additional-open); two prefixes with the
+    // same tuple admit identical continuation masks.
+    if let Some(c) = machine.map_key_cursor(decoded) {
+        return if c.viable {
+            Cursor::MapKey(c.field_rests, c.pattern_states, c.additional_open)
+        } else {
+            Cursor::Dead
+        };
+    }
     if allowed.iter().any(|a| matches!(a, Allowed::AnyString)) {
         if let Some(pat) = machine.str_pattern() {
             let state = pat.state_after(decoded);
@@ -222,6 +238,7 @@ pub fn state_class(machine: &Machine, lexer: &Lexer) -> &'static str {
                 Cursor::Any | Cursor::AnyLen(_) => "str-any",
                 Cursor::Pat(..) => "str-pat",
                 Cursor::Prefix(_) => "str-prefix",
+                Cursor::MapKey(..) => "str-mapkey",
                 Cursor::Dead => "str-dead",
             }
         }

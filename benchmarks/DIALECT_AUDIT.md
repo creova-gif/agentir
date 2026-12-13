@@ -5,11 +5,11 @@ Every node in three real schemas classified against the v0 whitelist
 (committed; re-runnable). Schemas fetched from schemastore.org — provenance
 URLs below; not committed (upstream licensing).
 
-| schema | nodes | v0 | +relax | +unions | +literals | +constraints | +`$ref` | +`pattern` (2026-12-13) | top remaining blockers |
-|---|---|---|---|---|---|---|---|---|---|
-| `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 332 | 44.5% | 48.2% | 54.5% | 58.4% | 59.6% | 84.3% | **85.5%** | `additionalProperties` 13, `ref:external` 9, `patternProperties` 8, `type:[multi]+shape` 5 |
-| `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 483 | 19.5% | 35.2% | 44.7% | 56.1% | 60.5% | 82.2% | **83.2%** | `ref:sibling` 41, `not` 9, `patternProperties` 7, `additionalProperties` 6 |
-| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 587 | 11.9% | 13.8% | 42.9% | 90.5% | 93.0% | 95.2% | **95.9%** | `cons:misplaced` 17 (pattern w/o `type`), `additionalProperties` 3 |
+| schema | nodes | v0 | +relax | +unions | +literals | +constraints | +`$ref` | +`pattern` | +maps (2026-12-13) | top remaining blockers |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 332 | 44.5% | 48.2% | 54.5% | 58.4% | 59.6% | 84.3% | 85.5% | **91.9%** | `ref:external` 9, `type:[multi]+shape` 5, `cons:misplaced`, `unknown` |
+| `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 483 | 19.5% | 35.2% | 44.7% | 56.1% | 60.5% | 82.2% | 83.2% | **85.9%** | `ref:sibling` 41, `not` 9, `unknown`, `required:non-array` |
+| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 587 | 11.9% | 13.8% | 42.9% | 90.5% | 93.0% | 95.2% | 95.9% | **96.4%** | `cons:misplaced` 17 (pattern w/o `type`), `uniqueItems:composite` |
 
 The "v0 + relax" column measures the parser relaxations shipped the same
 day as this audit: ignorable-annotation whitelist (`default`, `$comment`,
@@ -79,6 +79,18 @@ required in v0 — the 17 `cons:misplaced` in tsconfig). The canonical
 fingerprint quotients the DFA state per pending string, so mask tables
 stay correct under pattern pruning.
 
+The "maps" column adds `additionalProperties` (`false`/`true`/subschema)
+and `patternProperties` — open/map-of objects. `Node::Object` gains a
+`map: {patterns: Vec<(PatternDfa, Node)>, additional: Option<Node>}`
+slot; `additionalProperties: true` lowers to `Node::Any`, a new leaf
+that admits any value including nested `{"a":{"b":1}}` (it opens an
+unconstrained map object/array at feed). Key admission resolves named
+field → first matching pattern DFA → `additional` → reject; the mask
+gates *pending* key prefixes by pattern viability plus remaining named
+candidates, and the canonical fingerprint quotients on a bounded tuple
+(remaining field suffixes + per-pattern DFA states + additional-open)
+so cache correctness holds where the raw key text is unbounded.
+
 Each node reports its first blocker only — sub-schema blockers under a
 blocked parent still count independently (the audit walks into them).
 
@@ -97,7 +109,7 @@ Cross-schema node counts (first-blocker attribution):
 | ~~`pattern`/`minLength`/bounds/`uniqueItems`~~ **SHIPPED** | ~~50~~ | cardinality + numeric + regex |
 | ~~`type:[multi]` with unsupported kinds (`["string","null"]`)~~ **SHIPPED** | ~~35~~ | nullable idiom |
 | ~~`type:number`~~ **SHIPPED** | ~~14~~ | leaf literal (float lexeme) |
-| `additionalProperties: <schema>` + `patternProperties` | **~35** | map-of construct |
+| ~~`additionalProperties: <schema>` + `patternProperties`~~ **SHIPPED** | ~~35~~ | map-of construct |
 | ~~`pattern`~~ **SHIPPED** | ~~27~~ | regex→dense-DFA sub-FSM |
 
 1. ~~Ignore annotations~~ **SHIPPED 2026-12-12** — whitelist covers the
@@ -134,9 +146,21 @@ Cross-schema node counts (first-blocker attribution):
    fingerprint carries the DFA state quotient. `enum` member filtering
    and `type`-array application reuse the constraint-plumbing shipped
    the same day. Was the largest single-keyword win (~27 nodes).
-7. **`additionalProperties: <schema>` + `patternProperties`** — map-of
-   construct (dependency tables, config maps); unbounded-key object
-   states (~22 + ~15 nodes).
+7. ~~**`additionalProperties` + `patternProperties`**~~ **SHIPPED
+   2026-12-13** — map-of constructs: `Object.map = {patterns,
+   additional}`; `additionalProperties` accepts `false`/`true`/
+   subschema (`true` lowers to `Node::Any`, which also opens
+   unconstrained objects/arrays at feed). Key resolution: named field
+   → first matching pattern DFA → `additional` → reject. Overlapping
+   `patternProperties` rejected at parse (product-DFA emptiness —
+   ambiguous value routing), as are named-field/pattern collisions.
+   Canonical fingerprint carries a bounded quotient per pending key
+   (remaining field-name suffixes + per-pattern DFA states +
+   additional-open) — not the raw key text, which is unbounded under
+   open maps. **Dialect deviation, intentional:** absent
+   `additionalProperties` stays *closed* even alongside
+   `patternProperties` (stock JSON Schema: omitted AP = open) —
+   preserves the dialect's uniform "unlisted = unpermitted" invariant.
 8. **`$ref` siblings (conjunction)** — `{"$ref":…, "oneOf":…}`/`"type"`
    compose the ref with a constraint; needs intersection semantics the
    mask can't express (~41 nodes, all in github-workflow). Adjacent:
@@ -146,10 +170,10 @@ Cross-schema node counts (first-blocker attribution):
 
 - moat-G's "128k+ real-schema tables" reframes honestly: table compile
   at 151k vocab is already proven; dialect coverage was the ceiling and
-  is now 83–96% across the three fixtures. The remaining frontier is
-  maps (`additionalProperties`/`patternProperties`, ~35), conjunction
-  forms (`$ref` siblings ~41, `not`/`allOf` ~12), and multi-document
-  `ref:external` (~9).
+  is now 86–96% across the three fixtures. The remaining frontier is
+  conjunction forms (`$ref` siblings ~41, `not`/`allOf` ~12), multi-
+  document `ref:external` (~9), and composite `uniqueItems`/`items`
+  tuples (each <5 nodes).
 - Importer path benefits identically — real OpenAI `tools` specs hit
   the same constructs (nested `anyOf` in parameter objects, `$ref` in
   shared definitions — now resolved).

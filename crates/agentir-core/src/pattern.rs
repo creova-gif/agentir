@@ -111,6 +111,31 @@ impl PatternDfa {
         self.reach_accept.contains(&state)
     }
 
+    /// Could one key match BOTH patterns? (`patternProperties` applies
+    /// every matching schema — an overlap would require value-level
+    /// conjunction the IR can't express, so the parser rejects it.
+    /// Product-DFA reachability: BFS over (s1, s2) byte-step pairs,
+    /// overlap iff a pair is reached where both EOI states match.)
+    pub fn intersects(&self, other: &PatternDfa) -> bool {
+        let mut seen: HashSet<(usize, usize)> = HashSet::new();
+        let mut work = vec![(self.start, other.start)];
+        seen.insert((self.start.as_usize(), other.start.as_usize()));
+        while let Some((a, b)) = work.pop() {
+            if self.dfa.is_match_state(self.dfa.next_eoi_state(a))
+                && other.dfa.is_match_state(other.dfa.next_eoi_state(b))
+            {
+                return true;
+            }
+            for byte in 0..=255u8 {
+                let pair = (self.dfa.next_state(a, byte), other.dfa.next_state(b, byte));
+                if seen.insert((pair.0.as_usize(), pair.1.as_usize())) {
+                    work.push(pair);
+                }
+            }
+        }
+        false
+    }
+
     /// DFA state after consuming `bytes` — exposed for the canonical
     /// fingerprint (same state ⇒ same completion set ⇒ same mask).
     pub(crate) fn state_after(&self, bytes: &[u8]) -> StateID {

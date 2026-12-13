@@ -105,7 +105,7 @@ def first_blocker(node: dict, depth: int, doc) -> str | None:
     for k in ("allOf", "not"):
         if k in node:
             return k
-    for k in ("patternProperties", "dependentRequired"):
+    for k in ("dependentRequired",):
         if k in node:
             return k
     ty = node.get("type")
@@ -212,8 +212,8 @@ def first_blocker(node: dict, depth: int, doc) -> str | None:
     if "required" in node and not isinstance(node["required"], list):
         return "required:non-array"
     ap = node.get("additionalProperties", False)
-    if ap is not False:
-        return "additionalProperties"
+    if not (ap is False or ap is True or isinstance(ap, dict)):
+        return "additionalProperties:type"
     if "items" in node and isinstance(node["items"], list):
         return "items:tuple"
     return None

@@ -21,9 +21,13 @@ use crate::schema::{EnumValue, NumBounds, Schema};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Node {
     /// JSON object: ordered fields with required/optional markers,
-    /// plus minProperties/maxProperties cardinality bounds.
+    /// plus minProperties/maxProperties cardinality bounds. `map` is
+    /// `Some` when `patternProperties`/`additionalProperties` admit
+    /// keys beyond the named fields — `None` is the closed object
+    /// (`additionalProperties` absent or `false`, dialect default).
     Object {
         fields: Arc<Vec<Field>>,
+        map: Option<Arc<MapSpec>>,
         min_props: u32,
         max_props: Option<u32>,
     },
@@ -63,6 +67,10 @@ pub enum Node {
     /// point: the machine resolves the arena entry on demand, so a
     /// recursive schema is a finite graph, not an infinite tree.
     Ref { id: u32, name: Arc<str> },
+    /// Any JSON value — the `true` schema. Reached via
+    /// `additionalProperties: true` (or a `patternProperties`-matched
+    /// key under an open object).
+    Any,
 }
 
 /// One object field: name + type + whether it may be omitted.
@@ -71,6 +79,22 @@ pub struct Field {
     pub name: String,
     pub ty: Node,
     pub required: bool,
+}
+
+/// `patternProperties` + `additionalProperties` — the object admits
+/// keys beyond the named `fields`. Key resolution order (JSON Schema):
+/// named `fields` first, then each `patterns` entry, then `additional`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapSpec {
+    /// Key regexes → value schema. Pairwise disjoint — a key matching
+    /// two patterns would need value-level conjunction, so the parser
+    /// rejects overlapping pairs (product-DFA emptiness check).
+    pub patterns: Vec<(Arc<crate::pattern::PatternDfa>, Node)>,
+    /// Fallback schema for keys neither named nor pattern-matched —
+    /// `None` is `additionalProperties: false` (also the dialect's
+    /// absent-default, consistent with closed `map: None` objects).
+    /// `Some(Node::Any)` is `additionalProperties: true`.
+    pub additional: Option<Node>,
 }
 
 impl Node {
@@ -83,6 +107,7 @@ impl Node {
         match self {
             Node::Object {
                 fields,
+                map,
                 min_props,
                 max_props,
             } => {
@@ -98,6 +123,23 @@ impl Node {
                 m.insert("type".into(), json!("object"));
                 m.insert("properties".into(), Value::Object(props));
                 m.insert("required".into(), Value::Array(required));
+                if let Some(map) = map {
+                    if !map.patterns.is_empty() {
+                        let pp: Map<String, Value> = map
+                            .patterns
+                            .iter()
+                            .map(|(p, ty)| (p.source().to_string(), ty.to_json_schema()))
+                            .collect();
+                        m.insert("patternProperties".into(), Value::Object(pp));
+                    }
+                    m.insert(
+                        "additionalProperties".into(),
+                        map.additional
+                            .as_ref()
+                            .map(|a| a.to_json_schema())
+                            .unwrap_or(Value::Bool(false)),
+                    );
+                }
                 if *min_props > 0 {
                     m.insert("minProperties".into(), json!(min_props));
                 }
@@ -177,6 +219,7 @@ impl Node {
                     .collect::<Vec<_>>(),
             }),
             Node::Ref { name, .. } => json!({ "$ref": name.as_ref() }),
+            Node::Any => Value::Bool(true),
         }
     }
 }
@@ -194,6 +237,7 @@ pub fn lower(schema: &Schema, def_names: &[String]) -> Node {
         Schema::Object {
             properties,
             required,
+            map,
             min_props,
             max_props,
         } => Node::Object {
@@ -207,6 +251,16 @@ pub fn lower(schema: &Schema, def_names: &[String]) -> Node {
                     })
                     .collect(),
             ),
+            map: map.as_ref().map(|m| {
+                Arc::new(MapSpec {
+                    patterns: m
+                        .patterns
+                        .iter()
+                        .map(|(p, sub)| (p.clone(), lower(sub, def_names)))
+                        .collect(),
+                    additional: m.additional.as_ref().map(|a| lower(a, def_names)),
+                })
+            }),
             min_props: *min_props,
             max_props: *max_props,
         },
@@ -269,6 +323,7 @@ pub fn lower(schema: &Schema, def_names: &[String]) -> Node {
                 .unwrap_or_default()
                 .into(),
         },
+        Schema::Any => Node::Any,
     }
 }
 

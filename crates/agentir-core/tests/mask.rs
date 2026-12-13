@@ -421,3 +421,62 @@ fn pattern_dead_prefix_prunes_all_continuations() {
     assert!(ids.contains(&id("\"")), "`a` is complete -- close ok");
     assert!(!ids.contains(&id("1")), "`a1` leaves the anchored run");
 }
+
+// ----- map-key prefix viability -----
+
+#[test]
+fn map_key_prefix_viability_gates_continuations() {
+    let v = ToyVocab::new();
+    // Pattern-routed map, closed — keys must start "x-".
+    let n = compile_schema(
+        r#"{"type":"object","patternProperties":{"^x-":{"type":"integer"}},
+            "additionalProperties":false}"#,
+    )
+    .unwrap();
+    let mut p = MaskProvider::new(&n, ToyVocab::new());
+    p.feed_text("{\"").unwrap();
+    // Empty pending: 'x' opens a viable key; 'na' cannot reach `^x-`.
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("x")));
+    assert!(!ids.contains(&v.id("na")));
+    p.feed_text("x").unwrap();
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("-"))); // "x-" still alive
+    p.feed_text("-").unwrap();
+    p.feed_text("a").unwrap();
+    // Key "x-a" matches `^x-` — `":"` completes key+colon; `me"` also
+    // completes a key ("x-ame") that still matches; `"}"` dies because
+    // `}` can't follow the key without a colon.
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("\":")));
+    assert!(ids.contains(&v.id("me\"")));
+    assert!(!ids.contains(&v.id("\"}")));
+
+    // A pending key that can reach nothing masks every token.
+    let mut p = MaskProvider::new(&n, ToyVocab::new());
+    p.feed_text("{\"").unwrap();
+    p.feed_text("na").unwrap();
+    assert!(allowed(&mut p, &v).is_empty());
+}
+
+#[test]
+fn open_map_keys_all_viable() {
+    let v = ToyVocab::new();
+    let n = compile_schema(r#"{"type":"object","additionalProperties":true}"#).unwrap();
+    let mut p = MaskProvider::new(&n, ToyVocab::new());
+    p.feed_text("{\"").unwrap();
+    p.feed_text("na").unwrap();
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("me\""))); // completes key "name"
+    assert!(ids.contains(&v.id("-")));
+    // Named-field prefixes stay viable under an open map too.
+    let n = compile_schema(
+        r#"{"type":"object","properties":{"name":{"type":"string"}},
+            "additionalProperties":true}"#,
+    )
+    .unwrap();
+    let mut p = MaskProvider::new(&n, ToyVocab::new());
+    p.feed_text("{\"").unwrap();
+    p.feed_text("na").unwrap();
+    assert!(allowed(&mut p, &v).contains(&v.id("me\"")));
+}

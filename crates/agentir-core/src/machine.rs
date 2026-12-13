@@ -16,7 +16,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::error::DecodeError;
-use crate::ir::{Field, Node};
+use crate::ir::{Field, MapSpec, Node};
 use crate::schema::{EnumValue, NumBounds};
 
 /// Atomic JSON lexemes the machine consumes. The tokenizer layer maps
@@ -60,9 +60,26 @@ pub enum Allowed {
     Lits(Vec<&'static str>),
 }
 
+/// Canonical-key material for a pending object key under a map — see
+/// `Machine::map_key_cursor` and `canon::Cursor::MapKey`.
+pub(crate) struct MapKeyCursor {
+    /// `ctx.admits_key_prefix(decoded)` — the whole-prefix viability.
+    pub(crate) viable: bool,
+    /// Remaining suffix of each unwritten named field still
+    /// prefix-matched by the pending key.
+    pub(crate) field_rests: Vec<Vec<u8>>,
+    /// Per-`patternProperties` DFA state after the pending key.
+    pub(crate) pattern_states: Vec<u32>,
+    /// `additionalProperties` present (every further key admitted).
+    pub(crate) additional_open: bool,
+}
+
 #[derive(Debug, Clone)]
 struct ObjCtx {
     fields: Arc<Vec<Field>>,
+    /// `patternProperties`/`additionalProperties` — `Some` admits keys
+    /// beyond `fields` (see `value_ty`); `None` is the closed object.
+    map: Option<Arc<MapSpec>>,
     used: HashSet<String>,
     satisfied: HashSet<String>, // required fields completed
     min_props: u32,
@@ -70,9 +87,15 @@ struct ObjCtx {
 }
 
 impl ObjCtx {
-    fn new(fields: Arc<Vec<Field>>, min_props: u32, max_props: Option<u32>) -> Self {
+    fn new(
+        fields: Arc<Vec<Field>>,
+        map: Option<Arc<MapSpec>>,
+        min_props: u32,
+        max_props: Option<u32>,
+    ) -> Self {
         Self {
             fields,
+            map,
             used: HashSet::new(),
             satisfied: HashSet::new(),
             min_props,
@@ -87,8 +110,52 @@ impl ObjCtx {
     fn can_take_more(&self) -> bool {
         self.max_props.is_none_or(|m| (self.used.len() as u32) < m)
     }
+    /// Another key can still be admitted — an unused named field, or
+    /// any key under an open map.
+    fn admits_more_keys(&self) -> bool {
+        self.fields.iter().any(|f| !self.used.contains(&f.name))
+            || self
+                .map
+                .as_ref()
+                .is_some_and(|m| m.additional.is_some() || !m.patterns.is_empty())
+    }
     fn field(&self, name: &str) -> Option<&Field> {
         self.fields.iter().find(|f| f.name == name)
+    }
+    /// Value schema for a completed key: named field first, then the
+    /// (disjoint) pattern entry that matches, then `additional`.
+    /// `None` — key rejected.
+    fn value_ty(&self, name: &str) -> Option<Node> {
+        if let Some(f) = self.field(name) {
+            return Some(f.ty.clone());
+        }
+        let map = self.map.as_ref()?;
+        for (pat, ty) in &map.patterns {
+            if pat.matches(name) {
+                return Some(ty.clone());
+            }
+        }
+        map.additional.clone()
+    }
+    /// Could this decoded key *prefix* still complete to an admitted
+    /// key? Named-field prefix, or an open `additional` (any key), or
+    /// a pattern the prefix can still match (mask-time over-approx —
+    /// `value_ty` is the exact check at completion).
+    fn admits_key_prefix(&self, decoded: &[u8]) -> bool {
+        if self
+            .fields
+            .iter()
+            .filter(|f| !self.used.contains(&f.name))
+            .any(|f| f.name.as_bytes().starts_with(decoded))
+        {
+            return true;
+        }
+        match &self.map {
+            None => false,
+            Some(m) => {
+                m.additional.is_some() || m.patterns.iter().any(|(p, _)| p.prefix_viable(decoded))
+            }
+        }
     }
     fn required_done(&self) -> bool {
         self.fields
@@ -356,6 +423,43 @@ impl Machine {
         self.stack.last().and_then(|e| top(e, &self.defs))
     }
 
+    /// Key-prefix viability at a map-admitting `ObjKeyOrEnd` (None
+    /// otherwise). Under a map the pending key text changes the mask —
+    /// a prefix that can complete to no admitted key is dead — so the
+    /// canonical cursor must carry viability, not just `AnyString`.
+    /// Bounded quotient material for a pending key under a map object —
+    /// see `map_key_cursor`. Two prefixes with equal fields admit
+    /// identical continuation masks; unlike the raw prefix this is
+    /// bounded (fields finite, DFA states finite).
+    pub(crate) fn map_key_cursor(&self, decoded: &[u8]) -> Option<MapKeyCursor> {
+        fn top(e: &Expect, decoded: &[u8]) -> Option<MapKeyCursor> {
+            match e {
+                Expect::ObjKeyOrEnd { ctx, .. } => ctx.map.as_ref().map(|m| MapKeyCursor {
+                    viable: ctx.admits_key_prefix(decoded),
+                    field_rests: ctx
+                        .fields
+                        .iter()
+                        .filter(|f| {
+                            !ctx.used.contains(&f.name) && f.name.as_bytes().starts_with(decoded)
+                        })
+                        .map(|f| f.name.as_bytes()[decoded.len()..].to_vec())
+                        .collect(),
+                    pattern_states: m
+                        .patterns
+                        .iter()
+                        .map(|(p, _)| p.state_after(decoded).as_usize() as u32)
+                        .collect(),
+                    additional_open: m.additional.is_some(),
+                }),
+                Expect::Union { branches, .. } => branches
+                    .iter()
+                    .find_map(|b| b.last().and_then(|t| top(t, decoded))),
+                _ => None,
+            }
+        }
+        self.stack.last().and_then(|e| top(e, decoded))
+    }
+
     /// Numeric bounds on the current numeric expectation (if any) —
     /// the canonical quotient includes the pending digits verbatim
     /// under bounds since viability is text-dependent.
@@ -549,6 +653,10 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme, defs: &[Node]) -> Result<
                     Err(dead("string not in enum"))
                 }
             }
+            Node::Any => {
+                unique_check(&mut kont, &Lexeme::Str(s))?;
+                complete_on(stack, &kont)
+            }
             _ => Err(dead("string where non-string expected")),
         },
         (Expect::Value { node, mut kont }, Lexeme::Int(i)) => match node {
@@ -566,6 +674,10 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme, defs: &[Node]) -> Result<
                 } else {
                     Err(dead("integer not in enum"))
                 }
+            }
+            Node::Any => {
+                unique_check(&mut kont, &Lexeme::Int(i))?;
+                complete_on(stack, &kont)
             }
             _ => Err(dead("integer where non-integer expected")),
         },
@@ -590,6 +702,10 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme, defs: &[Node]) -> Result<
                     Err(dead("number not in enum"))
                 }
             }
+            Node::Any => {
+                unique_check(&mut kont, &Lexeme::Float(text))?;
+                complete_on(stack, &kont)
+            }
             _ => Err(dead("number where non-number expected")),
         },
         (Expect::Value { node, mut kont }, Lexeme::Bool(b)) => match node {
@@ -604,6 +720,10 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme, defs: &[Node]) -> Result<
                 } else {
                     Err(dead("boolean not in enum"))
                 }
+            }
+            Node::Any => {
+                unique_check(&mut kont, &Lexeme::Bool(b))?;
+                complete_on(stack, &kont)
             }
             _ => Err(dead("boolean where non-boolean expected")),
         },
@@ -620,6 +740,10 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme, defs: &[Node]) -> Result<
                     Err(dead("null not in enum"))
                 }
             }
+            Node::Any => {
+                unique_check(&mut kont, &Lexeme::Null)?;
+                complete_on(stack, &kont)
+            }
             _ => Err(dead("null where non-null expected")),
         },
 
@@ -627,11 +751,30 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme, defs: &[Node]) -> Result<
         (Expect::Value { node, kont }, Lexeme::LBrace) => match node {
             Node::Object {
                 fields,
+                map,
                 min_props,
                 max_props,
             } => {
                 stack.push(Expect::ObjKeyOrEnd {
-                    ctx: ObjCtx::new(fields, min_props, max_props),
+                    ctx: ObjCtx::new(fields, map, min_props, max_props),
+                    kont,
+                    allow_close: true,
+                });
+                Ok(false)
+            }
+            // `Node::Any` opens an unconstrained object — every key
+            // maps to `Any`.
+            Node::Any => {
+                stack.push(Expect::ObjKeyOrEnd {
+                    ctx: ObjCtx::new(
+                        Arc::new(Vec::new()),
+                        Some(Arc::new(MapSpec {
+                            patterns: Vec::new(),
+                            additional: Some(Node::Any),
+                        })),
+                        0,
+                        None,
+                    ),
                     kont,
                     allow_close: true,
                 });
@@ -648,6 +791,15 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme, defs: &[Node]) -> Result<
             } => {
                 stack.push(Expect::ArrValue {
                     ctx: ArrCtx::new(elem, min_items, max_items, unique),
+                    kont,
+                    allow_close: true,
+                });
+                Ok(false)
+            }
+            // `Node::Any` opens an unconstrained `Any[]`.
+            Node::Any => {
+                stack.push(Expect::ArrValue {
+                    ctx: ArrCtx::new(Arc::new(Node::Any), 0, None, false),
                     kont,
                     allow_close: true,
                 });
@@ -675,7 +827,7 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme, defs: &[Node]) -> Result<
                 Err(dead("object closed with required fields missing"))
             }
         }
-        (Expect::ObjKeyOrEnd { ctx, kont, .. }, Lexeme::Str(name)) => match ctx.field(&name) {
+        (Expect::ObjKeyOrEnd { ctx, kont, .. }, Lexeme::Str(name)) => match ctx.value_ty(&name) {
             Some(_) if !ctx.used.contains(&name) => {
                 stack.push(Expect::ObjColon { ctx, name, kont });
                 Ok(false)
@@ -684,9 +836,8 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme, defs: &[Node]) -> Result<
         },
         (Expect::ObjColon { ctx, name, kont }, Lexeme::Colon) => {
             let ty = ctx
-                .field(&name)
-                .map(|f| f.ty.clone())
-                .ok_or_else(|| dead("internal: colon for unknown field"))?;
+                .value_ty(&name)
+                .ok_or_else(|| dead("internal: colon for unknown key"))?;
             stack.push(Expect::ObjValue {
                 ctx,
                 name,
@@ -699,8 +850,9 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme, defs: &[Node]) -> Result<
             // A comma promises another field; in a closed object
             // where every field is used, nothing can follow — the
             // next position (no close, no candidates) is a certain
-            // dead end, so reject the comma here instead.
-            if !ctx.fields.iter().any(|f| !ctx.used.contains(&f.name)) {
+            // dead end, so reject the comma here instead. An open map
+            // always admits another key.
+            if !ctx.admits_more_keys() {
                 return Err(dead("comma after last field"));
             }
             if !ctx.can_take_more() {
@@ -833,12 +985,22 @@ fn expect_allowed(e: &Expect, defs: &[Node]) -> Vec<Allowed> {
             if !names.is_empty() {
                 out.push(Allowed::Strings(names));
             }
+            // An open map admits arbitrary key strings alongside the
+            // remaining named fields — exact key acceptance happens at
+            // `value_ty` on the completed string.
+            if ctx
+                .map
+                .as_ref()
+                .is_some_and(|m| m.additional.is_some() || !m.patterns.is_empty())
+            {
+                out.push(Allowed::AnyString);
+            }
             out
         }
         Expect::ObjColon { .. } => vec![Allowed::Punct(":")],
         Expect::ObjNext { ctx, .. } => {
             let mut out = vec![];
-            if ctx.can_take_more() && ctx.fields.iter().any(|f| !ctx.used.contains(&f.name)) {
+            if ctx.can_take_more() && ctx.admits_more_keys() {
                 out.push(Allowed::Punct(","));
             }
             if ctx.required_done() && ctx.can_close() {
@@ -1008,11 +1170,7 @@ fn expect_admits_string_prefix(e: &Expect, decoded: &[u8], defs: &[Node]) -> boo
         Expect::ArrValue { ctx, .. } => {
             node_admits_string_prefix(resolve(defs, &ctx.elem), decoded, defs)
         }
-        Expect::ObjKeyOrEnd { ctx, .. } => ctx
-            .fields
-            .iter()
-            .filter(|f| !ctx.used.contains(&f.name))
-            .any(|f| f.name.as_bytes().starts_with(decoded)),
+        Expect::ObjKeyOrEnd { ctx, .. } => ctx.admits_key_prefix(decoded),
         Expect::Union { branches, .. } => branches.iter().any(|b| {
             b.last()
                 .is_some_and(|t| expect_admits_string_prefix(t, decoded, defs))
@@ -1063,6 +1221,7 @@ fn node_admits_num_prefix(node: &Node, text: &str, defs: &[Node]) -> bool {
             })
         }
         Node::Union(alts) => alts.iter().any(|a| node_admits_num_prefix(a, text, defs)),
+        Node::Any => true,
         _ => false,
     }
 }
@@ -1098,6 +1257,7 @@ fn node_admits_lit_prefix(node: &Node, text: &str, defs: &[Node]) -> bool {
             _ => false,
         }),
         Node::Union(alts) => alts.iter().any(|a| node_admits_lit_prefix(a, text, defs)),
+        Node::Any => true,
         _ => false,
     }
 }
@@ -1111,6 +1271,7 @@ fn hash_node(h: &mut DefaultHasher, n: &Node) {
     match n {
         Node::Object {
             fields,
+            map,
             min_props,
             max_props,
         } => {
@@ -1122,6 +1283,24 @@ fn hash_node(h: &mut DefaultHasher, n: &Node) {
                 f.name.hash(h);
                 f.required.hash(h);
                 hash_node(h, &f.ty);
+            }
+            match map {
+                None => 0u8.hash(h),
+                Some(m) => {
+                    1u8.hash(h);
+                    m.patterns.len().hash(h);
+                    for (p, ty) in m.patterns.iter() {
+                        p.source().hash(h);
+                        hash_node(h, ty);
+                    }
+                    match &m.additional {
+                        None => 0u8.hash(h),
+                        Some(a) => {
+                            1u8.hash(h);
+                            hash_node(h, a);
+                        }
+                    }
+                }
             }
         }
         Node::Array {
@@ -1194,6 +1373,7 @@ fn hash_node(h: &mut DefaultHasher, n: &Node) {
             9u8.hash(h);
             id.hash(h);
         }
+        Node::Any => 10u8.hash(h),
     }
 }
 
@@ -1224,6 +1404,24 @@ fn hash_ctx(h: &mut DefaultHasher, ctx: &ObjCtx) {
         f.name.hash(h);
         f.required.hash(h);
         hash_node(h, &f.ty);
+    }
+    match &ctx.map {
+        None => 0u8.hash(h),
+        Some(m) => {
+            1u8.hash(h);
+            m.patterns.len().hash(h);
+            for (p, ty) in m.patterns.iter() {
+                p.source().hash(h);
+                hash_node(h, ty);
+            }
+            match &m.additional {
+                None => 0u8.hash(h),
+                Some(a) => {
+                    1u8.hash(h);
+                    hash_node(h, a);
+                }
+            }
+        }
     }
     let mut used: Vec<&String> = ctx.used.iter().collect();
     used.sort();
@@ -1340,6 +1538,7 @@ fn node_admits_string_prefix(n: &Node, decoded: &[u8], defs: &[Node]) -> bool {
         Node::Union(alts) => alts
             .iter()
             .any(|a| node_admits_string_prefix(a, decoded, defs)),
+        Node::Any => true,
         _ => false,
     }
 }
@@ -1411,6 +1610,13 @@ fn value_allowed(node: &Node, defs: &[Node]) -> Vec<Allowed> {
             }
             out
         }
+        Node::Any => vec![
+            Allowed::Punct("{"),
+            Allowed::Punct("["),
+            Allowed::AnyString,
+            Allowed::AnyNum,
+            Allowed::Lits(vec!["true", "false", "null"]),
+        ],
     }
 }
 

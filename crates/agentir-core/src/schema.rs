@@ -55,6 +55,7 @@ pub const ALLOWED_KEYWORDS: &[&str] = &[
     "required",
     "items",
     "additionalProperties",
+    "patternProperties",
     "minItems",
     "maxItems",
     "uniqueItems",
@@ -125,10 +126,14 @@ fn ref_sibling_ok(key: &str) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Schema {
     /// `{"type": "object", "properties": {...}, "required": [...]}`
-    /// plus `minProperties`/`maxProperties` cardinality bounds.
+    /// plus `minProperties`/`maxProperties` cardinality bounds and an
+    /// optional `patternProperties`/`additionalProperties` map. `map`
+    /// absent = closed object (the dialect's default — unknown keys
+    /// reject, stricter than the spec's open default).
     Object {
         properties: Vec<(String, Schema)>,
         required: Vec<String>,
+        map: Option<ObjectMap>,
         min_props: u32,
         max_props: Option<u32>,
     },
@@ -171,6 +176,28 @@ pub enum Schema {
     /// The arena makes recursion expressible: a def's body may contain
     /// `Ref` back to itself or its ancestors.
     Ref(u32),
+    /// The `true` schema — any JSON value. Written explicitly as
+    /// `true` in subschema position, and used internally for
+    /// `additionalProperties: true`.
+    Any,
+}
+
+/// `patternProperties` + `additionalProperties` on an object —
+/// admits keys beyond the named `properties`. Key resolution order
+/// (JSON Schema): named property first, then each pattern entry,
+/// then `additional`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObjectMap {
+    /// Key regexes → value schema, pairwise disjoint. A key matching
+    /// two patterns would need value-level conjunction (unexpressible),
+    /// so parse rejects overlapping pairs and named keys that also
+    /// match a pattern.
+    pub patterns: Vec<(Arc<crate::pattern::PatternDfa>, Schema)>,
+    /// Fallback for keys neither named nor pattern-matched. `None` is
+    /// `additionalProperties: false` — also the dialect's default when
+    /// the keyword is absent (stricter than spec, documented).
+    /// `Some(Any)` is `additionalProperties: true`.
+    pub additional: Option<Box<Schema>>,
 }
 
 /// A named def entry — `name` is the JSON pointer it was interned
@@ -402,6 +429,19 @@ fn parse_node(
     depth: usize,
     ctx: &mut ParseCtx<'_>,
 ) -> Result<Schema, SchemaError> {
+    // Boolean subschemas (draft-6+): `true` accepts any value —
+    // `additionalProperties: true` and `items: true` land here.
+    // `false` (nothing accepts) can't lower — no empty-set node.
+    if let Some(b) = value.as_bool() {
+        return if b {
+            Ok(Schema::Any)
+        } else {
+            Err(SchemaError::UnsupportedKeyword {
+                keyword: "boolean `false` schema (unsatisfiable, unexpressible)".into(),
+                path: path.to_string(),
+            })
+        };
+    }
     let obj = value.as_object().ok_or_else(|| SchemaError::NotAnObject {
         got: json_kind(value).to_string(),
     })?;
@@ -962,13 +1002,50 @@ fn parse_object(
     cons: &Cons,
     ctx: &mut ParseCtx<'_>,
 ) -> Result<Schema, SchemaError> {
-    // additionalProperties: absent or false only in v0.
+    // patternProperties — key regexes → value schemas. Pairwise
+    // disjointness is required: a key matching two entries would need
+    // value-level conjunction the mask can't express, so overlap
+    // (product-DFA emptiness) and named-key collisions reject at parse.
+    let mut patterns: Vec<(Arc<crate::pattern::PatternDfa>, Schema)> = Vec::new();
+    if let Some(pp) = obj.get("patternProperties") {
+        let pp = pp.as_object().ok_or_else(|| SchemaError::NotAnObject {
+            got: json_kind(pp).to_string(),
+        })?;
+        for (src, subschema) in pp {
+            let p = child_path(path, &format!("patternProperties.{src}"));
+            let dfa = Arc::new(crate::pattern::PatternDfa::compile(src).map_err(|e| {
+                SchemaError::Parse {
+                    line: 0,
+                    column: 0,
+                    message: format!("patternProperties at {p}: {e}"),
+                }
+            })?);
+            for (prev, _) in &patterns {
+                if dfa.intersects(prev) {
+                    return Err(SchemaError::UnsupportedKeyword {
+                        keyword: format!(
+                            "overlapping patternProperties `{src}` (multi-match needs conjunction)"
+                        ),
+                        path: p,
+                    });
+                }
+            }
+            patterns.push((dfa, parse_node(subschema, &p, depth + 1, ctx)?));
+        }
+    }
+
+    // additionalProperties — absent or `false` = closed (dialect
+    // default for non-matching keys, stricter than the spec's open
+    // default); `true` = `Schema::Any`; a schema object parses
+    // recursively.
+    let mut additional: Option<Box<Schema>> = None;
     if let Some(ap) = obj.get("additionalProperties") {
-        if ap != &Value::Bool(false) {
-            return Err(SchemaError::UnsupportedKeyword {
-                keyword: "additionalProperties (only `false` supported in v0)".into(),
-                path: child_path(path, "additionalProperties"),
-            });
+        match ap {
+            Value::Bool(false) => {}
+            _ => {
+                let p = child_path(path, "additionalProperties");
+                additional = Some(Box::new(parse_node(ap, &p, depth + 1, ctx)?));
+            }
         }
     }
 
@@ -1007,9 +1084,38 @@ fn parse_object(
         }
     }
 
+    // A named key that also matches a `patternProperties` regex would
+    // need BOTH schemas to hold on its value (spec conjunction) —
+    // unexpressible; reject at parse, exactly.
+    for (name, _) in &properties {
+        for (pat, _) in &patterns {
+            if pat.matches(name) {
+                return Err(SchemaError::UnsupportedKeyword {
+                    keyword: format!(
+                        "properties key `{name}` also matches patternProperties (conjunction)"
+                    ),
+                    path: path.to_string(),
+                });
+            }
+        }
+    }
+
+    let map = if !patterns.is_empty() || additional.is_some() {
+        Some(ObjectMap {
+            patterns,
+            additional,
+        })
+    } else {
+        None
+    };
+
     let min_props = cons.min_props.unwrap_or(0);
     let n_props = properties.len() as u32;
-    if min_props > n_props || cons.max_props.is_some_and(|m| m < required.len() as u32) {
+    // `min_props > n_props` is unsatisfiable only in a closed object —
+    // a map admits unbounded extra keys toward the floor.
+    if (map.is_none() && min_props > n_props)
+        || cons.max_props.is_some_and(|m| m < required.len() as u32)
+    {
         return Err(SchemaError::Parse {
             line: 0,
             column: 0,
@@ -1019,6 +1125,7 @@ fn parse_object(
     Ok(Schema::Object {
         properties,
         required,
+        map,
         min_props,
         max_props: cons.max_props,
     })

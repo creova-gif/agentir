@@ -173,10 +173,82 @@ fn required_must_reference_declared_property() {
 }
 
 #[test]
-fn additional_properties_true_rejected_false_ok() {
-    assert!(compile_schema(r#"{"type":"object","additionalProperties":false}"#).is_ok());
+fn additional_properties_map_lowering() {
+    // `false` and absent both lower to a closed object.
+    for src in [
+        r#"{"type":"object","additionalProperties":false}"#,
+        r#"{"type":"object"}"#,
+    ] {
+        let Node::Object { map, .. } = compile_ok(src) else {
+            panic!("expected object")
+        };
+        assert!(map.is_none());
+    }
+    // `true` lowers to an open map over `Any`; a schema lowers to
+    // its node.
+    let Node::Object { map, .. } = compile_ok(r#"{"type":"object","additionalProperties":true}"#)
+    else {
+        panic!("expected object")
+    };
+    let map = map.expect("map for additionalProperties:true");
+    assert!(map.patterns.is_empty());
+    assert!(matches!(map.additional, Some(Node::Any)));
+    let Node::Object { map, .. } =
+        compile_ok(r#"{"type":"object","additionalProperties":{"type":"integer"}}"#)
+    else {
+        panic!("expected object")
+    };
     assert!(matches!(
-        err(r#"{"type":"object","additionalProperties":true}"#),
+        map.expect("map for additionalProperties:schema").additional,
+        Some(Node::Integer { .. })
+    ));
+}
+
+#[test]
+fn pattern_properties_parse_and_checks() {
+    // Disjoint patterns + named fields + typed additional.
+    let Node::Object { map, .. } = compile_ok(
+        r#"{"type":"object",
+            "properties":{"a":{"type":"integer"}},
+            "patternProperties":{"^x-":{"type":"string"},"^y-":{"type":"boolean"}},
+            "additionalProperties":{"type":"null"}}"#,
+    ) else {
+        panic!("expected object")
+    };
+    let map = map.expect("map for patternProperties");
+    assert_eq!(map.patterns.len(), 2);
+    // Named key colliding with a pattern — spec needs both schemas
+    // (conjunction), rejected honestly.
+    assert!(matches!(
+        err(r#"{"type":"object","properties":{"x-a":{"type":"integer"}},
+              "patternProperties":{"^x-":{"type":"string"}}}"#),
+        SchemaError::UnsupportedKeyword { .. }
+    ));
+    // Overlapping patterns — a key could match both (conjunction).
+    assert!(matches!(
+        err(
+            r#"{"type":"object","patternProperties":{"^x":{"type":"string"},"x-z$":{"type":"boolean"}}}"#
+        ),
+        SchemaError::UnsupportedKeyword { .. }
+    ));
+    // patternProperties without additionalProperties is closed for
+    // non-matching keys (dialect's strict default).
+    let Node::Object { map, .. } =
+        compile_ok(r#"{"type":"object","patternProperties":{"^x-":{"type":"string"}}}"#)
+    else {
+        panic!("expected object")
+    };
+    assert!(map.unwrap().additional.is_none());
+}
+
+#[test]
+fn boolean_subschemas_lower() {
+    // `true` as a subschema is `Any`; `false` rejects honestly.
+    assert!(compile_ok(r#"{"type":"object","properties":{"x":true}}"#)
+        .to_json_schema()
+        .is_object());
+    assert!(matches!(
+        err(r#"{"type":"object","properties":{"x":false}}"#),
         SchemaError::UnsupportedKeyword { .. }
     ));
 }
@@ -553,7 +625,7 @@ fn pattern_must_be_string_and_valid() {
     assert!(err(r#"{"type":"string","pattern":"(?=a)b"}"#)
         .to_string()
         .contains("look-around"));
-        assert!(err(r#"{"type":"string","pattern":"(a\\1"}"#)
+    assert!(err(r#"{"type":"string","pattern":"(a\\1"}"#)
         .to_string()
         .contains("backreference"));
     assert!(err(r#"{"type":"string","pattern":"[unclosed"}"#)

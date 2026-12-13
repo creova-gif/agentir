@@ -662,3 +662,101 @@ fn pattern_unanchored_substring_semantics() {
     let mut m = Machine::new(&node);
     assert!(m.feed(&Lexeme::Str("xxyy".into())).is_err());
 }
+
+// ----- map-of constructs (patternProperties / additionalProperties) -----
+
+#[test]
+fn additional_properties_schema_typed_map() {
+    // Open map: named field + typed additional; wrong-typed extra keys die.
+    let schema = r#"{"type":"object","properties":{"name":{"type":"string"}},
+        "required":["name"],
+        "additionalProperties":{"type":"integer"}}"#;
+    assert!(run(schema, r#"{"name":"a","x":1,"y":2}"#).is_ok());
+    assert!(run(schema, r#"{"name":"a"}"#).is_ok());
+    assert!(run(schema, r#"{"name":"a","x":"s"}"#).is_err());
+    // Named field wins over additional — "name" takes its own schema.
+    assert!(run(schema, r#"{"name":3}"#).is_err());
+}
+
+#[test]
+fn additional_properties_true_open_map() {
+    let schema = r#"{"type":"object","additionalProperties":true}"#;
+    assert!(run(schema, r#"{}"#).is_ok());
+    assert!(run(schema, r#"{"k":"v","n":1,"b":true,"z":null}"#).is_ok());
+    assert!(run(schema, r#"{"o":{"deep":[1,{"x":"y"}]}}"#).is_ok());
+}
+
+#[test]
+fn pattern_properties_route_keys() {
+    let schema = r#"{"type":"object",
+        "patternProperties":{"^x-":{"type":"string"},"^y-":{"type":"integer"}},
+        "additionalProperties":false}"#;
+    assert!(run(schema, r#"{"x-a":"v","y-b":3}"#).is_ok());
+    assert!(run(schema, r#"{}"#).is_ok());
+    // Pattern key with wrong-typed value.
+    assert!(run(schema, r#"{"x-a":3}"#).is_err());
+    // Key matching no pattern, closed additional — rejected.
+    assert!(run(schema, r#"{"z":1}"#).is_err());
+}
+
+#[test]
+fn map_keys_count_toward_cardinality() {
+    let schema = r#"{"type":"object","minProperties":2,
+        "additionalProperties":{"type":"integer"}}"#;
+    assert!(run(schema, r#"{"a":1,"b":2}"#).is_ok());
+    assert!(run(schema, r#"{"a":1}"#).is_err());
+    let schema = r#"{"type":"object","maxProperties":1,
+        "additionalProperties":true}"#;
+    assert!(run(schema, r#"{"a":1}"#).is_ok());
+    assert!(run(schema, r#"{"a":1,"b":2}"#).is_err());
+}
+
+#[test]
+fn map_duplicate_keys_still_rejected() {
+    let schema = r#"{"type":"object","additionalProperties":true}"#;
+    let mut m = machine_for(schema);
+    for lx in lex(r#"{"a":1,"a":2}"#) {
+        let _ = m.feed(&lx);
+    }
+    assert!(m.eof().is_err());
+}
+
+#[test]
+fn map_values_may_be_objects_and_nested() {
+    let schema = r#"{"type":"object","additionalProperties":
+        {"type":"object","properties":{"v":{"type":"integer"}},
+         "required":["v"],"additionalProperties":false}}"#;
+    assert!(run(schema, r#"{"a":{"v":1}}"#).is_ok());
+    assert!(run(schema, r#"{"a":{"v":1,"extra":2}}"#).is_err());
+    assert!(run(schema, r#"{"a":{"w":1}}"#).is_err());
+}
+
+#[test]
+fn any_schema_decodes_all_kinds() {
+    let schema = r#"{"type":"object","properties":{"x":true},
+        "required":["x"],"additionalProperties":false}"#;
+    for doc in [
+        r#"{"x":1}"#,
+        r#"{"x":"s"}"#,
+        r#"{"x":true}"#,
+        r#"{"x":null}"#,
+        r#"{"x":1.5}"#,
+        r#"{"x":[1,"a"]}"#,
+        r#"{"x":{"k":"v"}}"#,
+    ] {
+        assert!(run(schema, doc).is_ok(), "doc {doc}");
+    }
+}
+
+#[test]
+fn comma_after_map_keys_stays_open() {
+    // A comma inside an open map must not dead-end when no named
+    // fields remain — the map always admits another key.
+    let schema = r#"{"type":"object","properties":{"a":{"type":"integer"}},
+        "additionalProperties":true}"#;
+    let mut m = machine_for(schema);
+    for lx in lex(r#"{"a":1,"b":"x","c":null}"#) {
+        m.feed(&lx).unwrap();
+    }
+    assert!(m.eof().is_ok());
+}
