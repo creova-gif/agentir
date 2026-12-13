@@ -24,6 +24,7 @@ use serde_json::{json, Value};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::error::{ArtifactError, SchemaError, TokenizerError};
 use crate::ir::{Field, Node};
@@ -162,13 +163,20 @@ fn node_to_json(n: &Node) -> Value {
             }
             m
         }
-        Node::String { min_len, max_len } => {
+        Node::String {
+            min_len,
+            max_len,
+            pattern,
+        } => {
             let mut m = json!({ "kind": "string" });
             if *min_len > 0 {
                 m["min_len"] = json!(min_len);
             }
             if let Some(mx) = max_len {
                 m["max_len"] = json!(mx);
+            }
+            if let Some(p) = pattern {
+                m["pattern"] = json!(p.source());
             }
             m
         }
@@ -260,6 +268,15 @@ fn value_to_node(v: &Value, depth: usize) -> Result<Node, ArtifactError> {
         "string" => Ok(Node::String {
             min_len: u32_field(obj, "min_len")?.unwrap_or(0),
             max_len: u32_field(obj, "max_len")?,
+            // Stored as source; recompiled here — a corrupt artifact
+            // surfaces a load error, not a bad DFA.
+            pattern: match obj.get("pattern").and_then(Value::as_str) {
+                None => None,
+                Some(src) => Some(Arc::new(
+                    crate::pattern::PatternDfa::compile(src)
+                        .map_err(|e| bad(&format!("node pattern: {e}")))?,
+                )),
+            },
         }),
         "integer" => Ok(Node::Integer {
             bounds: bounds_from_json(obj)?,
@@ -789,5 +806,16 @@ mod tests {
             Artifact::compile(r##"{"$ref":"#/$defs/s","$defs":{"s":{"type":"string"}}}"##).unwrap();
         a.defs.clear();
         assert!(Artifact::from_bytes(&a.to_bytes().unwrap()).is_err());
+    }
+
+    #[test]
+    fn round_trip_pattern_string() {
+        let schema = r#"{"type":"object","properties":{
+            "id":{"type":"string","pattern":"^v[0-9]+$"},
+            "note":{"type":"string"}
+        },"required":["id"]}"#;
+        let a = Artifact::compile(schema).unwrap();
+        let b = Artifact::from_bytes(&a.to_bytes().unwrap()).unwrap();
+        assert_eq!(a.ir, b.ir);
     }
 }

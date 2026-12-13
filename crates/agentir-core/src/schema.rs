@@ -28,13 +28,14 @@
 //! single-node contract and rejects `$ref` outright — ref-bearing
 //! documents must go through `parse_schema_doc`.
 //!
-//! Explicitly unsupported in v0: allOf/not, pattern, tuple items,
+//! Explicitly unsupported in v0: allOf/not, tuple items,
 //! additionalProperties: true|schema, external $ref.
 //!
 //! Bounds: nesting depth <= 8; these caps are the DoS surface controls
 //! (compile-budget enforcement lands with the FSM lowerer).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -59,6 +60,7 @@ pub const ALLOWED_KEYWORDS: &[&str] = &[
     "uniqueItems",
     "minLength",
     "maxLength",
+    "pattern",
     "minProperties",
     "maxProperties",
     "minimum",
@@ -138,8 +140,14 @@ pub enum Schema {
         max_items: Option<u32>,
         unique: bool,
     },
-    /// `{"type": "string"}` plus `minLength`/`maxLength` (chars).
-    String { min_len: u32, max_len: Option<u32> },
+    /// `{"type": "string"}` plus `minLength`/`maxLength` (chars) and
+    /// an optional `pattern` (unanchored regex — ECMA-262 semantics via
+    /// a substring DFA; lookarounds/backrefs reject at parse).
+    String {
+        min_len: u32,
+        max_len: Option<u32>,
+        pattern: Option<Arc<crate::pattern::PatternDfa>>,
+    },
     /// `{"type": "integer"}` plus numeric bounds.
     Integer { bounds: NumBounds },
     /// `{"type": "number"}` — integer or float literal, plus bounds.
@@ -468,6 +476,7 @@ fn parse_node(
                         let n = t.chars().count() as u32;
                         cons.min_len.is_none_or(|lo| n >= lo)
                             && cons.max_len.is_none_or(|hi| n <= hi)
+                            && cons.pattern.as_ref().is_none_or(|p| p.matches(t))
                     }
                     EnumValue::Int(i) => cons.bounds.admits(*i as f64),
                     EnumValue::Float(r) => cons.bounds.admits(r.parse::<f64>().unwrap_or(f64::NAN)),
@@ -588,9 +597,14 @@ fn parse_node(
                     for name in names {
                         let mut sub = scalar_kind(name, path)?;
                         match &mut sub {
-                            Schema::String { min_len, max_len } if cons.string() => {
+                            Schema::String {
+                                min_len,
+                                max_len,
+                                pattern,
+                            } if cons.string() => {
                                 *min_len = cons.min_len.unwrap_or(0);
                                 *max_len = cons.max_len;
+                                *pattern = cons.pattern.clone();
                                 str_applied = true;
                             }
                             Schema::Integer { bounds } | Schema::Number { bounds }
@@ -640,6 +654,7 @@ fn parse_node(
             Ok(Schema::String {
                 min_len: cons.min_len.unwrap_or(0),
                 max_len: cons.max_len,
+                pattern: cons.pattern.clone(),
             })
         }
         "integer" => {
@@ -683,6 +698,7 @@ fn scalar_kind(name: &str, path: &str) -> Result<Schema, SchemaError> {
         "string" => Ok(Schema::String {
             min_len: 0,
             max_len: None,
+            pattern: None,
         }),
         "integer" => Ok(Schema::Integer {
             bounds: NumBounds::default(),
@@ -706,6 +722,7 @@ fn scalar_kind(name: &str, path: &str) -> Result<Schema, SchemaError> {
 struct Cons {
     min_len: Option<u32>,
     max_len: Option<u32>,
+    pattern: Option<Arc<crate::pattern::PatternDfa>>,
     min_items: Option<u32>,
     max_items: Option<u32>,
     unique: bool,
@@ -756,6 +773,25 @@ fn parse_cons(obj: &serde_json::Map<String, Value>, path: &str) -> Result<Cons, 
     let mut c = Cons {
         min_len: u32_kw(obj, "minLength", path)?,
         max_len: u32_kw(obj, "maxLength", path)?,
+        // `pattern` compiles eagerly — a malformed regex surfaces at
+        // parse with the source, not mid-compile.
+        pattern: match obj.get("pattern") {
+            None => None,
+            Some(v) => {
+                let src = v.as_str().ok_or_else(|| SchemaError::Parse {
+                    line: 0,
+                    column: 0,
+                    message: format!("pattern at {path} must be a string"),
+                })?;
+                Some(Arc::new(crate::pattern::PatternDfa::compile(src).map_err(
+                    |e| SchemaError::Parse {
+                        line: 0,
+                        column: 0,
+                        message: format!("pattern at {path}: {e}"),
+                    },
+                )?))
+            }
+        },
         min_items: u32_kw(obj, "minItems", path)?,
         max_items: u32_kw(obj, "maxItems", path)?,
         unique: matches!(obj.get("uniqueItems"), Some(Value::Bool(true))),
@@ -861,10 +897,11 @@ impl Cons {
             || self.min_props.is_some()
             || self.max_props.is_some()
             || self.bounds.any()
+            || self.pattern.is_some()
     }
-    /// String-length constraints present.
+    /// String constraints present (length bounds or `pattern`).
     fn string(&self) -> bool {
-        self.min_len.is_some() || self.max_len.is_some()
+        self.min_len.is_some() || self.max_len.is_some() || self.pattern.is_some()
     }
     /// Array constraints present.
     fn array(&self) -> bool {

@@ -6,6 +6,7 @@
 dist/
 *.egg-info/
 __pycache__/
+.cache/
 .venv/
 
 # Node / tooling caches (if any web playground tooling lands later)

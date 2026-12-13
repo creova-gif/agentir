@@ -324,7 +324,32 @@ impl Machine {
                 _ => None,
             };
             match resolve(defs, node?) {
-                Node::String { min_len, max_len } => Some((*min_len, *max_len)),
+                Node::String {
+                    min_len, max_len, ..
+                } => Some((*min_len, *max_len)),
+                _ => None,
+            }
+        }
+        self.stack.last().and_then(|e| top(e, &self.defs))
+    }
+
+    /// Compiled `pattern` on the current string expectation (if any) —
+    /// the canonical cursor carries the DFA state so two prefixes in
+    /// different automaton states quotient apart.
+    pub(crate) fn str_pattern(&self) -> Option<Arc<crate::pattern::PatternDfa>> {
+        fn top<'a>(e: &'a Expect, defs: &'a [Node]) -> Option<Arc<crate::pattern::PatternDfa>> {
+            let node = match e {
+                Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => Some(node),
+                Expect::ArrValue { ctx, .. } => Some(&*ctx.elem),
+                Expect::Union { branches, .. } => {
+                    return branches
+                        .iter()
+                        .find_map(|b| b.last().and_then(|t| top(t, defs)))
+                }
+                _ => None,
+            };
+            match resolve(defs, node?) {
+                Node::String { pattern, .. } => pattern.clone(),
                 _ => None,
             }
         }
@@ -498,10 +523,17 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme, defs: &[Node]) -> Result<
     match (top, lx.clone()) {
         // ----- scalar completions -----
         (Expect::Value { node, mut kont }, Lexeme::Str(s)) => match node {
-            Node::String { min_len, max_len } => {
+            Node::String {
+                min_len,
+                max_len,
+                pattern,
+            } => {
                 let n = s.chars().count() as u32;
                 if n < min_len || max_len.is_some_and(|m| n > m) {
                     return Err(dead("string length out of bounds"));
+                }
+                if pattern.as_ref().is_some_and(|p| !p.matches(&s)) {
+                    return Err(dead("string does not match pattern"));
                 }
                 unique_check(&mut kont, &Lexeme::Str(s))?;
                 complete_on(stack, &kont)
@@ -1104,10 +1136,15 @@ fn hash_node(h: &mut DefaultHasher, n: &Node) {
             max_items.hash(h);
             unique.hash(h);
         }
-        Node::String { min_len, max_len } => {
+        Node::String {
+            min_len,
+            max_len,
+            pattern,
+        } => {
             2u8.hash(h);
             min_len.hash(h);
             max_len.hash(h);
+            pattern.as_ref().map(|p| p.source()).unwrap_or("").hash(h);
         }
         Node::Integer { bounds } => {
             3u8.hash(h);
@@ -1287,12 +1324,16 @@ fn node_admits_string_prefix(n: &Node, decoded: &[u8], defs: &[Node]) -> bool {
         Node::Ref { id, .. } => defs
             .get(*id as usize)
             .is_some_and(|b| node_admits_string_prefix(b, decoded, defs)),
-        Node::String { max_len, .. } => max_len.is_none_or(|m| {
-            let n = std::str::from_utf8(decoded)
-                .map(|t| t.chars().count())
-                .unwrap_or(decoded.len()) as u32;
-            n <= m
-        }),
+        Node::String {
+            max_len, pattern, ..
+        } => {
+            max_len.is_none_or(|m| {
+                let n = std::str::from_utf8(decoded)
+                    .map(|t| t.chars().count())
+                    .unwrap_or(decoded.len()) as u32;
+                n <= m
+            }) && pattern.as_ref().is_none_or(|p| p.prefix_viable(decoded))
+        }
         Node::Enum(values) => values
             .iter()
             .any(|v| matches!(v, EnumValue::Str(s) if s.as_bytes().starts_with(decoded))),

@@ -7,7 +7,7 @@ use agentir_core::{compile_schema, Node};
 const PIECES: &[&str] = &[
     "{", "}", "[", "]", ":", ",", "\"", " ", "name", "age", "role", "level", "admin", "user",
     "adm", "in\"", "us\"", "er\"", "\"u", "ser\"", "na", "me\"", "\"name", "x", "1", "12", "-",
-    "-1", "0", "2", "true", "1.5", "\":", "\"}",
+    "-1", "0", "2", "true", "1.5", "\":", "\"}", "a",
 ];
 
 /// Tiny hand-built vocab: id → decoded text (all `Some` here).
@@ -371,4 +371,53 @@ fn string_length_bounds_mask() {
     let ids = allowed(&mut p, &v);
     assert!(ids.contains(&v.id("\"")), "close at exactly minLen..maxLen");
     assert!(!ids.contains(&v.id("x")), "any char exceeds maxLength");
+}
+
+#[test]
+fn pattern_prunes_string_continuations() {
+    // `[a-z]+` (unanchored contains): digit prefixes can still complete
+    // (e.g. "1a"), but the closing quote stays blocked until a match exists.
+    let id = |t: &str| PIECES.iter().position(|x| *x == t).unwrap();
+    let n = compile_schema(r#"{"type":"string","pattern":"[a-z]+"}"#).unwrap();
+    let mut p = MaskProvider::new(&n, ToyVocab::new());
+
+    p.feed_text("\"").unwrap(); // open quote -- pending ""
+    let ids = allowed(&mut p, &ToyVocab::new());
+    assert!(
+        !ids.contains(&id("\"")),
+        "empty string violates `+` -- close blocked"
+    );
+    assert!(ids.contains(&id("a")));
+    assert!(ids.contains(&id("1"))); // "1a" still reachable
+
+    p.feed_text("1").unwrap(); // pending "1"
+    let ids = allowed(&mut p, &ToyVocab::new());
+    assert!(
+        !ids.contains(&id("\"")),
+        "pending `1` has no match -- close blocked"
+    );
+    assert!(ids.contains(&id("a")), "`1a` still reachable");
+
+    p.feed_text("a").unwrap(); // pending "1a" -- contains a match
+    let ids = allowed(&mut p, &ToyVocab::new());
+    assert!(ids.contains(&id("\"")), "`1a` matches -- close viable");
+
+    p.feed_text("\"").unwrap(); // close -> feed-time exact check passes
+}
+
+#[test]
+fn pattern_dead_prefix_prunes_all_continuations() {
+    // `^a+$`: pending "1b" can never match (anchored at start), so the
+    // whole continuation set is dead.
+    let id = |t: &str| PIECES.iter().position(|x| *x == t).unwrap();
+    let n = compile_schema(r#"{"type":"string","pattern":"^a+$"}"#).unwrap();
+    let mut p = MaskProvider::new(&n, ToyVocab::new());
+    p.feed_text("\"").unwrap();
+    let ids = allowed(&mut p, &ToyVocab::new());
+    assert!(ids.contains(&id("a")));
+    assert!(!ids.contains(&id("1")), "`1` can't anchor `^a+$`");
+    p.feed_text("a").unwrap();
+    let ids = allowed(&mut p, &ToyVocab::new());
+    assert!(ids.contains(&id("\"")), "`a` is complete -- close ok");
+    assert!(!ids.contains(&id("1")), "`a1` leaves the anchored run");
 }

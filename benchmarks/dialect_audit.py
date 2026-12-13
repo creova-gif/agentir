@@ -17,9 +17,10 @@ v0 whitelist (crates/agentir-core/src/schema.rs):
   oneOf/anyOf unions (>=2 alts, exclusive with enum/properties/items);
   type:[kinds] of supported scalar kinds;
   constraints: minItems/maxItems/uniqueItems (scalar elems),
-  minLength/maxLength, minProperties/maxProperties,
-  minimum/maximum/exclusiveMinimum/exclusiveMaximum (numeric form),
-  multipleOf — each on its compatible node kind only. Depth <= 8.
+  minLength/maxLength, pattern (regex DFA on strings), minProperties/
+  maxProperties, minimum/maximum/exclusiveMinimum/exclusiveMaximum
+  (numeric form), multipleOf — each on its compatible node kind only.
+  Depth <= 8.
 
 Usage: python3 benchmarks/dialect_audit.py FILE.json [FILE2.json ...]
 """
@@ -38,12 +39,12 @@ WHITELIST = {"type", "enum", "properties", "required", "items",
              "markdownDescription", "markdownEnumDescriptions",
              "doNotSuggest", "allowComments"}
 CONS_KEYS = {"minItems", "maxItems", "uniqueItems", "minLength",
-             "maxLength", "minProperties", "maxProperties",
+             "maxLength", "minProperties", "maxProperties", "pattern",
              "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
              "multipleOf"}
 SCHEMA_KEYS = WHITELIST | CONS_KEYS | {
     "$ref", "$defs", "definitions", "allOf", "not",
-    "pattern", "patternProperties", "dependentRequired", "contains",
+    "patternProperties", "dependentRequired", "contains",
     "format",
 }
 SUPPORTED_TYPES = {"object", "array", "string", "integer", "number", "boolean", "null"}
@@ -104,7 +105,7 @@ def first_blocker(node: dict, depth: int, doc) -> str | None:
     for k in ("allOf", "not"):
         if k in node:
             return k
-    for k in ("pattern", "patternProperties", "dependentRequired"):
+    for k in ("patternProperties", "dependentRequired"):
         if k in node:
             return k
     ty = node.get("type")
@@ -113,7 +114,7 @@ def first_blocker(node: dict, depth: int, doc) -> str | None:
     cons = {k for k in node if k in CONS_KEYS}
     if cons:
         fam = set()
-        if cons & {"minLength", "maxLength"}:
+        if cons & {"minLength", "maxLength", "pattern"}:
             fam.add("string")
         if cons & {"minItems", "maxItems", "uniqueItems"}:
             fam.add("array")

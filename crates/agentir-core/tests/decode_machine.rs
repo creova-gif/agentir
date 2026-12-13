@@ -618,3 +618,47 @@ fn ref_as_array_element() {
     }
     assert!(m.is_complete());
 }
+
+#[test]
+fn pattern_gates_string_completion() {
+    let node = compile_schema(r#"{"type":"string","pattern":"^[a-z]+$"}"#).unwrap();
+    let mut m = Machine::new(&node);
+    m.feed(&Lexeme::Str("abc".into())).unwrap();
+    assert!(m.is_complete());
+
+    let mut m = Machine::new(&node);
+    assert!(m.feed(&Lexeme::Str("a1".into())).is_err());
+    let mut m = Machine::new(&node);
+    assert!(m.feed(&Lexeme::Str("".into())).is_err()); // `+` needs >=1
+}
+
+#[test]
+fn pattern_inside_containers() {
+    let node = compile_schema(
+        r#"{"type":"object","properties":{"id":{"type":"string","pattern":"^[0-9]+$"}}}"#,
+    )
+    .unwrap();
+    let mut m = Machine::new(&node);
+    for lx in lex(r#"{"id":"42"}"#) {
+        m.feed(&lx).unwrap();
+    }
+    assert!(m.is_complete());
+
+    let mut m = Machine::new(&node);
+    let mut bad = false;
+    for lx in lex(r#"{"id":"4x"}"#) {
+        bad |= m.feed(&lx).is_err();
+    }
+    assert!(bad, "pattern-violating field value must reject");
+}
+
+#[test]
+fn pattern_unanchored_substring_semantics() {
+    // JSON Schema `pattern` is a *search*, not a full match.
+    let node = compile_schema(r#"{"type":"string","pattern":"b+"}"#).unwrap();
+    let mut m = Machine::new(&node);
+    m.feed(&Lexeme::Str("xxbbyy".into())).unwrap();
+    assert!(m.is_complete());
+    let mut m = Machine::new(&node);
+    assert!(m.feed(&Lexeme::Str("xxyy".into())).is_err());
+}

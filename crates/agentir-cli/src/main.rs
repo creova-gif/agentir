@@ -632,8 +632,16 @@ fn print_ir(node: &agentir_core::ir::Node, depth: usize) {
             println!("{pad}array{cons}");
             print_ir(elem, depth + 1);
         }
-        Node::String { min_len, max_len } => {
-            println!("{pad}string{}", prop_cons(*min_len, *max_len))
+        Node::String {
+            min_len,
+            max_len,
+            pattern,
+        } => {
+            let pat = pattern
+                .as_ref()
+                .map(|p| format!(" pattern:{:?}", p.source()))
+                .unwrap_or_default();
+            println!("{pad}string{}{pat}", prop_cons(*min_len, *max_len))
         }
         Node::Integer { bounds } => println!("{pad}integer{}", bound_cons(bounds)),
         Node::Number { bounds } => println!("{pad}number{}", bound_cons(bounds)),

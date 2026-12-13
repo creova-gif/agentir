@@ -16,6 +16,7 @@ pub mod ir;
 pub mod lexer;
 pub mod machine;
 pub mod mask;
+pub mod pattern;
 pub mod schema;
 pub mod table;
 pub mod tokenizer;
@@ -32,6 +33,7 @@ pub use ir::{lower, Field, Node};
 pub use lexer::{Lexer, Pending};
 pub use machine::{Allowed, Lexeme, Machine};
 pub use mask::{Mask, MaskProvider, Vocab};
+pub use pattern::PatternDfa;
 pub use schema::{
     parse_schema, parse_schema_doc, EnumValue, NumBounds, Schema, SchemaDoc, ALLOWED_KEYWORDS,
     MAX_DEPTH,

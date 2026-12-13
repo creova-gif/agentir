@@ -35,8 +35,13 @@ pub enum Node {
         max_items: Option<u32>,
         unique: bool,
     },
-    /// JSON string, plus minLength/maxLength (chars).
-    String { min_len: u32, max_len: Option<u32> },
+    /// JSON string, plus minLength/maxLength (chars) and an optional
+    /// `pattern` (unanchored substring DFA — see `pattern.rs`).
+    String {
+        min_len: u32,
+        max_len: Option<u32>,
+        pattern: Option<Arc<crate::pattern::PatternDfa>>,
+    },
     /// JSON integer, plus numeric bounds.
     Integer { bounds: NumBounds },
     /// JSON number — integer or float literal, plus bounds.
@@ -121,7 +126,11 @@ impl Node {
                 }
                 Value::Object(m)
             }
-            Node::String { min_len, max_len } => {
+            Node::String {
+                min_len,
+                max_len,
+                pattern,
+            } => {
                 let mut m = Map::new();
                 m.insert("type".into(), json!("string"));
                 if *min_len > 0 {
@@ -129,6 +138,9 @@ impl Node {
                 }
                 if let Some(mx) = max_len {
                     m.insert("maxLength".into(), json!(mx));
+                }
+                if let Some(p) = pattern {
+                    m.insert("pattern".into(), json!(p.source()));
                 }
                 Value::Object(m)
             }
@@ -209,9 +221,14 @@ pub fn lower(schema: &Schema, def_names: &[String]) -> Node {
             max_items: *max_items,
             unique: *unique,
         },
-        Schema::String { min_len, max_len } => Node::String {
+        Schema::String {
+            min_len,
+            max_len,
+            pattern,
+        } => Node::String {
             min_len: *min_len,
             max_len: *max_len,
+            pattern: pattern.clone(),
         },
         Schema::Integer { bounds } => Node::Integer { bounds: *bounds },
         Schema::Number { bounds } => Node::Number { bounds: *bounds },

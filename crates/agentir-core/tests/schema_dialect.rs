@@ -63,9 +63,9 @@ fn depth_exceeded_is_explicit_error() {
 
 #[test]
 fn unsupported_keyword_names_path() {
-    match err(r#"{"type":"object","properties":{"x":{"type":"string","pattern":"^a"}}}"#) {
+    match err(r#"{"type":"object","properties":{"x":{"allOf":[]}}}"#) {
         SchemaError::UnsupportedKeyword { keyword, path } => {
-            assert_eq!(keyword, "pattern");
+            assert_eq!(keyword, "allOf");
             assert!(path.contains("properties.x"), "path was {path}");
         }
         other => panic!("expected UnsupportedKeyword, got {other}"),
@@ -315,7 +315,8 @@ fn cardinality_keywords_lower() {
         node,
         Node::String {
             min_len: 2,
-            max_len: Some(8)
+            max_len: Some(8),
+            pattern: None,
         }
     ));
 
@@ -515,4 +516,87 @@ fn ref_recursive_doc_parses_terminating() {
         agentir_core::parse_schema_doc(r##"{"type":"object","properties":{"next":{"$ref":"#"}}}"##)
             .unwrap();
     assert_eq!(doc.defs.len(), 1);
+}
+
+#[test]
+fn pattern_on_string_parses() {
+    let node = compile_ok(r#"{"type":"string","pattern":"^[a-z]+$"}"#);
+    match node {
+        Node::String {
+            pattern: Some(p), ..
+        } => {
+            assert_eq!(p.source(), "^[a-z]+$");
+            assert!(p.matches("abc"));
+            assert!(!p.matches("a1"));
+        }
+        other => panic!("expected patterned string, got {other:?}"),
+    }
+}
+
+#[test]
+fn pattern_misplaced_on_non_string() {
+    for ty in ["integer", "number", "boolean", "object", "array", "null"] {
+        match err(&format!(r#"{{"type":"{ty}","pattern":"x"}}"#)) {
+            SchemaError::UnsupportedKeyword { .. } => {}
+            other => panic!("pattern on {ty}: expected UnsupportedKeyword, got {other}"),
+        }
+    }
+}
+
+#[test]
+fn pattern_must_be_string_and_valid() {
+    assert!(err(r#"{"type":"string","pattern":42}"#)
+        .to_string()
+        .contains("must be a string"));
+    // Rust-regex syntax: lookarounds are unsupported — rejected at
+    // schema parse, not silently approximated.
+    assert!(err(r#"{"type":"string","pattern":"(?=a)b"}"#)
+        .to_string()
+        .contains("look-around"));
+        assert!(err(r#"{"type":"string","pattern":"(a\\1"}"#)
+        .to_string()
+        .contains("backreference"));
+    assert!(err(r#"{"type":"string","pattern":"[unclosed"}"#)
+        .to_string()
+        .contains("unclosed"));
+}
+
+#[test]
+fn pattern_filters_enum_members() {
+    let node = compile_ok(r#"{"enum":["abc","a1","def","123"],"pattern":"^[a-z]+$"}"#);
+    match node {
+        Node::Enum(vs) => {
+            let strs: Vec<_> = vs
+                .iter()
+                .filter_map(|v| match v {
+                    agentir_core::schema::EnumValue::Str(s) => Some(s.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(strs, ["abc", "def"]);
+        }
+        other => panic!("expected filtered enum, got {other:?}"),
+    }
+    // All members filtered out → unsatisfiable → parse error.
+    match err(r#"{"enum":["a1","123"],"pattern":"^[a-z]+$"}"#) {
+        SchemaError::InvalidEnum { .. } => {}
+        other => panic!("expected InvalidEnum for empty enum∩pattern, got {other}"),
+    }
+}
+
+#[test]
+fn pattern_applies_in_type_arrays() {
+    let node = compile_ok(r#"{"type":["string","null"],"pattern":"^a"}"#);
+    match node {
+        Node::Union(alts) => {
+            assert!(alts.iter().any(|a| matches!(
+                a,
+                Node::String {
+                    pattern: Some(_),
+                    ..
+                }
+            )));
+        }
+        other => panic!("expected union, got {other:?}"),
+    }
 }

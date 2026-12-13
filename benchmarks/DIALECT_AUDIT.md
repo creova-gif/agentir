@@ -5,11 +5,11 @@ Every node in three real schemas classified against the v0 whitelist
 (committed; re-runnable). Schemas fetched from schemastore.org — provenance
 URLs below; not committed (upstream licensing).
 
-| schema | nodes | v0 | +relax | +unions | +literals | +constraints | +`$ref` (2026-12-13) | top remaining blockers |
-|---|---|---|---|---|---|---|---|---|
-| `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 332 | 44.5% | 48.2% | 54.5% | 58.4% | 59.6% | **84.3%** | `additionalProperties` 13, `ref:external` 9, `patternProperties` 8, `pattern` 6 |
-| `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 483 | 19.5% | 35.2% | 44.7% | 56.1% | 60.5% | **82.2%** | `ref:sibling` 41, `not` 9, `patternProperties` 7, `additionalProperties` 6 |
-| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 587 | 11.9% | 13.8% | 42.9% | 90.5% | 93.0% | **95.2%** | `pattern` 21, `additionalProperties` 3 |
+| schema | nodes | v0 | +relax | +unions | +literals | +constraints | +`$ref` | +`pattern` (2026-12-13) | top remaining blockers |
+|---|---|---|---|---|---|---|---|---|---|
+| `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 332 | 44.5% | 48.2% | 54.5% | 58.4% | 59.6% | 84.3% | **85.5%** | `additionalProperties` 13, `ref:external` 9, `patternProperties` 8, `type:[multi]+shape` 5 |
+| `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 483 | 19.5% | 35.2% | 44.7% | 56.1% | 60.5% | 82.2% | **83.2%** | `ref:sibling` 41, `not` 9, `patternProperties` 7, `additionalProperties` 6 |
+| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 587 | 11.9% | 13.8% | 42.9% | 90.5% | 93.0% | 95.2% | **95.9%** | `cons:misplaced` 17 (pattern w/o `type`), `additionalProperties` 3 |
 
 The "v0 + relax" column measures the parser relaxations shipped the same
 day as this audit: ignorable-annotation whitelist (`default`, `$comment`,
@@ -59,6 +59,26 @@ ref-bearing docs go through `parse_schema_doc`/`compile_schema_doc` →
 `SchemaDoc { root, defs }`, and `.air` artifacts carry the arena as a
 top-level `defs` array (v1 readers default it empty).
 
+The "`pattern`" column adds regex-constrained strings. The keyword
+compiles to a dense DFA via `regex-automata` (unanchored *contains*
+semantics per JSON Schema — the source wraps as `(?s:.)*(?:pat)(?s:.)*`)
+attached to `Node::String`. Three enforcement seams: schema compile
+(malformed/unsupported regex syntax — lookarounds, backrefs — rejects
+honestly), feed-time exact match on the completed string (the DFA's EOI
+transition resolves `$`/`\Z`/`\b` — an early revision checked raw
+match flags and missed anchor-suffixed patterns entirely), and mask-time
+prefix viability (DFA state after the pending decoded prefix must reach
+accept via byte transitions — precomputed `reach_accept` set, seeded
+from states whose *EOI* transition is a match). `pattern` counts as a
+string-family constraint: filters string `enum` members at parse,
+applies to `"string"` members inside `type` arrays, and rejects on
+non-string kinds and co-declared unions (conjunction unexpressible —
+matching `cons:misplaced`/`cons+union` semantics). A standalone
+`{"pattern": …}` node without `type`/`enum` still rejects (`type`
+required in v0 — the 17 `cons:misplaced` in tsconfig). The canonical
+fingerprint quotients the DFA state per pending string, so mask tables
+stay correct under pattern pruning.
+
 Each node reports its first blocker only — sub-schema blockers under a
 blocked parent still count independently (the audit walks into them).
 
@@ -74,10 +94,11 @@ Cross-schema node counts (first-blocker attribution):
 | ~~`type:boolean`~~ **SHIPPED** | ~~136~~ | leaf literal |
 | `not`/`allOf` | ~12 | combinators — remaining after unions shipped |
 | `enum`+`type` coexist | **38** | parser relax (`type` redundant) |
-| ~~`pattern`/`minLength`/bounds/`uniqueItems`~~ bounds+cardinality **SHIPPED** | ~~50~~ | `pattern` remains (~32) |
+| ~~`pattern`/`minLength`/bounds/`uniqueItems`~~ **SHIPPED** | ~~50~~ | cardinality + numeric + regex |
 | ~~`type:[multi]` with unsupported kinds (`["string","null"]`)~~ **SHIPPED** | ~~35~~ | nullable idiom |
 | ~~`type:number`~~ **SHIPPED** | ~~14~~ | leaf literal (float lexeme) |
 | `additionalProperties: <schema>` + `patternProperties` | **~35** | map-of construct |
+| ~~`pattern`~~ **SHIPPED** | ~~27~~ | regex→dense-DFA sub-FSM |
 
 1. ~~Ignore annotations~~ **SHIPPED 2026-12-12** — whitelist covers the
    annotation families measured here plus `x-*` vendor keys.
@@ -106,8 +127,13 @@ Cross-schema node counts (first-blocker attribution):
    simulation in the decode machine (`Expect::Union`), wire format
    `{"kind":"union","alts":[...]}`. `type` arrays of supported scalar
    kinds lower to unions. `not`/`allOf` remain (~12 nodes).
-6. **`pattern`** — regex-constrained strings; needs a regex→NFA sub-FSM.
-   Largest single-keyword win remaining (~32 nodes across the three).
+6. ~~**`pattern`**~~ **SHIPPED 2026-12-13** — regex-constrained strings
+   via `regex-automata` dense DFA: exact match at feed (EOI-aware for
+   `$`/`\Z`/`\b`), prefix viability at mask (reach-accept seeding via
+   EOI transitions — the bug that ate the first revision), canonical
+   fingerprint carries the DFA state quotient. `enum` member filtering
+   and `type`-array application reuse the constraint-plumbing shipped
+   the same day. Was the largest single-keyword win (~27 nodes).
 7. **`additionalProperties: <schema>` + `patternProperties`** — map-of
    construct (dependency tables, config maps); unbounded-key object
    states (~22 + ~15 nodes).
@@ -120,10 +146,10 @@ Cross-schema node counts (first-blocker attribution):
 
 - moat-G's "128k+ real-schema tables" reframes honestly: table compile
   at 151k vocab is already proven; dialect coverage was the ceiling and
-  is now 82–95% across the three fixtures. The remaining frontier is
-  `pattern` (regex sub-FSM), maps (`additionalProperties`/
-  `patternProperties`), conjunction forms (`not`/`allOf`, `$ref`
-  siblings), and multi-document `ref:external`.
+  is now 83–96% across the three fixtures. The remaining frontier is
+  maps (`additionalProperties`/`patternProperties`, ~35), conjunction
+  forms (`$ref` siblings ~41, `not`/`allOf` ~12), and multi-document
+  `ref:external` (~9).
 - Importer path benefits identically — real OpenAI `tools` specs hit
   the same constructs (nested `anyOf` in parameter objects, `$ref` in
   shared definitions — now resolved).

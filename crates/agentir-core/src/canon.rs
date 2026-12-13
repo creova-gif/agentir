@@ -42,6 +42,10 @@ enum Cursor {
     /// on the decoded length (max rejects overlong prefixes, min gates
     /// the closing quote), so the char count is the class.
     AnyLen(u32),
+    /// `AnyString` under `pattern` — viability depends on the DFA
+    /// state reached by the decoded prefix plus the length class
+    /// (`0` when no length bound, `1+n` when bounded).
+    Pat(u32, u32),
     /// Decoded prefix that is a prefix of ≥1 candidate.
     Prefix(Vec<u8>),
     /// Decoded prefix matching no candidate.
@@ -54,6 +58,23 @@ enum Cursor {
 fn string_cursor(machine: &Machine, decoded: &[u8]) -> Cursor {
     let allowed = machine.allowed();
     if allowed.iter().any(|a| matches!(a, Allowed::AnyString)) {
+        if let Some(pat) = machine.str_pattern() {
+            let state = pat.state_after(decoded);
+            if !pat.state_viable(state) {
+                // Prefix already excludes every match — no string
+                // completes here; dead quotient.
+                return Cursor::Dead;
+            }
+            let len_class = match machine.str_bounds() {
+                Some((min, max)) if min > 0 || max.is_some() => (std::str::from_utf8(decoded)
+                    .map(|t| t.chars().count())
+                    .unwrap_or(decoded.len())
+                    as u32)
+                    .saturating_add(1),
+                _ => 0,
+            };
+            return Cursor::Pat(state.as_usize() as u32, len_class);
+        }
         if let Some((min, max)) = machine.str_bounds() {
             if min > 0 || max.is_some() {
                 let n = std::str::from_utf8(decoded)
@@ -199,6 +220,7 @@ pub fn state_class(machine: &Machine, lexer: &Lexer) -> &'static str {
             let dec = lexer.decoded_str_prefix().unwrap_or_default();
             match string_cursor(machine, &dec) {
                 Cursor::Any | Cursor::AnyLen(_) => "str-any",
+                Cursor::Pat(..) => "str-pat",
                 Cursor::Prefix(_) => "str-prefix",
                 Cursor::Dead => "str-dead",
             }
