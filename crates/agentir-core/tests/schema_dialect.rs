@@ -21,7 +21,7 @@ fn object_with_required_and_optional() {
             "tags":{"type":"array","items":{"type":"string"}}
         },"required":["name"]}"#,
     );
-    let Node::Object { fields } = node else {
+    let Node::Object { fields, .. } = node else {
         panic!("expected object")
     };
     assert_eq!(fields.len(), 3);
@@ -29,7 +29,7 @@ fn object_with_required_and_optional() {
     assert!(!fields.iter().find(|f| f.name == "age").unwrap().required);
     assert!(matches!(
         fields.iter().find(|f| f.name == "tags").unwrap().ty,
-        Node::Array(_)
+        Node::Array { .. }
     ));
 }
 
@@ -90,7 +90,11 @@ fn literal_leaf_types_accepted() {
         ("number", "Number"),
     ] {
         let node = compile_ok(&format!(r#"{{"type":"{ty}"}}"#));
-        assert_eq!(format!("{node:?}").split('(').next().unwrap(), want, "{ty}");
+        assert_eq!(
+            format!("{node:?}").split(['(', ' ']).next().unwrap(),
+            want,
+            "{ty}"
+        );
     }
 }
 
@@ -143,7 +147,10 @@ fn type_array_of_scalars_lowers_to_union() {
     let node = compile_ok(r#"{"type":["string","integer"]}"#);
     assert!(matches!(node, Node::Union(ref alts) if alts.len() == 2));
     // Single-element array behaves like the scalar form.
-    assert!(matches!(compile_ok(r#"{"type":["string"]}"#), Node::String));
+    assert!(matches!(
+        compile_ok(r#"{"type":["string"]}"#),
+        Node::String { .. }
+    ));
     // Literal leaf types participate in type arrays too — the dominant
     // `["T","null"]` nullable idiom.
     for ty in ["null", "boolean", "number"] {
@@ -182,8 +189,14 @@ fn tuple_items_rejected_single_schema_ok() {
 
 #[test]
 fn string_and_integer_leaf_types() {
-    assert_eq!(compile_ok(r#"{"type":"string"}"#), Node::String);
-    assert_eq!(compile_ok(r#"{"type":"integer"}"#), Node::Integer);
+    assert!(matches!(
+        compile_ok(r#"{"type":"string"}"#),
+        Node::String { .. }
+    ));
+    assert!(matches!(
+        compile_ok(r#"{"type":"integer"}"#),
+        Node::Integer { .. }
+    ));
 }
 
 #[test]
@@ -276,4 +289,125 @@ fn annotations_are_ignored() {
         r#"{"type":"object","title":"User","description":"a user","properties":{"id":{"type":"integer","title":"ID"}}}"#
     )
     .is_ok());
+}
+
+// ----- constraint keywords -----
+
+#[test]
+fn cardinality_keywords_lower() {
+    let node = compile_ok(
+        r#"{"type":"array","items":{"type":"integer"},
+            "minItems":1,"maxItems":5,"uniqueItems":true}"#,
+    );
+    let Node::Array {
+        min_items,
+        max_items,
+        unique,
+        ..
+    } = node
+    else {
+        panic!("expected array")
+    };
+    assert_eq!((min_items, max_items, unique), (1, Some(5), true));
+
+    let node = compile_ok(r#"{"type":"string","minLength":2,"maxLength":8}"#);
+    assert!(matches!(
+        node,
+        Node::String {
+            min_len: 2,
+            max_len: Some(8)
+        }
+    ));
+
+    let node = compile_ok(
+        r#"{"type":"object","properties":{"a":{"type":"string"}},"minProperties":1,"maxProperties":3}"#,
+    );
+    assert!(matches!(
+        node,
+        Node::Object {
+            min_props: 1,
+            max_props: Some(3),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn numeric_bounds_lower() {
+    let node = compile_ok(r#"{"type":"integer","minimum":0,"exclusiveMaximum":10,"multipleOf":2}"#);
+    let Node::Integer { bounds } = node else {
+        panic!("expected integer")
+    };
+    assert_eq!(bounds.min, Some(0.0));
+    assert!(!bounds.min_excl);
+    assert_eq!(bounds.max, Some(10.0));
+    assert!(bounds.max_excl);
+    assert_eq!(bounds.multiple_of, Some(2.0));
+}
+
+#[test]
+fn constraint_misplacement_rejected() {
+    for bad in [
+        r#"{"type":"string","minItems":1}"#,
+        r#"{"type":"string","minimum":0}"#,
+        r#"{"type":"array","items":{"type":"string"},"minLength":1}"#,
+        r#"{"type":"array","items":{"type":"string"},"minProperties":1}"#,
+        r#"{"type":"object","properties":{},"maxItems":2}"#,
+        r#"{"type":"boolean","minimum":0}"#,
+        r#"{"type":"null","minLength":0}"#,
+        r#"{"type":"integer","maxLength":2}"#,
+        // union + sibling constraint = conjunction, unexpressible
+        r#"{"anyOf":[{"type":"number"},{"type":"null"}],"minimum":0}"#,
+    ] {
+        err(bad);
+    }
+    // type-array: constraint applies to the compatible member
+    compile_ok(r#"{"type":["number","null"],"minimum":0}"#);
+    compile_ok(r#"{"type":["string","null"],"maxLength":5}"#);
+    // no compatible member → misplaced
+    err(r#"{"type":["string","null"],"minimum":0}"#);
+    err(r#"{"type":["number","null"],"minLength":2}"#);
+}
+
+#[test]
+fn constraint_validation() {
+    for bad in [
+        r#"{"type":"string","minLength":5,"maxLength":2}"#, // min>max
+        r#"{"type":"string","minLength":-1}"#,              // negative
+        r#"{"type":"string","minLength":"2"}"#,             // non-int
+        r#"{"type":"array","items":{"type":"string"},"minItems":3,"maxItems":1}"#,
+        r#"{"type":"array","items":{"type":"string"},"uniqueItems":"yes"}"#,
+        r#"{"type":"integer","minimum":10,"maximum":5}"#, // empty range
+        r#"{"type":"integer","exclusiveMinimum":5,"exclusiveMaximum":5}"#,
+        r#"{"type":"integer","multipleOf":0}"#, // non-positive
+        r#"{"type":"integer","minimum":true}"#, // boolean bound
+        r#"{"type":"integer","exclusiveMinimum":true,"minimum":0}"#, // draft-4 form
+        r#"{"type":"array","items":{"type":"object","properties":{}},"uniqueItems":true}"#, // composite unique
+        // unsatisfiable: minProperties exceeds declared fields
+        r#"{"type":"object","properties":{"a":{"type":"string"}},"minProperties":2}"#,
+        // unsatisfiable: maxProperties below required count
+        r#"{"type":"object","properties":{"a":{"type":"string"}},"required":["a"],"maxProperties":0}"#,
+    ] {
+        err(bad);
+    }
+}
+
+#[test]
+fn enum_filtered_by_constraints() {
+    // {"type":"integer","minimum":2,"enum":[1,2,3]} → enum ∩ bound
+    let node = compile_ok(r#"{"type":"integer","minimum":2,"enum":[1,2,3]}"#);
+    let Node::Enum(members) = node else {
+        panic!("expected enum")
+    };
+    assert_eq!(members.len(), 2);
+    // string enum under minLength
+    let node = compile_ok(r#"{"type":"string","minLength":2,"enum":["a","bb","ccc"]}"#);
+    let Node::Enum(members) = node else {
+        panic!("expected enum")
+    };
+    assert_eq!(members.len(), 2);
+    // constraint excluding every member → error
+    err(r#"{"type":"integer","minimum":10,"enum":[1,2]}"#);
+    // incompatible constraint family on enum → misplaced
+    err(r#"{"enum":["a"],"minItems":1}"#);
 }

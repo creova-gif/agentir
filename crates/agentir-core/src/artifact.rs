@@ -104,27 +104,76 @@ pub fn vocab_fingerprint(vocab: &dyn Vocab) -> u64 {
 // ----- IR ↔ JSON (hand-rolled `.air` schema) -----
 //
 // Node shapes:
-//   {"kind":"object","fields":[{"name":..,"required":..,"ty":<node>}]}
-//   {"kind":"array","elem":<node>}
-//   {"kind":"string"} | {"kind":"integer"}
+//   {"kind":"object","fields":[..],"min_props"?,"max_props"?}
+//   {"kind":"array","elem":<node>,"min_items"?,"max_items"?,"unique"?}
+//   {"kind":"string","min_len"?,"max_len"?} | {"kind":"integer"|"number","min"?,"min_excl"?,"max"?,"max_excl"?,"multiple_of"?}
 //   {"kind":"enum","values":[{"type":"str"|"int"|"float"|"bool"|"null","value":..}]}
 //   {"kind":"union","alts":[<node>,...]}
-//   {"kind":"number"} / {"kind":"boolean"} / {"kind":"null"}
+//   {"kind":"boolean"} / {"kind":"null"}
+// Constraint fields are omitted at defaults (back-compat: v1 readers
+// default them to unconstrained).
 
 fn node_to_json(n: &Node) -> Value {
     match n {
-        Node::Object { fields } => json!({
-            "kind": "object",
-            "fields": fields.iter().map(|f| json!({
-                "name": f.name,
-                "required": f.required,
-                "ty": node_to_json(&f.ty),
-            })).collect::<Vec<_>>(),
-        }),
-        Node::Array(elem) => json!({ "kind": "array", "elem": node_to_json(elem) }),
-        Node::String => json!({ "kind": "string" }),
-        Node::Integer => json!({ "kind": "integer" }),
-        Node::Number => json!({ "kind": "number" }),
+        Node::Object {
+            fields,
+            min_props,
+            max_props,
+        } => {
+            let mut m = json!({
+                "kind": "object",
+                "fields": fields.iter().map(|f| json!({
+                    "name": f.name,
+                    "required": f.required,
+                    "ty": node_to_json(&f.ty),
+                })).collect::<Vec<_>>(),
+            });
+            if *min_props > 0 {
+                m["min_props"] = json!(min_props);
+            }
+            if let Some(mx) = max_props {
+                m["max_props"] = json!(mx);
+            }
+            m
+        }
+        Node::Array {
+            elem,
+            min_items,
+            max_items,
+            unique,
+        } => {
+            let mut m = json!({ "kind": "array", "elem": node_to_json(elem) });
+            if *min_items > 0 {
+                m["min_items"] = json!(min_items);
+            }
+            if let Some(mx) = max_items {
+                m["max_items"] = json!(mx);
+            }
+            if *unique {
+                m["unique"] = json!(true);
+            }
+            m
+        }
+        Node::String { min_len, max_len } => {
+            let mut m = json!({ "kind": "string" });
+            if *min_len > 0 {
+                m["min_len"] = json!(min_len);
+            }
+            if let Some(mx) = max_len {
+                m["max_len"] = json!(mx);
+            }
+            m
+        }
+        Node::Integer { bounds } => {
+            let mut m = json!({ "kind": "integer" });
+            bounds_to_json(&mut m, bounds);
+            m
+        }
+        Node::Number { bounds } => {
+            let mut m = json!({ "kind": "number" });
+            bounds_to_json(&mut m, bounds);
+            m
+        }
         Node::Boolean => json!({ "kind": "boolean" }),
         Node::Null => json!({ "kind": "null" }),
         Node::Enum(values) => json!({
@@ -185,16 +234,30 @@ fn value_to_node(v: &Value, depth: usize) -> Result<Node, ArtifactError> {
             }
             Ok(Node::Object {
                 fields: std::sync::Arc::new(fields),
+                min_props: u32_field(obj, "min_props")?.unwrap_or(0),
+                max_props: u32_field(obj, "max_props")?,
             })
         }
-        "array" => Ok(Node::Array(std::sync::Arc::new(value_to_node(
-            obj.get("elem")
-                .ok_or_else(|| bad("array node missing `elem`"))?,
-            depth + 1,
-        )?))),
-        "string" => Ok(Node::String),
-        "integer" => Ok(Node::Integer),
-        "number" => Ok(Node::Number),
+        "array" => Ok(Node::Array {
+            elem: std::sync::Arc::new(value_to_node(
+                obj.get("elem")
+                    .ok_or_else(|| bad("array node missing `elem`"))?,
+                depth + 1,
+            )?),
+            min_items: u32_field(obj, "min_items")?.unwrap_or(0),
+            max_items: u32_field(obj, "max_items")?,
+            unique: obj.get("unique").and_then(Value::as_bool).unwrap_or(false),
+        }),
+        "string" => Ok(Node::String {
+            min_len: u32_field(obj, "min_len")?.unwrap_or(0),
+            max_len: u32_field(obj, "max_len")?,
+        }),
+        "integer" => Ok(Node::Integer {
+            bounds: bounds_from_json(obj)?,
+        }),
+        "number" => Ok(Node::Number {
+            bounds: bounds_from_json(obj)?,
+        }),
         "boolean" => Ok(Node::Boolean),
         "null" => Ok(Node::Null),
         "enum" => {
@@ -255,6 +318,69 @@ fn value_to_node(v: &Value, depth: usize) -> Result<Node, ArtifactError> {
         }
         other => Err(bad(&format!("unknown IR node kind `{other}`"))),
     }
+}
+
+fn bounds_to_json(m: &mut Value, b: &crate::schema::NumBounds) {
+    if let Some(v) = b.min {
+        m["min"] = json!(v);
+    }
+    if b.min_excl {
+        m["min_excl"] = json!(true);
+    }
+    if let Some(v) = b.max {
+        m["max"] = json!(v);
+    }
+    if b.max_excl {
+        m["max_excl"] = json!(true);
+    }
+    if let Some(v) = b.multiple_of {
+        m["multiple_of"] = json!(v);
+    }
+}
+
+fn u32_field(
+    obj: &serde_json::Map<String, Value>,
+    name: &str,
+) -> Result<Option<u32>, ArtifactError> {
+    match obj.get(name) {
+        None => Ok(None),
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .map(Some)
+            .ok_or_else(|| {
+                bad(&format!(
+                    "node field `{name}` must be a non-negative integer"
+                ))
+            }),
+    }
+}
+
+fn bounds_from_json(
+    obj: &serde_json::Map<String, Value>,
+) -> Result<crate::schema::NumBounds, ArtifactError> {
+    let f = |name: &str| -> Result<Option<f64>, ArtifactError> {
+        match obj.get(name) {
+            None => Ok(None),
+            Some(v) => v
+                .as_f64()
+                .map(Some)
+                .ok_or_else(|| bad(&format!("node field `{name}` must be a number"))),
+        }
+    };
+    Ok(crate::schema::NumBounds {
+        min: f("min")?,
+        min_excl: obj
+            .get("min_excl")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        max: f("max")?,
+        max_excl: obj
+            .get("max_excl")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        multiple_of: f("multiple_of")?,
+    })
 }
 
 fn bad(reason: &str) -> ArtifactError {
@@ -446,6 +572,24 @@ mod tests {
         let a = Artifact::compile(schema).unwrap();
         let b = Artifact::from_bytes(&a.to_bytes().unwrap()).unwrap();
         assert_eq!(a.ir, b.ir);
+    }
+
+    #[test]
+    fn round_trip_constrained_nodes() {
+        let schema = r#"{"type":"object","properties":{
+            "tags":{"type":"array","items":{"type":"string","maxLength":8},
+                    "minItems":1,"maxItems":4,"uniqueItems":true},
+            "age":{"type":"integer","minimum":0,"exclusiveMaximum":150},
+            "score":{"type":"number","multipleOf":0.5},
+            "code":{"type":"string","minLength":2}
+        },"required":["tags"],"minProperties":1,"maxProperties":4}"#;
+        let a = Artifact::compile(schema).unwrap();
+        let b = Artifact::from_bytes(&a.to_bytes().unwrap()).unwrap();
+        assert_eq!(a.ir, b.ir);
+        // unconstrained nodes stay identical to the pre-constraint wire
+        let c = Artifact::compile(r#"{"type":"string"}"#).unwrap();
+        let d = Artifact::from_bytes(&c.to_bytes().unwrap()).unwrap();
+        assert_eq!(c.ir, d.ir);
     }
 
     #[test]

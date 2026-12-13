@@ -328,3 +328,47 @@ fn literal_prefix_tokens_admitted() {
     p.feed_text("ue").unwrap(); // completes `true`
     assert!(p.feed_text("x").is_err());
 }
+
+#[test]
+fn numeric_bounds_mask_digit_continuations() {
+    let v = ToyVocab::new();
+    // {"type":"integer","minimum":10,"maximum":15}
+    let n = compile_schema(r#"{"type":"integer","minimum":10,"maximum":15}"#).unwrap();
+    let mut p = MaskProvider::new(&n, ToyVocab::new());
+    p.feed_text("1").unwrap(); // pending "1"
+    let ids = allowed(&mut p, &v);
+    // "10" and "12" stay in range; "112" exceeds 15; "-1" is below 10.
+    assert!(ids.contains(&v.id("0")), "pending 1 + 0 → 10 in [10,15]");
+    assert!(ids.contains(&v.id("2")), "pending 1 + 2 → 12 in [10,15]");
+    assert!(!ids.contains(&v.id("12")), "pending 1 + 12 → 112 > 15");
+    assert!(!ids.contains(&v.id("-")), "pending 1 + - malformed");
+    p.feed_text("2").unwrap(); // pending "12" — in range, no digit can extend
+    let ids = allowed(&mut p, &v);
+    for t in ["0", "1", "12", "2", "-1", "1.5"] {
+        assert!(!ids.contains(&v.id(t)), "pending 12 + {t} leaves [10,15]");
+    }
+    assert!(ids.contains(&v.id(" ")), "ws leaves pending 12 completable");
+}
+
+#[test]
+fn string_length_bounds_mask() {
+    let v = ToyVocab::new();
+    // minLength:2, maxLength:2 — exactly two chars
+    let n = compile_schema(r#"{"type":"string","minLength":2,"maxLength":2}"#).unwrap();
+    let mut p = MaskProvider::new(&n, ToyVocab::new());
+    p.feed_text("\"a").unwrap(); // pending "a" (1 char)
+    let ids = allowed(&mut p, &v);
+    // `"` would complete a 1-char string — below minLength.
+    assert!(!ids.contains(&v.id("\"")), "close under minLength masked");
+    // "na" pushes the pending string to 3 chars — over maxLength.
+    assert!(
+        !ids.contains(&v.id("na")),
+        "extension over maxLength masked"
+    );
+    // "x" keeps it at 2 chars — still pending, viable.
+    assert!(ids.contains(&v.id("x")));
+    p.feed_text("x").unwrap(); // pending "ax" (2 chars)
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("\"")), "close at exactly minLen..maxLen");
+    assert!(!ids.contains(&v.id("x")), "any char exceeds maxLength");
+}

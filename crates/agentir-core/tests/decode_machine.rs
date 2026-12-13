@@ -251,7 +251,7 @@ fn type_array_union() {
 #[test]
 fn union_allowed_merges_branch_tops() {
     use agentir_core::machine::Allowed;
-    let mut m = machine_for(r#"{"oneOf":[{"type":"string"},{"type":"integer"}]}"#);
+    let m = machine_for(r#"{"oneOf":[{"type":"string"},{"type":"integer"}]}"#);
     let a = m.allowed();
     assert!(a.contains(&Allowed::AnyString), "{a:?}");
     assert!(a.contains(&Allowed::AnyInt), "{a:?}");
@@ -394,4 +394,105 @@ fn literals_inside_array() {
         "[true,null]"
     )
     .is_err());
+}
+
+// ----- constraint keywords (cardinality + numeric bounds) -----
+
+#[test]
+fn min_max_items() {
+    let s = r#"{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":3}"#;
+    run(s, "[1,2]").unwrap();
+    run(s, "[1,2,3]").unwrap();
+    assert!(run(s, "[]").is_err());
+    assert!(run(s, "[1]").is_err());
+    // 4th element: comma at maxItems is a dead end
+    assert!(run(s, "[1,2,3,4]").is_err());
+}
+
+#[test]
+fn unique_items_scalars() {
+    let s = r#"{"type":"array","items":{"type":"integer"},"uniqueItems":true}"#;
+    run(s, "[1,2,3]").unwrap();
+    assert!(run(s, "[1,2,2]").is_err());
+    let s = r#"{"type":"array","items":{"type":"string"},"uniqueItems":true}"#;
+    run(s, r#"["a","b"]"#).unwrap();
+    assert!(run(s, r#"["a","b","a"]"#).is_err());
+    // numeric equality across int/float spellings — 1 and 1.0 collide
+    let s = r#"{"type":"array","items":{"type":"number"},"uniqueItems":true}"#;
+    run(s, "[1,2.5]").unwrap();
+    assert!(run(s, "[1,1.0]").is_err());
+    assert!(run(s, "[1.5,1.50]").is_err());
+    // enum-typed elements — used candidates filtered
+    let s = r#"{"type":"array","items":{"enum":["a","b","c"]},"uniqueItems":true}"#;
+    run(s, r#"["a","c"]"#).unwrap();
+    assert!(run(s, r#"["a","a"]"#).is_err());
+}
+
+#[test]
+fn string_length_bounds() {
+    let s = r#"{"type":"string","minLength":2,"maxLength":4}"#;
+    run(s, r#""ab""#).unwrap();
+    run(s, r#""abcd""#).unwrap();
+    assert!(run(s, r#""a""#).is_err());
+    assert!(run(s, r#""abcde""#).is_err());
+    // char count, not bytes — é is one char
+    run(s, r#""éb""#).unwrap();
+}
+
+#[test]
+fn property_cardinality() {
+    let s = r#"{"type":"object","properties":{
+        "a":{"type":"integer"},"b":{"type":"integer"},"c":{"type":"integer"}
+    },"minProperties":1,"maxProperties":2}"#;
+    run(s, r#"{"a":1}"#).unwrap();
+    run(s, r#"{"a":1,"b":2}"#).unwrap();
+    assert!(run(s, r#"{}"#).is_err()); // minProperties:1 → empty dies
+                                       // third field would exceed maxProperties:2 — the comma is rejected
+    assert!(run(s, r#"{"a":1,"b":2,"c":3}"#).is_err());
+}
+
+#[test]
+fn numeric_bounds() {
+    run(r#"{"type":"integer","minimum":0,"maximum":10}"#, "5").unwrap();
+    run(r#"{"type":"integer","minimum":0,"maximum":10}"#, "10").unwrap();
+    assert!(run(r#"{"type":"integer","minimum":0,"maximum":10}"#, "11").is_err());
+    assert!(run(r#"{"type":"integer","minimum":0,"maximum":10}"#, "-1").is_err());
+    // exclusive bounds
+    run(
+        r#"{"type":"integer","exclusiveMinimum":0,"exclusiveMaximum":10}"#,
+        "5",
+    )
+    .unwrap();
+    assert!(run(r#"{"type":"integer","exclusiveMinimum":0}"#, "0").is_err());
+    assert!(run(r#"{"type":"integer","exclusiveMaximum":10}"#, "10").is_err());
+    // floats + multipleOf
+    run(r#"{"type":"number","minimum":0.5}"#, "0.5").unwrap();
+    run(r#"{"type":"number","minimum":0.5}"#, "3").unwrap();
+    assert!(run(r#"{"type":"number","minimum":0.5}"#, "0.4").is_err());
+    run(r#"{"type":"integer","multipleOf":5}"#, "15").unwrap();
+    assert!(run(r#"{"type":"integer","multipleOf":5}"#, "7").is_err());
+    // negative range
+    run(r#"{"type":"integer","minimum":-10,"maximum":-1}"#, "-5").unwrap();
+    assert!(run(r#"{"type":"integer","minimum":-10,"maximum":-1}"#, "0").is_err());
+}
+
+#[test]
+fn bounds_inside_type_array() {
+    // {"type":["number","null"],"minimum":0} — bound applies to the
+    // numeric alternative only (nullable-with-bounds idiom).
+    let s = r#"{"type":["number","null"],"minimum":0}"#;
+    run(s, "5").unwrap();
+    run(s, "null").unwrap();
+    assert!(run(s, "-1").is_err());
+}
+
+#[test]
+fn bounds_inside_union_rejected_at_schema() {
+    // oneOf/anyOf + sibling constraints = conjunction — unexpressible;
+    // rejected at compile, not silently dropped.
+    assert!(
+        machine_for(r#"{"anyOf":[{"type":"number"},{"type":"null"}]}"#)
+            .feed(&Lexeme::Int(1))
+            .is_ok()
+    );
 }

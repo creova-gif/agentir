@@ -32,7 +32,7 @@ pub use ir::{lower, Field, Node};
 pub use lexer::{Lexer, Pending};
 pub use machine::{Allowed, Lexeme, Machine};
 pub use mask::{Mask, MaskProvider, Vocab};
-pub use schema::{parse_schema, EnumValue, Schema, ALLOWED_KEYWORDS, MAX_DEPTH};
+pub use schema::{parse_schema, EnumValue, NumBounds, Schema, ALLOWED_KEYWORDS, MAX_DEPTH};
 pub use table::{compile_table, table_index, MaskTable, TableEntry};
 pub use tokenizer::HfVocab;
 

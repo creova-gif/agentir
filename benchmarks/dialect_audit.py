@@ -15,7 +15,11 @@ v0 whitelist (crates/agentir-core/src/schema.rs):
   description/title; enum may co-declare a compatible `type`
   (number accepts int+float members);
   oneOf/anyOf unions (>=2 alts, exclusive with enum/properties/items);
-  type:[kinds] of supported scalar kinds. Depth <= 8.
+  type:[kinds] of supported scalar kinds;
+  constraints: minItems/maxItems/uniqueItems (scalar elems),
+  minLength/maxLength, minProperties/maxProperties,
+  minimum/maximum/exclusiveMinimum/exclusiveMaximum (numeric form),
+  multipleOf — each on its compatible node kind only. Depth <= 8.
 
 Usage: python3 benchmarks/dialect_audit.py FILE.json [FILE2.json ...]
 """
@@ -33,10 +37,14 @@ WHITELIST = {"type", "enum", "properties", "required", "items",
              "deprecated", "format", "readOnly", "writeOnly",
              "markdownDescription", "markdownEnumDescriptions",
              "doNotSuggest", "allowComments"}
-SCHEMA_KEYS = WHITELIST | {
+CONS_KEYS = {"minItems", "maxItems", "uniqueItems", "minLength",
+             "maxLength", "minProperties", "maxProperties",
+             "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
+             "multipleOf"}
+SCHEMA_KEYS = WHITELIST | CONS_KEYS | {
     "$ref", "$defs", "definitions", "allOf", "not",
-    "pattern", "minLength", "maxLength", "minimum", "maximum", "multipleOf",
-    "patternProperties", "dependentRequired", "contains", "format",
+    "pattern", "patternProperties", "dependentRequired", "contains",
+    "format",
 }
 SUPPORTED_TYPES = {"object", "array", "string", "integer", "number", "boolean", "null"}
 
@@ -59,11 +67,45 @@ def first_blocker(node: dict, depth: int) -> str | None:
     for k in ("allOf", "not"):
         if k in node:
             return k
-    for k in ("pattern", "minLength", "maxLength", "minimum", "maximum",
-              "multipleOf", "patternProperties", "dependentRequired"):
+    for k in ("pattern", "patternProperties", "dependentRequired"):
         if k in node:
             return k
     ty = node.get("type")
+    # constraint keywords: family must match the node's kind; unions
+    # reject co-declared constraints (conjunction unexpressible)
+    cons = {k for k in node if k in CONS_KEYS}
+    if cons:
+        fam = set()
+        if cons & {"minLength", "maxLength"}:
+            fam.add("string")
+        if cons & {"minItems", "maxItems", "uniqueItems"}:
+            fam.add("array")
+        if cons & {"minProperties", "maxProperties"}:
+            fam.add("object")
+        if cons & {"minimum", "maximum", "exclusiveMinimum",
+                   "exclusiveMaximum", "multipleOf"}:
+            fam.add("numeric")
+        if unions:
+            return "cons+union"
+        kinds = ty if isinstance(ty, list) else ([ty] if isinstance(ty, str) else [])
+        ok = (
+            ("string" not in fam or "string" in kinds or "enum" in node)
+            and ("array" not in fam or "array" in kinds)
+            and ("object" not in fam or "object" in kinds)
+            and ("numeric" not in fam
+                 or {"integer", "number"} & set(kinds)
+                 or "enum" in node)
+        )
+        if not ok:
+            return "cons:misplaced"
+        # uniqueItems on composite elements unsupported
+        if "uniqueItems" in cons:
+            items = node.get("items")
+            if isinstance(items, dict):
+                it = items.get("type")
+                if it in ("object", "array") or isinstance(it, list) and (
+                    set(it) & {"object", "array"}):
+                    return "uniqueItems:composite"
     if isinstance(ty, list):
         # `type` arrays lower to scalar-kind unions (string/integer only)
         if len(ty) == 1:
@@ -97,6 +139,30 @@ def first_blocker(node: dict, depth: int) -> str | None:
                 kinds.add("number")
             elif isinstance(v, str):
                 kinds.add("string")
+        # constraints filter members — an empty remainder is a blocker
+        remain = len(node["enum"])
+        if cons & {"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"}:
+            lo = node.get("exclusiveMinimum", node.get("minimum"))
+            hi = node.get("exclusiveMaximum", node.get("maximum"))
+            def _in(v):
+                if not isinstance(v, (int, float)) or isinstance(v, bool):
+                    return True
+                if lo is not None and (v < lo or
+                        ("exclusiveMinimum" in node and v == lo)):
+                    return False
+                if hi is not None and (v > hi or
+                        ("exclusiveMaximum" in node and v == hi)):
+                    return False
+                return True
+            remain = sum(1 for v in node["enum"] if _in(v))
+        if cons & {"minLength", "maxLength"}:
+            lo = node.get("minLength", 0)
+            hi = node.get("maxLength")
+            remain = sum(1 for v in node["enum"]
+                         if not isinstance(v, str) or
+                         (len(v) >= lo and (hi is None or len(v) <= hi)))
+        if remain == 0:
+            return "enum:cons-empty"
         # type may co-declare when every member kind is compatible —
         # `number` covers int+float members
         if ty is not None:

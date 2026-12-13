@@ -506,7 +506,7 @@ fn validate(schema: &str, json_out: bool) {
 fn ir_stats(node: &agentir_core::Node) -> (usize, usize, usize) {
     use agentir_core::Node;
     match node {
-        Node::Object { fields } => {
+        Node::Object { fields, .. } => {
             let mut n = 1;
             let mut f = fields.len();
             let mut e = 0;
@@ -518,8 +518,8 @@ fn ir_stats(node: &agentir_core::Node) -> (usize, usize, usize) {
             }
             (n, f, e)
         }
-        Node::Array(inner) => {
-            let (n, f, e) = ir_stats(inner);
+        Node::Array { elem, .. } => {
+            let (n, f, e) = ir_stats(elem);
             (n + 1, f, e)
         }
         Node::Enum(_) => (1, 0, 1),
@@ -564,25 +564,66 @@ fn inspect(path: &str) {
     print_ir(artifact.ir(), 1);
 }
 
+fn prop_cons(min: u32, max: Option<u32>) -> String {
+    match (min, max) {
+        (0, None) => String::new(),
+        (lo, hi) => format!(" [{lo}..{}]", hi.map_or("*".into(), |m| m.to_string())),
+    }
+}
+
+fn bound_cons(b: &agentir_core::NumBounds) -> String {
+    let mut parts = vec![];
+    if let Some(v) = b.min {
+        parts.push(format!("{}{}", if b.min_excl { ">" } else { ">=" }, v));
+    }
+    if let Some(v) = b.max {
+        parts.push(format!("{}{}", if b.max_excl { "<" } else { "<=" }, v));
+    }
+    if let Some(v) = b.multiple_of {
+        parts.push(format!("%{v}"));
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" [{}]", parts.join(" "))
+    }
+}
+
 fn print_ir(node: &agentir_core::ir::Node, depth: usize) {
     use agentir_core::ir::Node;
     let pad = "  ".repeat(depth);
     match node {
-        Node::Object { fields } => {
-            println!("{pad}object ({} fields)", fields.len());
+        Node::Object {
+            fields,
+            min_props,
+            max_props,
+        } => {
+            let cons = prop_cons(*min_props, *max_props);
+            println!("{pad}object ({} fields{cons})", fields.len());
             for f in fields.iter() {
                 let req = if f.required { "required" } else { "optional" };
                 println!("{pad}  .{} ({req})", f.name);
                 print_ir(&f.ty, depth + 2);
             }
         }
-        Node::Array(inner) => {
-            println!("{pad}array");
-            print_ir(inner, depth + 1);
+        Node::Array {
+            elem,
+            min_items,
+            max_items,
+            unique,
+        } => {
+            let mut cons = prop_cons(*min_items, *max_items);
+            if *unique {
+                cons.push_str(" unique");
+            }
+            println!("{pad}array{cons}");
+            print_ir(elem, depth + 1);
         }
-        Node::String => println!("{pad}string"),
-        Node::Integer => println!("{pad}integer"),
-        Node::Number => println!("{pad}number"),
+        Node::String { min_len, max_len } => {
+            println!("{pad}string{}", prop_cons(*min_len, *max_len))
+        }
+        Node::Integer { bounds } => println!("{pad}integer{}", bound_cons(bounds)),
+        Node::Number { bounds } => println!("{pad}number{}", bound_cons(bounds)),
         Node::Boolean => println!("{pad}boolean"),
         Node::Null => println!("{pad}null"),
         Node::Enum(values) => {

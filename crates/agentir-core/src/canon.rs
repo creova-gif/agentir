@@ -38,6 +38,10 @@ use crate::machine::{Allowed, Machine};
 enum Cursor {
     /// Machine admits unconstrained strings at this position.
     Any,
+    /// `AnyString` under `minLength`/`maxLength` — viability depends
+    /// on the decoded length (max rejects overlong prefixes, min gates
+    /// the closing quote), so the char count is the class.
+    AnyLen(u32),
     /// Decoded prefix that is a prefix of ≥1 candidate.
     Prefix(Vec<u8>),
     /// Decoded prefix matching no candidate.
@@ -50,6 +54,14 @@ enum Cursor {
 fn string_cursor(machine: &Machine, decoded: &[u8]) -> Cursor {
     let allowed = machine.allowed();
     if allowed.iter().any(|a| matches!(a, Allowed::AnyString)) {
+        if let Some((min, max)) = machine.str_bounds() {
+            if min > 0 || max.is_some() {
+                let n = std::str::from_utf8(decoded)
+                    .map(|t| t.chars().count())
+                    .unwrap_or(decoded.len()) as u32;
+                return Cursor::AnyLen(n);
+            }
+        }
         return Cursor::Any;
     }
     let cands: Vec<&[u8]> = allowed
@@ -92,11 +104,20 @@ enum IntClass {
     /// candidates contribute their decimal repr; float candidates their
     /// source repr — pending text prefixes either uniformly.
     Cands(Vec<String>),
+    /// Bounds constrain the numeric expectation — viability is
+    /// digit-text-dependent (`"9"` vs `"99"` under `maximum:50`), so
+    /// the pending text itself is the class.
+    Bounded(String),
 }
 
 /// Classify pending int `text` against what the machine admits —
 /// mirrors `Machine::admits_int_prefix`'s candidate logic exactly.
 fn int_cursor(machine: &Machine, text: &str) -> IntClass {
+    // Bounded numeric expectations: mask viability depends on the
+    // exact digits, so the quotient carries them verbatim.
+    if machine.num_bounds().is_some() {
+        return IntClass::Bounded(text.to_string());
+    }
     if text == "-" {
         return IntClass::BareMinus;
     }
@@ -171,12 +192,13 @@ pub fn state_class(machine: &Machine, lexer: &Lexer) -> &'static str {
             IntClass::Any { .. } => "num-any",
             IntClass::FloatAny => "num-float-any",
             IntClass::Cands(..) => "num-cands",
+            IntClass::Bounded(..) => "num-bounded",
         },
         Pending::Lit(_) => "lit",
         Pending::Str => {
             let dec = lexer.decoded_str_prefix().unwrap_or_default();
             match string_cursor(machine, &dec) {
-                Cursor::Any => "str-any",
+                Cursor::Any | Cursor::AnyLen(_) => "str-any",
                 Cursor::Prefix(_) => "str-prefix",
                 Cursor::Dead => "str-dead",
             }

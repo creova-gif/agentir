@@ -45,6 +45,18 @@ pub const ALLOWED_KEYWORDS: &[&str] = &[
     "required",
     "items",
     "additionalProperties",
+    "minItems",
+    "maxItems",
+    "uniqueItems",
+    "minLength",
+    "maxLength",
+    "minProperties",
+    "maxProperties",
+    "minimum",
+    "maximum",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "multipleOf",
     "description",
     "title",
     "default",
@@ -71,18 +83,27 @@ fn ignorable_key(key: &str) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Schema {
     /// `{"type": "object", "properties": {...}, "required": [...]}`
+    /// plus `minProperties`/`maxProperties` cardinality bounds.
     Object {
         properties: Vec<(String, Schema)>,
         required: Vec<String>,
+        min_props: u32,
+        max_props: Option<u32>,
     },
-    /// `{"type": "array", "items": <schema>}`
-    Array(Box<Schema>),
-    /// `{"type": "string"}`
-    String,
-    /// `{"type": "integer"}`
-    Integer,
-    /// `{"type": "number"}` — integer or float literal.
-    Number,
+    /// `{"type": "array", "items": <schema>}` plus `minItems`/
+    /// `maxItems`/`uniqueItems` (`unique` is scalar-elements only).
+    Array {
+        elem: Box<Schema>,
+        min_items: u32,
+        max_items: Option<u32>,
+        unique: bool,
+    },
+    /// `{"type": "string"}` plus `minLength`/`maxLength` (chars).
+    String { min_len: u32, max_len: Option<u32> },
+    /// `{"type": "integer"}` plus numeric bounds.
+    Integer { bounds: NumBounds },
+    /// `{"type": "number"}` — integer or float literal, plus bounds.
+    Number { bounds: NumBounds },
     /// `{"type": "boolean"}`
     Boolean,
     /// `{"type": "null"}`
@@ -98,6 +119,73 @@ pub enum Schema {
     /// superset for `oneOf` (may admit an ambiguous-but-conformant
     /// value) — the standard approximation in constrained decoding.
     Union(Vec<Schema>),
+}
+
+/// Numeric bounds from `minimum`/`maximum`/`exclusiveMinimum`/
+/// `exclusiveMaximum`/`multipleOf` (draft-2020 numeric form only —
+/// the draft-4 boolean exclusive flags are rejected upstream).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct NumBounds {
+    pub min: Option<f64>,
+    pub min_excl: bool,
+    pub max: Option<f64>,
+    pub max_excl: bool,
+    pub multiple_of: Option<f64>,
+}
+
+impl NumBounds {
+    /// Any bound or modulus declared.
+    pub fn any(&self) -> bool {
+        self.min.is_some() || self.max.is_some() || self.multiple_of.is_some()
+    }
+    /// Value satisfies every declared bound (completion check).
+    pub fn admits(&self, v: f64) -> bool {
+        if let Some(m) = self.min {
+            if if self.min_excl { v <= m } else { v < m } {
+                return false;
+            }
+        }
+        if let Some(m) = self.max {
+            if if self.max_excl { v >= m } else { v > m } {
+                return false;
+            }
+        }
+        if let Some(m) = self.multiple_of {
+            let r = v % m;
+            if r.abs() > f64::EPSILON
+                && (r - m).abs() > f64::EPSILON
+                && (r + m).abs() > f64::EPSILON
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Serialize back to constraint keywords (for `to_json_schema`).
+    pub fn to_json(&self) -> serde_json::Map<String, Value> {
+        let mut m = serde_json::Map::new();
+        if let Some(v) = self.min {
+            let k = if self.min_excl {
+                "exclusiveMinimum"
+            } else {
+                "minimum"
+            };
+            m.insert(k.into(), serde_json::json!(v));
+        }
+        if let Some(v) = self.max {
+            let k = if self.max_excl {
+                "exclusiveMaximum"
+            } else {
+                "maximum"
+            };
+            m.insert(k.into(), serde_json::json!(v));
+        }
+        if let Some(v) = self.multiple_of {
+            m.insert("multipleOf".into(), serde_json::json!(v));
+        }
+        m
+    }
 }
 
 /// Enum member — scalar JSON literals.
@@ -171,6 +259,8 @@ fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Schema, SchemaE
         }
     }
 
+    let cons = parse_cons(obj, path)?;
+
     // `enum` may co-declare `type` when redundant — every member's JSON
     // kind must agree with the declared type (real schemas write
     // {"type":"string","enum":[...]} routinely). `properties`/`items`
@@ -186,7 +276,39 @@ fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Schema, SchemaE
                 reason: "enum cannot be combined with properties/items/unions in v0".into(),
             });
         }
+        if cons.array() || cons.object() {
+            return Err(cons.misplaced(path));
+        }
         let schema = parse_enum(obj.get("enum").unwrap(), path)?;
+        let Schema::Enum(members) = schema else {
+            unreachable!()
+        };
+        let members: Vec<EnumValue> = members
+            .into_iter()
+            .filter(|m| {
+                match m {
+                    EnumValue::Str(t) => {
+                        let n = t.chars().count() as u32;
+                        cons.min_len.is_none_or(|lo| n >= lo)
+                            && cons.max_len.is_none_or(|hi| n <= hi)
+                    }
+                    EnumValue::Int(i) => cons.bounds.admits(*i as f64),
+                    EnumValue::Float(r) => cons.bounds.admits(r.parse::<f64>().unwrap_or(f64::NAN)),
+                    // non-string/number members accept no constraints;
+                    // if string/num cons were declared the node errors
+                    // below (no member carries them compatibly — but
+                    // JSON Schema keeps bool/null members untouched).
+                    _ => true,
+                }
+            })
+            .collect();
+        if members.is_empty() {
+            return Err(SchemaError::InvalidEnum {
+                path: path.to_string(),
+                reason: "constraints exclude every enum member".into(),
+            });
+        }
+        let schema = Schema::Enum(members);
         if let Some(ty) = obj.get("type").and_then(Value::as_str) {
             let Schema::Enum(members) = &schema else {
                 unreachable!()
@@ -220,6 +342,7 @@ fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Schema, SchemaE
             if obj.contains_key("enum")
                 || obj.contains_key("properties")
                 || obj.contains_key("items")
+                || cons.any()
                 || (key == "oneOf" && obj.contains_key("anyOf"))
                 || (key == "anyOf" && obj.contains_key("oneOf"))
             {
@@ -278,9 +401,32 @@ fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Schema, SchemaE
                             path: child_path(path, "type"),
                         });
                     }
+                    if cons.array() || cons.object() {
+                        return Err(cons.misplaced(path));
+                    }
                     let mut subs = Vec::with_capacity(names.len());
+                    let mut str_applied = false;
+                    let mut num_applied = false;
                     for name in names {
-                        subs.push(scalar_kind(name, path)?);
+                        let mut sub = scalar_kind(name, path)?;
+                        match &mut sub {
+                            Schema::String { min_len, max_len } if cons.string() => {
+                                *min_len = cons.min_len.unwrap_or(0);
+                                *max_len = cons.max_len;
+                                str_applied = true;
+                            }
+                            Schema::Integer { bounds } | Schema::Number { bounds }
+                                if cons.bounds.any() =>
+                            {
+                                *bounds = cons.bounds;
+                                num_applied = true;
+                            }
+                            _ => {}
+                        }
+                        subs.push(sub);
+                    }
+                    if (cons.string() && !str_applied) || (cons.bounds.any() && !num_applied) {
+                        return Err(cons.misplaced(path));
                     }
                     return Ok(Schema::Union(subs));
                 }
@@ -297,13 +443,53 @@ fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Schema, SchemaE
         };
 
     match ty {
-        "object" => parse_object(obj, path, depth),
-        "array" => parse_array(obj, path, depth),
-        "string" => Ok(Schema::String),
-        "integer" => Ok(Schema::Integer),
-        "number" => Ok(Schema::Number),
-        "boolean" => Ok(Schema::Boolean),
-        "null" => Ok(Schema::Null),
+        "object" => {
+            if cons.string() || cons.array() || cons.bounds.any() {
+                return Err(cons.misplaced(path));
+            }
+            parse_object(obj, path, depth, &cons)
+        }
+        "array" => {
+            if cons.string() || cons.object() || cons.bounds.any() {
+                return Err(cons.misplaced(path));
+            }
+            parse_array(obj, path, depth, &cons)
+        }
+        "string" => {
+            if cons.array() || cons.object() || cons.bounds.any() {
+                return Err(cons.misplaced(path));
+            }
+            Ok(Schema::String {
+                min_len: cons.min_len.unwrap_or(0),
+                max_len: cons.max_len,
+            })
+        }
+        "integer" => {
+            if cons.string() || cons.array() || cons.object() {
+                return Err(cons.misplaced(path));
+            }
+            Ok(Schema::Integer {
+                bounds: cons.bounds,
+            })
+        }
+        "number" => {
+            if cons.string() || cons.array() || cons.object() {
+                return Err(cons.misplaced(path));
+            }
+            Ok(Schema::Number {
+                bounds: cons.bounds,
+            })
+        }
+        "boolean" | "null" => {
+            if cons.any() {
+                return Err(cons.misplaced(path));
+            }
+            Ok(if ty == "boolean" {
+                Schema::Boolean
+            } else {
+                Schema::Null
+            })
+        }
         other => Err(SchemaError::UnsupportedType {
             ty: other.to_string(),
             path: path.to_string(),
@@ -316,15 +502,205 @@ fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Schema, SchemaE
 /// (a union entry needs its own shape keywords).
 fn scalar_kind(name: &str, path: &str) -> Result<Schema, SchemaError> {
     match name {
-        "string" => Ok(Schema::String),
-        "integer" => Ok(Schema::Integer),
-        "number" => Ok(Schema::Number),
+        "string" => Ok(Schema::String {
+            min_len: 0,
+            max_len: None,
+        }),
+        "integer" => Ok(Schema::Integer {
+            bounds: NumBounds::default(),
+        }),
+        "number" => Ok(Schema::Number {
+            bounds: NumBounds::default(),
+        }),
         "boolean" => Ok(Schema::Boolean),
         "null" => Ok(Schema::Null),
         other => Err(SchemaError::UnsupportedType {
             ty: other.to_string(),
             path: path.to_string(),
         }),
+    }
+}
+
+/// Constraint keyword bag extracted from a schema node — applied to
+/// whichever compatible node kind the node declares; a keyword present
+/// with no compatible kind is an error.
+#[derive(Default)]
+struct Cons {
+    min_len: Option<u32>,
+    max_len: Option<u32>,
+    min_items: Option<u32>,
+    max_items: Option<u32>,
+    unique: bool,
+    min_props: Option<u32>,
+    max_props: Option<u32>,
+    bounds: NumBounds,
+}
+
+fn u32_kw(
+    obj: &serde_json::Map<String, Value>,
+    name: &str,
+    path: &str,
+) -> Result<Option<u32>, SchemaError> {
+    match obj.get(name) {
+        None => Ok(None),
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .map(Some)
+            .ok_or_else(|| SchemaError::Parse {
+                line: 0,
+                column: 0,
+                message: format!("{name} at {path} must be a non-negative integer"),
+            }),
+    }
+}
+
+fn f64_kw(
+    obj: &serde_json::Map<String, Value>,
+    name: &str,
+    path: &str,
+) -> Result<Option<f64>, SchemaError> {
+    match obj.get(name) {
+        None => Ok(None),
+        Some(v) => v
+            .as_f64()
+            .filter(|n| n.is_finite())
+            .map(Some)
+            .ok_or_else(|| SchemaError::Parse {
+                line: 0,
+                column: 0,
+                message: format!("{name} at {path} must be a finite number"),
+            }),
+    }
+}
+
+fn parse_cons(obj: &serde_json::Map<String, Value>, path: &str) -> Result<Cons, SchemaError> {
+    let mut c = Cons {
+        min_len: u32_kw(obj, "minLength", path)?,
+        max_len: u32_kw(obj, "maxLength", path)?,
+        min_items: u32_kw(obj, "minItems", path)?,
+        max_items: u32_kw(obj, "maxItems", path)?,
+        unique: matches!(obj.get("uniqueItems"), Some(Value::Bool(true))),
+        min_props: u32_kw(obj, "minProperties", path)?,
+        max_props: u32_kw(obj, "maxProperties", path)?,
+        bounds: NumBounds {
+            min: f64_kw(obj, "minimum", path)?,
+            max: f64_kw(obj, "maximum", path)?,
+            multiple_of: f64_kw(obj, "multipleOf", path)?,
+            ..NumBounds::default()
+        },
+    };
+    // `uniqueItems: false` is an accepted no-op; non-bool is an error.
+    if let Some(v) = obj.get("uniqueItems") {
+        if !v.is_boolean() {
+            return Err(SchemaError::Parse {
+                line: 0,
+                column: 0,
+                message: format!("uniqueItems at {path} must be a boolean"),
+            });
+        }
+    }
+    // exclusiveMinimum/Maximum: draft-2020 numeric form only; the
+    // draft-4 boolean flags are rejected rather than silently shifted.
+    for (kw, is_min) in [("exclusiveMinimum", true), ("exclusiveMaximum", false)] {
+        if let Some(v) = obj.get(kw) {
+            match v.as_f64().filter(|n| n.is_finite()) {
+                Some(n) => {
+                    if is_min {
+                        c.bounds.min = Some(n);
+                        c.bounds.min_excl = true;
+                    } else {
+                        c.bounds.max = Some(n);
+                        c.bounds.max_excl = true;
+                    }
+                }
+                None => {
+                    return Err(SchemaError::UnsupportedKeyword {
+                        keyword: format!("{kw} (boolean draft-4 form unsupported)"),
+                        path: child_path(path, kw),
+                    })
+                }
+            }
+        }
+    }
+    // Sanity: declared min<=max pairs and positive modulus.
+    if let (Some(a), Some(b)) = (c.min_len, c.max_len) {
+        if a > b {
+            return Err(SchemaError::Parse {
+                line: 0,
+                column: 0,
+                message: format!("minLength {a} > maxLength {b} at {path}"),
+            });
+        }
+    }
+    if let (Some(a), Some(b)) = (c.min_items, c.max_items) {
+        if a > b {
+            return Err(SchemaError::Parse {
+                line: 0,
+                column: 0,
+                message: format!("minItems {a} > maxItems {b} at {path}"),
+            });
+        }
+    }
+    if let (Some(a), Some(b)) = (c.min_props, c.max_props) {
+        if a > b {
+            return Err(SchemaError::Parse {
+                line: 0,
+                column: 0,
+                message: format!("minProperties {a} > maxProperties {b} at {path}"),
+            });
+        }
+    }
+    let b = &c.bounds;
+    if let (Some(lo), Some(hi)) = (b.min, b.max) {
+        if lo > hi || (lo == hi && (b.min_excl || b.max_excl)) {
+            return Err(SchemaError::Parse {
+                line: 0,
+                column: 0,
+                message: format!("empty numeric range [{lo},{hi}] at {path}"),
+            });
+        }
+    }
+    if let Some(m) = b.multiple_of {
+        if m <= 0.0 {
+            return Err(SchemaError::Parse {
+                line: 0,
+                column: 0,
+                message: format!("multipleOf at {path} must be positive"),
+            });
+        }
+    }
+    Ok(c)
+}
+
+impl Cons {
+    fn any(&self) -> bool {
+        self.min_len.is_some()
+            || self.max_len.is_some()
+            || self.min_items.is_some()
+            || self.max_items.is_some()
+            || self.unique
+            || self.min_props.is_some()
+            || self.max_props.is_some()
+            || self.bounds.any()
+    }
+    /// String-length constraints present.
+    fn string(&self) -> bool {
+        self.min_len.is_some() || self.max_len.is_some()
+    }
+    /// Array constraints present.
+    fn array(&self) -> bool {
+        self.min_items.is_some() || self.max_items.is_some() || self.unique
+    }
+    /// Object-cardinality constraints present.
+    fn object(&self) -> bool {
+        self.min_props.is_some() || self.max_props.is_some()
+    }
+    fn misplaced(&self, path: &str) -> SchemaError {
+        SchemaError::UnsupportedKeyword {
+            keyword: "constraint keyword on incompatible type".into(),
+            path: path.to_string(),
+        }
     }
 }
 
@@ -368,6 +744,7 @@ fn parse_object(
     obj: &serde_json::Map<String, Value>,
     path: &str,
     depth: usize,
+    cons: &Cons,
 ) -> Result<Schema, SchemaError> {
     // additionalProperties: absent or false only in v0.
     if let Some(ap) = obj.get("additionalProperties") {
@@ -414,9 +791,20 @@ fn parse_object(
         }
     }
 
+    let min_props = cons.min_props.unwrap_or(0);
+    let n_props = properties.len() as u32;
+    if min_props > n_props || cons.max_props.is_some_and(|m| m < required.len() as u32) {
+        return Err(SchemaError::Parse {
+            line: 0,
+            column: 0,
+            message: format!("property-cardinality bounds unsatisfiable at {path}"),
+        });
+    }
     Ok(Schema::Object {
         properties,
         required,
+        min_props,
+        max_props: cons.max_props,
     })
 }
 
@@ -424,6 +812,7 @@ fn parse_array(
     obj: &serde_json::Map<String, Value>,
     path: &str,
     depth: usize,
+    cons: &Cons,
 ) -> Result<Schema, SchemaError> {
     let items = obj.get("items").ok_or_else(|| SchemaError::Parse {
         line: 0,
@@ -436,9 +825,29 @@ fn parse_array(
             path: child_path(path, "items"),
         });
     }
-    Ok(Schema::Array(Box::new(parse_node(
-        items,
-        &child_path(path, "items"),
-        depth + 1,
-    )?)))
+    let elem = parse_node(items, &child_path(path, "items"), depth + 1)?;
+    // `uniqueItems` on composite elements needs deep-equality tracking —
+    // the FSM only sees lexemes; scalar elements admit a repr-key set.
+    if cons.unique
+        && !matches!(
+            elem,
+            Schema::String { .. }
+                | Schema::Integer { .. }
+                | Schema::Number { .. }
+                | Schema::Boolean
+                | Schema::Null
+                | Schema::Enum(_)
+        )
+    {
+        return Err(SchemaError::UnsupportedKeyword {
+            keyword: "uniqueItems on composite elements".into(),
+            path: child_path(path, "uniqueItems"),
+        });
+    }
+    Ok(Schema::Array {
+        elem: Box::new(elem),
+        min_items: cons.min_items.unwrap_or(0),
+        max_items: cons.max_items,
+        unique: cons.unique,
+    })
 }

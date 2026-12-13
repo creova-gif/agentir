@@ -401,3 +401,34 @@ bare literals `true`/`false`/`null` and float numbers now decode.
 Remaining frontier unchanged: `$ref` cycles (needs grammar fixpoint),
 constraint keywords (`pattern`/`uniqueItems`/`minItems` — now the #2
 blocker class), `additionalProperties:<schema>` maps.
+
+## Constraint keywords — cardinality + numeric bounds (2026-12-13)
+
+The audit's "constraint keywords" class (~50 nodes across the three
+real schemas) now ships end to end:
+
+- **Keywords**: `minItems`/`maxItems`/`uniqueItems` (scalar elements
+  only — composite uniqueness rejected honestly), `minLength`/
+  `maxLength` (chars, not bytes), `minProperties`/`maxProperties`,
+  `minimum`/`maximum`/`exclusiveMinimum`/`exclusiveMaximum` (numeric
+  form only), `multipleOf`.
+- **Machine**: `ArrCtx` carries count + unique-scalar repr set
+  (`n:` f64-bits keys — `1` and `1.0` collide per JSON Schema numeric
+  equality); `ObjCtx` counts properties; close/comma admissions gate
+  on bounds; scalar feeds check `bounds.admits(v)` and char-length.
+- **Prefix viability**: `num_prefix_in_bounds` — achievable-range
+  interval analysis on the decimal prefix (positive `P` → `[P,∞)`,
+  negative `-P` → `(-∞,-P]`); pending `"12"` under `maximum:50` admits
+  no digit continuations; `Cursor::AnyLen`/`IntClass::Bounded` carry
+  length/digit-text in the canonical quotient where constraint state
+  changes masks.
+- **enum ∩ constraints**: enum members filtered by bounds/length at
+  parse (exact semantics); constraints apply to compatible `type`-array
+  members (`["number","null"]` + `minimum`); `uniqueItems` pre-filters
+  enum-typed element candidates.
+- **Coverage lift** (dialect_audit.py): package.json 58.4→**59.6%**,
+  github-workflow 56.1→**60.5%**, tsconfig 90.5→**93.0%**.
+- Tests: +7 machine, +5 dialect, +2 mask, +1 artifact round-trip.
+- Rejected honestly: composite-element `uniqueItems` (deep equality
+  beyond FSM), union+sibling constraints (conjunction), draft-4
+  boolean exclusive flags, `pattern` (regex sub-FSM — next keyword).

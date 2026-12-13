@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use crate::error::DecodeError;
 use crate::ir::{Field, Node};
-use crate::schema::EnumValue;
+use crate::schema::{EnumValue, NumBounds};
 
 /// Atomic JSON lexemes the machine consumes. The tokenizer layer maps
 /// BPE tokens onto these (strings/ints may span multiple tokens there —
@@ -65,15 +65,27 @@ struct ObjCtx {
     fields: Arc<Vec<Field>>,
     used: HashSet<String>,
     satisfied: HashSet<String>, // required fields completed
+    min_props: u32,
+    max_props: Option<u32>,
 }
 
 impl ObjCtx {
-    fn new(fields: Arc<Vec<Field>>) -> Self {
+    fn new(fields: Arc<Vec<Field>>, min_props: u32, max_props: Option<u32>) -> Self {
         Self {
             fields,
             used: HashSet::new(),
             satisfied: HashSet::new(),
+            min_props,
+            max_props,
         }
+    }
+    /// `}` is legal: required satisfied AND property count ≥ min.
+    fn can_close(&self) -> bool {
+        self.used.len() as u32 >= self.min_props
+    }
+    /// `,` may promise another field under `maxProperties`.
+    fn can_take_more(&self) -> bool {
+        self.max_props.is_none_or(|m| (self.used.len() as u32) < m)
     }
     fn field(&self, name: &str) -> Option<&Field> {
         self.fields.iter().find(|f| f.name == name)
@@ -92,6 +104,72 @@ impl ObjCtx {
     }
 }
 
+/// Array context — element schema plus cardinality/uniqueness state.
+/// `used` holds scalar repr keys (`s:`/`i:`/`f:`/`b:`/`n:` prefixed)
+/// and is only populated when `unique` is set.
+#[derive(Debug, Clone)]
+struct ArrCtx {
+    elem: Arc<Node>,
+    count: u32,
+    min_items: u32,
+    max_items: Option<u32>,
+    unique: bool,
+    used: HashSet<String>,
+}
+
+impl ArrCtx {
+    fn new(elem: Arc<Node>, min_items: u32, max_items: Option<u32>, unique: bool) -> Self {
+        Self {
+            elem,
+            count: 0,
+            min_items,
+            max_items,
+            unique,
+            used: HashSet::new(),
+        }
+    }
+    fn can_close(&self) -> bool {
+        self.count >= self.min_items
+    }
+    fn can_take_more(&self) -> bool {
+        self.max_items.is_none_or(|m| self.count < m)
+    }
+}
+
+/// Scalar repr key for uniqueItems dedup — `1.5` and `1.50` are the
+/// same value (f64 bits), `1` and `1.0` are distinct (int vs float —
+/// JSON Schema's equality is type+value... JSON itself treats them as
+/// equal numbers; we use the JSON-Schema convention: numeric equality,
+/// so `f:` covers both int and float by value).
+fn scalar_key(lx: &Lexeme) -> Option<String> {
+    match lx {
+        Lexeme::Str(t) => Some(format!("s:{t}")),
+        Lexeme::Int(i) => Some(format!("n:{}", (*i as f64).to_bits())),
+        Lexeme::Float(r) => r.parse::<f64>().ok().map(|v| format!("n:{}", v.to_bits())),
+        Lexeme::Bool(b) => Some(format!("b:{b}")),
+        Lexeme::Null => Some("x:".to_string()),
+        _ => None,
+    }
+}
+
+/// uniqueItems gate on an element's completing scalar lexeme — when
+/// the value completed inside a `Kont::ArrElem` under a unique array,
+/// its repr key must be fresh.
+fn unique_check(kont: &mut Kont, lx: &Lexeme) -> Result<(), DecodeError> {
+    let Kont::ArrElem { ctx, .. } = kont else {
+        return Ok(());
+    };
+    if !ctx.unique {
+        return Ok(());
+    }
+    if let Some(key) = scalar_key(lx) {
+        if !ctx.used.insert(key) {
+            return Err(dead("duplicate element (uniqueItems)"));
+        }
+    }
+    Ok(())
+}
+
 /// Continuation applied when a value completes.
 #[derive(Debug, Clone)]
 enum Kont {
@@ -104,7 +182,7 @@ enum Kont {
         kont: Box<Kont>,
     },
     /// Completed an array element; then expect `,`/`]`.
-    ArrElem { elem: Arc<Node>, kont: Box<Kont> },
+    ArrElem { ctx: ArrCtx, kont: Box<Kont> },
 }
 
 /// One stack entry = what must come next.
@@ -136,12 +214,12 @@ enum Expect {
     ObjNext { ctx: ObjCtx, kont: Kont },
     /// Inside array: next element value, or `]` when `allow_close`.
     ArrValue {
-        elem: Arc<Node>,
+        ctx: ArrCtx,
         kont: Kont,
         allow_close: bool,
     },
     /// After an array element: `,` or `]`.
-    ArrNext { elem: Arc<Node>, kont: Kont },
+    ArrNext { ctx: ArrCtx, kont: Kont },
     /// Nondeterministic union (`oneOf`/`anyOf`/`type` arrays): each
     /// alternative parses on its own expect stack. Every branch's stack
     /// is the *private* continuation of the union position — when a
@@ -221,6 +299,53 @@ impl Machine {
     /// `true`/`false`/`null` literal prefix viability — the lexer only
     /// surfaces texts that prefix-match one of the three literals; the
     /// machine narrows which literal candidates this position admits.
+    /// String-length bounds on the current expectation (if a
+    /// `String` node is expected) — `(min_len, max_len)`.
+    pub(crate) fn str_bounds(&self) -> Option<(u32, Option<u32>)> {
+        fn top(e: &Expect) -> Option<(u32, Option<u32>)> {
+            let node = match e {
+                Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => Some(node),
+                Expect::ArrValue { ctx, .. } => Some(&*ctx.elem),
+                Expect::Union { branches, .. } => {
+                    return branches.iter().find_map(|b| b.last().and_then(top))
+                }
+                _ => None,
+            };
+            match node {
+                Some(Node::String { min_len, max_len }) => Some((*min_len, *max_len)),
+                _ => None,
+            }
+        }
+        self.stack.last().and_then(top)
+    }
+
+    /// Numeric bounds on the current numeric expectation (if any) —
+    /// the canonical quotient includes the pending digits verbatim
+    /// under bounds since viability is text-dependent.
+    pub(crate) fn num_bounds(&self) -> Option<NumBounds> {
+        fn top(e: &Expect) -> Option<NumBounds> {
+            match e {
+                Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => match node {
+                    Node::Integer { bounds } | Node::Number { bounds } if bounds.any() => {
+                        Some(*bounds)
+                    }
+                    _ => None,
+                },
+                Expect::ArrValue { ctx, .. } => match &*ctx.elem {
+                    Node::Integer { bounds } | Node::Number { bounds } if bounds.any() => {
+                        Some(*bounds)
+                    }
+                    _ => None,
+                },
+                Expect::Union { branches, .. } => {
+                    branches.iter().find_map(|b| b.last().and_then(top))
+                }
+                _ => None,
+            }
+        }
+        self.stack.last().and_then(top)
+    }
+
     pub(crate) fn admits_lit_prefix(&self, text: &str) -> bool {
         self.stack
             .last()
@@ -260,14 +385,20 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme) -> Result<bool, DecodeErr
     // `]` closes an array only where a close is allowed (fresh position,
     // not after a comma — JSON forbids trailing commas).
     if lx == &Lexeme::RBracket {
-        if let Some(Expect::ArrValue { allow_close, .. }) = stack.last() {
-            if *allow_close {
-                let Some(Expect::ArrValue { kont, .. }) = stack.pop() else {
-                    return Err(dead("internal: stack underflow"));
-                };
-                return complete_on(stack, &kont);
+        if let Some(Expect::ArrValue {
+            ctx, allow_close, ..
+        }) = stack.last()
+        {
+            if !*allow_close {
+                return Err(dead("trailing comma in array"));
             }
-            return Err(dead("trailing comma in array"));
+            if !ctx.can_close() {
+                return Err(dead("array closed below minItems"));
+            }
+            let Some(Expect::ArrValue { kont, .. }) = stack.pop() else {
+                return Err(dead("internal: stack underflow"));
+            };
+            return complete_on(stack, &kont);
         }
     }
 
@@ -290,10 +421,10 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme) -> Result<bool, DecodeErr
                 kont: Box::new(kont),
             },
         },
-        Expect::ArrValue { elem, kont, .. } => Expect::Value {
-            node: (*elem).clone(),
+        Expect::ArrValue { ctx, kont, .. } => Expect::Value {
+            node: (*ctx.elem).clone(),
             kont: Kont::ArrElem {
-                elem,
+                ctx,
                 kont: Box::new(kont),
             },
         },
@@ -327,10 +458,21 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme) -> Result<bool, DecodeErr
 
     match (top, lx.clone()) {
         // ----- scalar completions -----
-        (Expect::Value { node, kont }, Lexeme::Str(s)) => match node {
-            Node::String => complete_on(stack, &kont),
+        (Expect::Value { node, mut kont }, Lexeme::Str(s)) => match node {
+            Node::String { min_len, max_len } => {
+                let n = s.chars().count() as u32;
+                if n < min_len || max_len.is_some_and(|m| n > m) {
+                    return Err(dead("string length out of bounds"));
+                }
+                unique_check(&mut kont, &Lexeme::Str(s))?;
+                complete_on(stack, &kont)
+            }
             Node::Enum(values) => {
-                if values.contains(&EnumValue::Str(s)) {
+                if values
+                    .iter()
+                    .any(|v| matches!(v, EnumValue::Str(t) if t == &s))
+                {
+                    unique_check(&mut kont, &Lexeme::Str(s))?;
                     complete_on(stack, &kont)
                 } else {
                     Err(dead("string not in enum"))
@@ -338,10 +480,17 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme) -> Result<bool, DecodeErr
             }
             _ => Err(dead("string where non-string expected")),
         },
-        (Expect::Value { node, kont }, Lexeme::Int(i)) => match node {
-            Node::Integer | Node::Number => complete_on(stack, &kont),
+        (Expect::Value { node, mut kont }, Lexeme::Int(i)) => match node {
+            Node::Integer { bounds } | Node::Number { bounds } => {
+                if !bounds.admits(i as f64) {
+                    return Err(dead("integer out of bounds"));
+                }
+                unique_check(&mut kont, &Lexeme::Int(i))?;
+                complete_on(stack, &kont)
+            }
             Node::Enum(values) => {
                 if values.contains(&EnumValue::Int(i)) {
+                    unique_check(&mut kont, &Lexeme::Int(i))?;
                     complete_on(stack, &kont)
                 } else {
                     Err(dead("integer not in enum"))
@@ -349,14 +498,22 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme) -> Result<bool, DecodeErr
             }
             _ => Err(dead("integer where non-integer expected")),
         },
-        (Expect::Value { node, kont }, Lexeme::Float(text)) => match node {
-            Node::Number => complete_on(stack, &kont),
+        (Expect::Value { node, mut kont }, Lexeme::Float(text)) => match node {
+            Node::Number { bounds } => {
+                let v = text.parse::<f64>().unwrap_or(f64::NAN);
+                if !bounds.admits(v) {
+                    return Err(dead("number out of bounds"));
+                }
+                unique_check(&mut kont, &Lexeme::Float(text))?;
+                complete_on(stack, &kont)
+            }
             Node::Enum(values) => {
                 if values.iter().any(|v| match v {
                     EnumValue::Float(r) => r.parse::<f64>().ok() == text.parse::<f64>().ok(),
                     EnumValue::Int(i) => text.parse::<f64>().ok() == Some(*i as f64),
                     _ => false,
                 }) {
+                    unique_check(&mut kont, &Lexeme::Float(text))?;
                     complete_on(stack, &kont)
                 } else {
                     Err(dead("number not in enum"))
@@ -364,10 +521,14 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme) -> Result<bool, DecodeErr
             }
             _ => Err(dead("number where non-number expected")),
         },
-        (Expect::Value { node, kont }, Lexeme::Bool(b)) => match node {
-            Node::Boolean => complete_on(stack, &kont),
+        (Expect::Value { node, mut kont }, Lexeme::Bool(b)) => match node {
+            Node::Boolean => {
+                unique_check(&mut kont, &Lexeme::Bool(b))?;
+                complete_on(stack, &kont)
+            }
             Node::Enum(values) => {
                 if values.contains(&EnumValue::Bool(b)) {
+                    unique_check(&mut kont, &Lexeme::Bool(b))?;
                     complete_on(stack, &kont)
                 } else {
                     Err(dead("boolean not in enum"))
@@ -375,10 +536,14 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme) -> Result<bool, DecodeErr
             }
             _ => Err(dead("boolean where non-boolean expected")),
         },
-        (Expect::Value { node, kont }, Lexeme::Null) => match node {
-            Node::Null => complete_on(stack, &kont),
+        (Expect::Value { node, mut kont }, Lexeme::Null) => match node {
+            Node::Null => {
+                unique_check(&mut kont, &Lexeme::Null)?;
+                complete_on(stack, &kont)
+            }
             Node::Enum(values) => {
                 if values.contains(&EnumValue::Null) {
+                    unique_check(&mut kont, &Lexeme::Null)?;
                     complete_on(stack, &kont)
                 } else {
                     Err(dead("null not in enum"))
@@ -389,9 +554,13 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme) -> Result<bool, DecodeErr
 
         // ----- container opens -----
         (Expect::Value { node, kont }, Lexeme::LBrace) => match node {
-            Node::Object { fields } => {
+            Node::Object {
+                fields,
+                min_props,
+                max_props,
+            } => {
                 stack.push(Expect::ObjKeyOrEnd {
-                    ctx: ObjCtx::new(fields),
+                    ctx: ObjCtx::new(fields, min_props, max_props),
                     kont,
                     allow_close: true,
                 });
@@ -400,9 +569,14 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme) -> Result<bool, DecodeErr
             _ => Err(dead("`{` where non-object expected")),
         },
         (Expect::Value { node, kont }, Lexeme::LBracket) => match node {
-            Node::Array(elem) => {
+            Node::Array {
+                elem,
+                min_items,
+                max_items,
+                unique,
+            } => {
                 stack.push(Expect::ArrValue {
-                    elem,
+                    ctx: ArrCtx::new(elem, min_items, max_items, unique),
                     kont,
                     allow_close: true,
                 });
@@ -420,10 +594,12 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme) -> Result<bool, DecodeErr
             },
             Lexeme::RBrace,
         ) => {
-            if allow_close && ctx.required_done() {
+            if allow_close && ctx.required_done() && ctx.can_close() {
                 complete_on(stack, &kont)
             } else if !allow_close {
                 Err(dead("trailing comma in object"))
+            } else if ctx.required_done() {
+                Err(dead("object closed below minProperties"))
             } else {
                 Err(dead("object closed with required fields missing"))
             }
@@ -456,6 +632,9 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme) -> Result<bool, DecodeErr
             if !ctx.fields.iter().any(|f| !ctx.used.contains(&f.name)) {
                 return Err(dead("comma after last field"));
             }
+            if !ctx.can_take_more() {
+                return Err(dead("comma at maxProperties"));
+            }
             stack.push(Expect::ObjKeyOrEnd {
                 ctx,
                 kont,
@@ -464,23 +643,34 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme) -> Result<bool, DecodeErr
             Ok(false)
         }
         (Expect::ObjNext { ctx, kont }, Lexeme::RBrace) => {
-            if ctx.required_done() {
+            if ctx.required_done() && ctx.can_close() {
                 complete_on(stack, &kont)
+            } else if ctx.required_done() {
+                Err(dead("object closed below minProperties"))
             } else {
                 Err(dead("object closed with required fields missing"))
             }
         }
 
         // ----- array internals -----
-        (Expect::ArrNext { elem, kont }, Lexeme::Comma) => {
+        (Expect::ArrNext { ctx, kont }, Lexeme::Comma) => {
+            if !ctx.can_take_more() {
+                return Err(dead("comma at maxItems"));
+            }
             stack.push(Expect::ArrValue {
-                elem,
+                ctx,
                 kont,
                 allow_close: false,
             });
             Ok(false)
         }
-        (Expect::ArrNext { kont, .. }, Lexeme::RBracket) => complete_on(stack, &kont),
+        (Expect::ArrNext { ctx, kont }, Lexeme::RBracket) => {
+            if ctx.can_close() {
+                complete_on(stack, &kont)
+            } else {
+                Err(dead("array closed below minItems"))
+            }
+        }
 
         // ----- union alternatives -----
         (Expect::Union { branches, kont }, lx) => {
@@ -537,9 +727,11 @@ fn complete_on(stack: &mut Vec<Expect>, kont: &Kont) -> Result<bool, DecodeError
             });
             Ok(false)
         }
-        Kont::ArrElem { elem, kont } => {
+        Kont::ArrElem { ctx, kont } => {
+            let mut ctx = ctx.clone();
+            ctx.count += 1;
             stack.push(Expect::ArrNext {
-                elem: elem.clone(),
+                ctx,
                 kont: (**kont).clone(),
             });
             Ok(false)
@@ -556,7 +748,7 @@ fn expect_allowed(e: &Expect) -> Vec<Allowed> {
             ctx, allow_close, ..
         } => {
             let mut out = vec![];
-            if *allow_close && ctx.required_done() {
+            if *allow_close && ctx.required_done() && ctx.can_close() {
                 out.push(Allowed::Punct("}"));
             }
             let names: Vec<String> = ctx
@@ -573,25 +765,40 @@ fn expect_allowed(e: &Expect) -> Vec<Allowed> {
         Expect::ObjColon { .. } => vec![Allowed::Punct(":")],
         Expect::ObjNext { ctx, .. } => {
             let mut out = vec![];
-            if ctx.fields.iter().any(|f| !ctx.used.contains(&f.name)) {
+            if ctx.can_take_more() && ctx.fields.iter().any(|f| !ctx.used.contains(&f.name)) {
                 out.push(Allowed::Punct(","));
             }
-            if ctx.required_done() {
+            if ctx.required_done() && ctx.can_close() {
                 out.push(Allowed::Punct("}"));
             }
             out
         }
         Expect::ArrValue {
-            elem, allow_close, ..
+            ctx, allow_close, ..
         } => {
             let mut out = vec![];
-            if *allow_close {
+            if *allow_close && ctx.can_close() {
                 out.push(Allowed::Punct("]"));
             }
-            out.extend(value_allowed(elem));
+            let mut vals = value_allowed(&ctx.elem);
+            if ctx.unique {
+                for a in vals.iter_mut() {
+                    filter_used_candidates(a, &ctx.used);
+                }
+            }
+            out.extend(vals);
             out
         }
-        Expect::ArrNext { .. } => vec![Allowed::Punct(","), Allowed::Punct("]")],
+        Expect::ArrNext { ctx, .. } => {
+            let mut out = vec![];
+            if ctx.can_take_more() {
+                out.push(Allowed::Punct(","));
+            }
+            if ctx.can_close() {
+                out.push(Allowed::Punct("]"));
+            }
+            out
+        }
         Expect::Union { branches, .. } => {
             let mut out = vec![];
             for b in branches {
@@ -706,7 +913,7 @@ fn expect_admits_string_prefix(e: &Expect, decoded: &[u8]) -> bool {
         Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => {
             node_admits_string_prefix(node, decoded)
         }
-        Expect::ArrValue { elem, .. } => node_admits_string_prefix(elem, decoded),
+        Expect::ArrValue { ctx, .. } => node_admits_string_prefix(&ctx.elem, decoded),
         Expect::ObjKeyOrEnd { ctx, .. } => ctx
             .fields
             .iter()
@@ -726,7 +933,7 @@ fn expect_admits_int_prefix(e: &Expect, text: &str) -> bool {
         Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => {
             node_admits_num_prefix(node, text)
         }
-        Expect::ArrValue { elem, .. } => node_admits_num_prefix(elem, text),
+        Expect::ArrValue { ctx, .. } => node_admits_num_prefix(&ctx.elem, text),
         Expect::Union { branches, .. } => branches
             .iter()
             .any(|b| b.last().is_some_and(|t| expect_admits_int_prefix(t, text))),
@@ -740,10 +947,12 @@ fn expect_admits_int_prefix(e: &Expect, text: &str) -> bool {
 /// `Node::Integer` only shapes still completable as integers.
 fn node_admits_num_prefix(node: &Node, text: &str) -> bool {
     match node {
-        Node::Number => true,
+        Node::Number { bounds } => num_prefix_in_bounds(text, bounds, false),
         // Float syntax has begun (`.`/`e` present) — no integer
         // completion exists.
-        Node::Integer => !text.contains(['.', 'e', 'E']),
+        Node::Integer { bounds } => {
+            !text.contains(['.', 'e', 'E']) && num_prefix_in_bounds(text, bounds, true)
+        }
         Node::Enum(values) => {
             // `-0` lexes to Int(0): normalize before prefix comparison.
             let cmp = if text == "-0" { "0" } else { text };
@@ -762,7 +971,7 @@ fn expect_admits_lit_prefix(e: &Expect, text: &str) -> bool {
     match e {
         Expect::Value { node, .. } => node_admits_lit_prefix(node, text),
         Expect::ObjValue { ty, .. } => node_admits_lit_prefix(ty, text),
-        Expect::ArrValue { elem, .. } => node_admits_lit_prefix(elem, text),
+        Expect::ArrValue { ctx, .. } => node_admits_lit_prefix(&ctx.elem, text),
         Expect::Union { branches, .. } => branches
             .iter()
             .any(|b| b.last().is_some_and(|e| expect_admits_lit_prefix(e, text))),
@@ -794,8 +1003,14 @@ use std::hash::Hash;
 
 fn hash_node(h: &mut DefaultHasher, n: &Node) {
     match n {
-        Node::Object { fields } => {
+        Node::Object {
+            fields,
+            min_props,
+            max_props,
+        } => {
             0u8.hash(h);
+            min_props.hash(h);
+            max_props.hash(h);
             fields.len().hash(h);
             for f in fields.iter() {
                 f.name.hash(h);
@@ -803,13 +1018,31 @@ fn hash_node(h: &mut DefaultHasher, n: &Node) {
                 hash_node(h, &f.ty);
             }
         }
-        Node::Array(elem) => {
+        Node::Array {
+            elem,
+            min_items,
+            max_items,
+            unique,
+        } => {
             1u8.hash(h);
             hash_node(h, elem);
+            min_items.hash(h);
+            max_items.hash(h);
+            unique.hash(h);
         }
-        Node::String => 2u8.hash(h),
-        Node::Integer => 3u8.hash(h),
-        Node::Number => 6u8.hash(h),
+        Node::String { min_len, max_len } => {
+            2u8.hash(h);
+            min_len.hash(h);
+            max_len.hash(h);
+        }
+        Node::Integer { bounds } => {
+            3u8.hash(h);
+            hash_bounds(h, bounds);
+        }
+        Node::Number { bounds } => {
+            6u8.hash(h);
+            hash_bounds(h, bounds);
+        }
         Node::Boolean => 7u8.hash(h),
         Node::Null => 8u8.hash(h),
         Node::Enum(values) => {
@@ -847,7 +1080,28 @@ fn hash_node(h: &mut DefaultHasher, n: &Node) {
     }
 }
 
+fn hash_bounds(h: &mut DefaultHasher, b: &NumBounds) {
+    b.min.map(f64::to_bits).hash(h);
+    b.min_excl.hash(h);
+    b.max.map(f64::to_bits).hash(h);
+    b.max_excl.hash(h);
+    b.multiple_of.map(f64::to_bits).hash(h);
+}
+
+fn hash_arr_ctx(h: &mut DefaultHasher, ctx: &ArrCtx) {
+    hash_node(h, &ctx.elem);
+    ctx.count.hash(h);
+    ctx.min_items.hash(h);
+    ctx.max_items.hash(h);
+    ctx.unique.hash(h);
+    let mut keys: Vec<&String> = ctx.used.iter().collect();
+    keys.sort();
+    keys.hash(h);
+}
+
 fn hash_ctx(h: &mut DefaultHasher, ctx: &ObjCtx) {
+    ctx.min_props.hash(h);
+    ctx.max_props.hash(h);
     ctx.fields.len().hash(h);
     for f in ctx.fields.iter() {
         f.name.hash(h);
@@ -871,9 +1125,9 @@ fn hash_kont(h: &mut DefaultHasher, k: &Kont) {
             name.hash(h);
             hash_kont(h, kont);
         }
-        Kont::ArrElem { elem, kont } => {
+        Kont::ArrElem { ctx, kont } => {
             2u8.hash(h);
-            hash_node(h, elem);
+            hash_arr_ctx(h, ctx);
             hash_kont(h, kont);
         }
     }
@@ -920,18 +1174,18 @@ fn hash_expect(h: &mut DefaultHasher, e: &Expect) {
             hash_kont(h, kont);
         }
         Expect::ArrValue {
-            elem,
+            ctx,
             kont,
             allow_close,
         } => {
             5u8.hash(h);
-            hash_node(h, elem);
+            hash_arr_ctx(h, ctx);
             hash_kont(h, kont);
             allow_close.hash(h);
         }
-        Expect::ArrNext { elem, kont } => {
+        Expect::ArrNext { ctx, kont } => {
             6u8.hash(h);
-            hash_node(h, elem);
+            hash_arr_ctx(h, ctx);
             hash_kont(h, kont);
         }
         Expect::Union { branches, kont } => {
@@ -950,7 +1204,12 @@ fn hash_expect(h: &mut DefaultHasher, e: &Expect) {
 
 fn node_admits_string_prefix(n: &Node, decoded: &[u8]) -> bool {
     match n {
-        Node::String => true,
+        Node::String { max_len, .. } => max_len.is_none_or(|m| {
+            let n = std::str::from_utf8(decoded)
+                .map(|t| t.chars().count())
+                .unwrap_or(decoded.len()) as u32;
+            n <= m
+        }),
         Node::Enum(values) => values
             .iter()
             .any(|v| matches!(v, EnumValue::Str(s) if s.as_bytes().starts_with(decoded))),
@@ -962,10 +1221,10 @@ fn node_admits_string_prefix(n: &Node, decoded: &[u8]) -> bool {
 fn value_allowed(node: &Node) -> Vec<Allowed> {
     match node {
         Node::Object { .. } => vec![Allowed::Punct("{")],
-        Node::Array(_) => vec![Allowed::Punct("[")],
-        Node::String => vec![Allowed::AnyString],
-        Node::Integer => vec![Allowed::AnyInt],
-        Node::Number => vec![Allowed::AnyNum],
+        Node::Array { .. } => vec![Allowed::Punct("[")],
+        Node::String { .. } => vec![Allowed::AnyString],
+        Node::Integer { .. } => vec![Allowed::AnyInt],
+        Node::Number { .. } => vec![Allowed::AnyNum],
         Node::Boolean => vec![Allowed::Lits(vec!["true", "false"])],
         Node::Null => vec![Allowed::Lits(vec!["null"])],
         Node::Enum(values) => {
@@ -1022,6 +1281,58 @@ fn value_allowed(node: &Node) -> Vec<Allowed> {
             }
             out
         }
+    }
+}
+
+/// Is there a numeric completion of the pending text within `bounds`?
+/// Achievable-range analysis on the decimal prefix: a positive prefix
+/// `P` completes to values in `[P, +∞)` (more digits, `.`, `e`), a
+/// negative prefix `-P` to `(-∞, -P]`; incomplete prefixes (`-`, `1e`,
+/// `1e-`, `1.`) get the optimistic half-line toward their sign. A
+/// prefix that already parses to a value inside the range is viable;
+/// one whose achievable interval misses the range is dead.
+fn num_prefix_in_bounds(text: &str, bounds: &NumBounds, _int_only: bool) -> bool {
+    if !bounds.any() {
+        return true;
+    }
+    let neg = text.starts_with('-');
+    // The minimum (positive) / maximum (negative) achievable value:
+    // the prefix parsed as a number, or the sign's limit when the
+    // text is still mid-shape.
+    let pivot = text.parse::<f64>().unwrap_or(0.0);
+    let (ach_min, ach_max) = if neg {
+        (f64::NEG_INFINITY, pivot.min(0.0))
+    } else {
+        (pivot.max(0.0), f64::INFINITY)
+    };
+    let lo = bounds.min.unwrap_or(f64::NEG_INFINITY);
+    let hi = bounds.max.unwrap_or(f64::INFINITY);
+    // Intervals intersect ⇒ some completion can land in bounds.
+    ach_min <= hi && ach_max >= lo
+}
+
+/// Drop already-used scalar candidates from an `Allowed` set —
+/// the uniqueItems pre-filter for enum-typed elements. `AnyString`/
+/// `AnyInt`/`AnyNum` can't be filtered at this granularity (over-admit;
+/// the feed-time check still rejects the duplicate).
+fn filter_used_candidates(a: &mut Allowed, used: &HashSet<String>) {
+    match a {
+        Allowed::Strings(v) => v.retain(|s| !used.contains(&format!("s:{s}"))),
+        Allowed::Ints(v) => v.retain(|i| !used.contains(&format!("n:{}", (*i as f64).to_bits()))),
+        Allowed::Floats(v) => v.retain(|r| {
+            r.parse::<f64>()
+                .ok()
+                .is_none_or(|v| !used.contains(&format!("n:{}", v.to_bits())))
+        }),
+        Allowed::Lits(v) => v.retain(|l| {
+            let key = match *l {
+                "true" => "b:true",
+                "false" => "b:false",
+                _ => "x:",
+            };
+            !used.contains(key)
+        }),
+        _ => {}
     }
 }
 

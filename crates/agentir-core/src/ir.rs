@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use crate::schema::{EnumValue, Schema};
+use crate::schema::{EnumValue, NumBounds, Schema};
 
 /// Grammar IR node kinds.
 ///
@@ -20,16 +20,27 @@ use crate::schema::{EnumValue, Schema};
 /// and explicit.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Node {
-    /// JSON object: ordered fields with required/optional markers.
-    Object { fields: Arc<Vec<Field>> },
-    /// JSON array of a single element type.
-    Array(Arc<Node>),
-    /// JSON string (any content in v0 — pattern constraints unsupported).
-    String,
-    /// JSON integer.
-    Integer,
-    /// JSON number — integer or float literal.
-    Number,
+    /// JSON object: ordered fields with required/optional markers,
+    /// plus minProperties/maxProperties cardinality bounds.
+    Object {
+        fields: Arc<Vec<Field>>,
+        min_props: u32,
+        max_props: Option<u32>,
+    },
+    /// JSON array of a single element type, plus minItems/maxItems/
+    /// uniqueItems (scalar elements only).
+    Array {
+        elem: Arc<Node>,
+        min_items: u32,
+        max_items: Option<u32>,
+        unique: bool,
+    },
+    /// JSON string, plus minLength/maxLength (chars).
+    String { min_len: u32, max_len: Option<u32> },
+    /// JSON integer, plus numeric bounds.
+    Integer { bounds: NumBounds },
+    /// JSON number — integer or float literal, plus bounds.
+    Number { bounds: NumBounds },
     /// JSON `true`/`false`.
     Boolean,
     /// JSON `null`.
@@ -59,7 +70,11 @@ impl Node {
     pub fn to_json_schema(&self) -> serde_json::Value {
         use serde_json::{json, Map, Value};
         match self {
-            Node::Object { fields } => {
+            Node::Object {
+                fields,
+                min_props,
+                max_props,
+            } => {
                 let mut props = Map::new();
                 let mut required = Vec::new();
                 for f in fields.iter() {
@@ -68,19 +83,59 @@ impl Node {
                         required.push(Value::String(f.name.clone()));
                     }
                 }
-                json!({
-                    "type": "object",
-                    "properties": Value::Object(props),
-                    "required": Value::Array(required),
-                })
+                let mut m = Map::new();
+                m.insert("type".into(), json!("object"));
+                m.insert("properties".into(), Value::Object(props));
+                m.insert("required".into(), Value::Array(required));
+                if *min_props > 0 {
+                    m.insert("minProperties".into(), json!(min_props));
+                }
+                if let Some(mx) = max_props {
+                    m.insert("maxProperties".into(), json!(mx));
+                }
+                Value::Object(m)
             }
-            Node::Array(inner) => json!({
-                "type": "array",
-                "items": inner.to_json_schema(),
-            }),
-            Node::String => json!({"type": "string"}),
-            Node::Integer => json!({"type": "integer"}),
-            Node::Number => json!({"type": "number"}),
+            Node::Array {
+                elem,
+                min_items,
+                max_items,
+                unique,
+            } => {
+                let mut m = Map::new();
+                m.insert("type".into(), json!("array"));
+                m.insert("items".into(), elem.to_json_schema());
+                if *min_items > 0 {
+                    m.insert("minItems".into(), json!(min_items));
+                }
+                if let Some(mx) = max_items {
+                    m.insert("maxItems".into(), json!(mx));
+                }
+                if *unique {
+                    m.insert("uniqueItems".into(), json!(true));
+                }
+                Value::Object(m)
+            }
+            Node::String { min_len, max_len } => {
+                let mut m = Map::new();
+                m.insert("type".into(), json!("string"));
+                if *min_len > 0 {
+                    m.insert("minLength".into(), json!(min_len));
+                }
+                if let Some(mx) = max_len {
+                    m.insert("maxLength".into(), json!(mx));
+                }
+                Value::Object(m)
+            }
+            Node::Integer { bounds } => {
+                let mut m = bounds.to_json();
+                m.insert("type".into(), json!("integer"));
+                Value::Object(m)
+            }
+            Node::Number { bounds } => {
+                let mut m = bounds.to_json();
+                m.insert("type".into(), json!("number"));
+                Value::Object(m)
+            }
             Node::Boolean => json!({"type": "boolean"}),
             Node::Null => json!({"type": "null"}),
             Node::Enum(values) => json!({
@@ -117,6 +172,8 @@ pub fn lower(schema: &Schema) -> Node {
         Schema::Object {
             properties,
             required,
+            min_props,
+            max_props,
         } => Node::Object {
             fields: Arc::new(
                 properties
@@ -128,11 +185,26 @@ pub fn lower(schema: &Schema) -> Node {
                     })
                     .collect(),
             ),
+            min_props: *min_props,
+            max_props: *max_props,
         },
-        Schema::Array(inner) => Node::Array(Arc::new(lower(inner))),
-        Schema::String => Node::String,
-        Schema::Integer => Node::Integer,
-        Schema::Number => Node::Number,
+        Schema::Array {
+            elem,
+            min_items,
+            max_items,
+            unique,
+        } => Node::Array {
+            elem: Arc::new(lower(elem)),
+            min_items: *min_items,
+            max_items: *max_items,
+            unique: *unique,
+        },
+        Schema::String { min_len, max_len } => Node::String {
+            min_len: *min_len,
+            max_len: *max_len,
+        },
+        Schema::Integer { bounds } => Node::Integer { bounds: *bounds },
+        Schema::Number { bounds } => Node::Number { bounds: *bounds },
         Schema::Boolean => Node::Boolean,
         Schema::Null => Node::Null,
         Schema::Enum(values) => Node::Enum(Arc::new(values.clone())),

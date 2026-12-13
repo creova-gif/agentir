@@ -5,11 +5,11 @@ Every node in three real schemas classified against the v0 whitelist
 (committed; re-runnable). Schemas fetched from schemastore.org — provenance
 URLs below; not committed (upstream licensing).
 
-| schema | schema nodes | v0 (baseline) | v0 + relax | v0 + unions | v0 + literal leaves (2026-12-12) | top remaining blockers |
-|---|---|---|---|---|---|---|
-| `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 332 | 44.5% | 48.2% | 54.5% | **58.4%** | `$ref` 91, `additionalProperties` 13, `patternProperties` 7, `pattern` 6 |
-| `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 483 | 19.5% | 35.2% | 44.7% | **56.1%** | `$ref` 146, `minItems` 19, `not` 9, `pattern` 5 |
-| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 587 | 11.9% | 13.8% | 42.9% | **90.5%** | `pattern` 21, `uniqueItems` 15, `$ref` 14, `additionalProperties` 3 |
+| schema | nodes | v0 | +relax | +unions | +literals | +constraints (2026-12-13) | top remaining blockers |
+|---|---|---|---|---|---|---|---|
+| `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 332 | 44.5% | 48.2% | 54.5% | 58.4% | **59.6%** | `$ref` 91, `additionalProperties` 13, `patternProperties` 8, `pattern` 6 |
+| `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 483 | 19.5% | 35.2% | 44.7% | 56.1% | **60.5%** | `$ref` 146, `not` 9, `patternProperties` 7, `pattern` 5 |
+| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 587 | 11.9% | 13.8% | 42.9% | 90.5% | **93.0%** | `pattern` 21, `$ref` 14, `additionalProperties` 3 |
 
 The "v0 + relax" column measures the parser relaxations shipped the same
 day as this audit: ignorable-annotation whitelist (`default`, `$comment`,
@@ -32,6 +32,16 @@ with boolean leaves and literal unions. Node counts shift slightly
 (332 vs 330 on package.json) because literal-capable nodes change which
 subtrees the walker reaches as schema-position.
 
+The "constraints" column adds the cardinality + bounds keyword family:
+`minItems`/`maxItems`/`uniqueItems` (scalar elements — composite-element
+uniqueness needs deep-equality the FSM can't track, rejected honestly),
+`minLength`/`maxLength` (chars), `minProperties`/`maxProperties`,
+`minimum`/`maximum`/`exclusiveMinimum`/`exclusiveMaximum` (numeric form;
+draft-4 boolean exclusives rejected), `multipleOf`. Constraints apply to
+compatible members inside `type` arrays (`["number","null"]` + `minimum`),
+filter `enum` members at parse (enum ∩ bounds), and reject outright on
+incompatible kinds or co-declared unions (conjunction is unexpressible).
+
 Each node reports its first blocker only — sub-schema blockers under a
 blocked parent still count independently (the audit walks into them).
 
@@ -47,10 +57,10 @@ Cross-schema node counts (first-blocker attribution):
 | ~~`type:boolean`~~ **SHIPPED** | ~~136~~ | leaf literal |
 | `not`/`allOf` | ~12 | combinators — remaining after unions shipped |
 | `enum`+`type` coexist | **38** | parser relax (`type` redundant) |
-| `pattern`/`minLength`/bounds/`uniqueItems` | **~50** | constraint keywords |
+| ~~`pattern`/`minLength`/bounds/`uniqueItems`~~ bounds+cardinality **SHIPPED** | ~~50~~ | `pattern` remains (~32) |
 | ~~`type:[multi]` with unsupported kinds (`["string","null"]`)~~ **SHIPPED** | ~~35~~ | nullable idiom |
 | ~~`type:number`~~ **SHIPPED** | ~~14~~ | leaf literal (float lexeme) |
-| `additionalProperties: <schema>` | **21** | map-of construct |
+| `additionalProperties: <schema>` + `patternProperties` | **~35** | map-of construct |
 
 1. ~~Ignore annotations~~ **SHIPPED 2026-12-12** — whitelist covers the
    annotation families measured here plus `x-*` vendor keys.
@@ -72,8 +82,12 @@ Cross-schema node counts (first-blocker attribution):
    simulation in the decode machine (`Expect::Union`), wire format
    `{"kind":"union","alts":[...]}`. `type` arrays of supported scalar
    kinds lower to unions. `not`/`allOf` remain (~12 nodes).
-6. **`additionalProperties: <schema>`** — map-of construct
-   (dependency tables, config maps); unbounded-key object states.
+6. **`additionalProperties: <schema>` + `patternProperties`** — map-of
+   construct (dependency tables, config maps); unbounded-key object
+   states. Now the #2 blocker class after `$ref` (with `pattern`, ~35
+   nodes each across the three schemas).
+7. **`pattern`** — regex-constrained strings; needs a regex→NFA sub-FSM
+   (the largest single-keyword win remaining, ~32 nodes).
 
 ## Implications
 
@@ -82,10 +96,11 @@ Cross-schema node counts (first-blocker attribution):
   dialect coverage, not vocab size. Items 1–3 are parser-level work
   (~500 nodes of coverage, lifting these files to ~50–70%) without any
   FSM change.
-- Items 4–6 are the actual v1 grammar work — unions and literal leaves
-  shipped; cycles (`$ref`) and maps (`additionalProperties`) are the
-  remaining frontier, plus constraint keywords (`pattern`, `uniqueItems`,
-  `minItems`) which are now the #2 blocker class after `$ref`.
+- Items 4–7 are the actual v1 grammar work — unions, literal leaves,
+  and the constraint family shipped; cycles (`$ref`), maps
+  (`additionalProperties`/`patternProperties`), and `pattern` (regex
+  sub-FSM) are the remaining frontier — `pattern` is now the most
+  tractable single-keyword win.
 - Importer path benefits identically — real OpenAI `tools` specs hit
   the same constructs (nested `anyOf` in parameter objects, `$ref` in
   shared definitions).
