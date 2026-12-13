@@ -128,9 +128,19 @@ pub struct MaskProvider {
 impl MaskProvider {
     /// `root` is the grammar IR node (from `compile_schema`/`lower`).
     pub fn new(root: &Node, vocab: impl Vocab + 'static) -> Self {
+        Self::with_defs(root, std::sync::Arc::new(Vec::new()), vocab)
+    }
+
+    /// Provider over a `$ref` document — `defs` is the arena
+    /// `Node::Ref { id }` resolves through.
+    pub fn with_defs(
+        root: &Node,
+        defs: std::sync::Arc<Vec<Node>>,
+        vocab: impl Vocab + 'static,
+    ) -> Self {
         Self {
             vocab: Box::new(vocab),
-            machine: Machine::new(root),
+            machine: Machine::with_defs(root, defs),
             lexer: Lexer::new(),
             cache: HashMap::new(),
             table: HashMap::new(),
@@ -146,10 +156,11 @@ impl MaskProvider {
     /// shared `Arc`s.
     pub fn with_table(
         root: &Node,
+        defs: std::sync::Arc<Vec<Node>>,
         vocab: impl Vocab + 'static,
         table: HashMap<u64, Arc<Mask>>,
     ) -> Self {
-        let mut p = Self::new(root, vocab);
+        let mut p = Self::with_defs(root, defs, vocab);
         p.table = table;
         p
     }

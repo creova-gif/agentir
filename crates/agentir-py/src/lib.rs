@@ -18,7 +18,7 @@ use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
-use agentir_core::{compile_schema, Artifact, DecodeError, HfVocab, MaskProvider};
+use agentir_core::{compile_schema_doc, Artifact, DecodeError, HfVocab, MaskProvider};
 
 create_exception!(agentir, SchemaError, pyo3::exceptions::PyException);
 create_exception!(agentir, TokenizerError, pyo3::exceptions::PyException);
@@ -141,10 +141,10 @@ impl MaskSession {
 /// Compile a schema against a tokenizer.json → decode session.
 #[pyfunction]
 fn compile(schema_json: &str, tokenizer_json_path: &str) -> PyResult<MaskSession> {
-    let node = compile_schema(schema_json).map_err(schema_err)?;
+    let (node, defs) = compile_schema_doc(schema_json).map_err(schema_err)?;
     let vocab = HfVocab::from_file(tokenizer_json_path).map_err(tok_err)?;
     Ok(MaskSession {
-        inner: MaskProvider::new(&node, vocab),
+        inner: MaskProvider::with_defs(&node, std::sync::Arc::new(defs), vocab),
     })
 }
 

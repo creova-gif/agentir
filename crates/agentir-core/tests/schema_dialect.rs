@@ -411,3 +411,108 @@ fn enum_filtered_by_constraints() {
     // incompatible constraint family on enum → misplaced
     err(r#"{"enum":["a"],"minItems":1}"#);
 }
+
+// ----- $ref documents (doc API) -----
+
+#[test]
+fn ref_doc_local_defs_resolve() {
+    let doc = agentir_core::parse_schema_doc(
+        r##"{"type":"object","properties":{"a":{"$ref":"#/$defs/s"}},
+            "$defs":{"s":{"type":"string"}}}"##,
+    )
+    .unwrap();
+    assert_eq!(doc.defs.len(), 1);
+    assert_eq!(doc.defs[0].name, "#/$defs/s");
+}
+
+#[test]
+fn ref_doc_definitions_form_supported() {
+    let doc = agentir_core::parse_schema_doc(
+        r##"{"$ref":"#/definitions/x",
+            "definitions":{"x":{"type":"integer"}}}"##,
+    )
+    .unwrap();
+    assert_eq!(doc.defs.len(), 1);
+}
+
+#[test]
+fn ref_external_rejected() {
+    for src in [
+        r##"{"$ref":"http://example.com/s.json#"}"##,
+        r##"{"$ref":"./other.json#/x"}"##,
+        r##"{"$ref":"file:///s.json"}"##,
+    ] {
+        assert!(
+            agentir_core::parse_schema_doc(src).is_err(),
+            "external ref must reject: {src}"
+        );
+    }
+}
+
+#[test]
+fn ref_unknown_pointer_rejected() {
+    assert!(agentir_core::parse_schema_doc(
+        r##"{"$ref":"#/$defs/missing","$defs":{"a":{"type":"string"}}}"##
+    )
+    .is_err());
+}
+
+#[test]
+fn ref_non_schema_target_rejected() {
+    assert!(agentir_core::parse_schema_doc(
+        r##"{"$ref":"#/definitions","definitions":{"x":{"type":"string"}}}"##
+    )
+    .is_err());
+}
+
+#[test]
+fn ref_constraint_sibling_rejected() {
+    assert!(agentir_core::parse_schema_doc(
+        r##"{"$ref":"#/$defs/s","type":"string","$defs":{"s":{"type":"string"}}}"##
+    )
+    .is_err());
+    assert!(agentir_core::parse_schema_doc(
+        r##"{"$ref":"#/$defs/s","minimum":5,"$defs":{"s":{"type":"integer"}}}"##
+    )
+    .is_err());
+}
+
+#[test]
+fn ref_annotation_siblings_allowed() {
+    // title/description are ignorable — real schemas annotate refs.
+    let doc = agentir_core::parse_schema_doc(
+        r##"{"type":"object","properties":{
+            "x":{"$ref":"#/$defs/s","title":"the s","description":"annotated"}},
+            "$defs":{"s":{"type":"string"}}}"##,
+    )
+    .unwrap();
+    assert_eq!(doc.defs.len(), 1);
+}
+
+#[test]
+fn ref_tilde_escapes_resolve() {
+    // RFC 6901: ~0 = "~", ~1 = "/" — a def key containing a slash.
+    let doc = agentir_core::parse_schema_doc(
+        r##"{"$ref":"#/$defs/a~1b","$defs":{"a/b":{"type":"integer"}}}"##,
+    )
+    .unwrap();
+    assert_eq!(doc.defs.len(), 1);
+}
+
+#[test]
+fn ref_strict_parse_schema_rejects() {
+    // The single-node contract stays strict — refs need the doc API.
+    assert!(agentir_core::parse_schema(
+        r##"{"$ref":"#/$defs/s","$defs":{"s":{"type":"string"}}}"##
+    )
+    .is_err());
+}
+
+#[test]
+fn ref_recursive_doc_parses_terminating() {
+    // Cycle safety lives at intern time — a self-ref must return, not hang.
+    let doc =
+        agentir_core::parse_schema_doc(r##"{"type":"object","properties":{"next":{"$ref":"#"}}}"##)
+            .unwrap();
+    assert_eq!(doc.defs.len(), 1);
+}

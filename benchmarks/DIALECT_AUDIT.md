@@ -1,15 +1,15 @@
-# Dialect coverage audit — v0 vs real-world JSON Schemas (2026-12-12)
+# Dialect coverage audit — v0 vs real-world JSON Schemas (2026-12-13)
 
 Every node in three real schemas classified against the v0 whitelist
 (`crates/agentir-core/src/schema.rs`). Tool: `benchmarks/dialect_audit.py`
 (committed; re-runnable). Schemas fetched from schemastore.org — provenance
 URLs below; not committed (upstream licensing).
 
-| schema | nodes | v0 | +relax | +unions | +literals | +constraints (2026-12-13) | top remaining blockers |
-|---|---|---|---|---|---|---|---|
-| `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 332 | 44.5% | 48.2% | 54.5% | 58.4% | **59.6%** | `$ref` 91, `additionalProperties` 13, `patternProperties` 8, `pattern` 6 |
-| `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 483 | 19.5% | 35.2% | 44.7% | 56.1% | **60.5%** | `$ref` 146, `not` 9, `patternProperties` 7, `pattern` 5 |
-| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 587 | 11.9% | 13.8% | 42.9% | 90.5% | **93.0%** | `pattern` 21, `$ref` 14, `additionalProperties` 3 |
+| schema | nodes | v0 | +relax | +unions | +literals | +constraints | +`$ref` (2026-12-13) | top remaining blockers |
+|---|---|---|---|---|---|---|---|---|
+| `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 332 | 44.5% | 48.2% | 54.5% | 58.4% | 59.6% | **84.3%** | `additionalProperties` 13, `ref:external` 9, `patternProperties` 8, `pattern` 6 |
+| `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 483 | 19.5% | 35.2% | 44.7% | 56.1% | 60.5% | **82.2%** | `ref:sibling` 41, `not` 9, `patternProperties` 7, `additionalProperties` 6 |
+| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 587 | 11.9% | 13.8% | 42.9% | 90.5% | 93.0% | **95.2%** | `pattern` 21, `additionalProperties` 3 |
 
 The "v0 + relax" column measures the parser relaxations shipped the same
 day as this audit: ignorable-annotation whitelist (`default`, `$comment`,
@@ -42,6 +42,23 @@ compatible members inside `type` arrays (`["number","null"]` + `minimum`),
 filter `enum` members at parse (enum ∩ bounds), and reject outright on
 incompatible kinds or co-declared unions (conjunction is unexpressible).
 
+The "`$ref`" column adds local-pointer resolution — `#/…` RFC-6901 refs
+(including `#` self-references) intern into a cycle-safe arena instead of
+inlining: `Schema::Ref(id)`/`Node::Ref(id)` carry arena indices, the decode
+machine resolves them at the single `Expect::Value` consumption seam, and
+defs bodies may themselves ref (mutual recursion works). Recursion makes
+the canonical state space unbounded, so `compile_table` stays
+budget-bounded — misses fall back to live `compute_mask` (verified: a
+50-state table over a recursive schema decodes depth-6 nesting with early
+hits + live-compute tails). Rejected honestly: external refs
+(`http:`/`file:`/`./x.json`), dangling pointers, non-schema targets, and
+`$ref` co-declared with validation-bearing siblings (conjunction — the
+`ref:sibling` bucket; annotations like `description`/`title` may
+co-exist). The strict single-node `parse_schema` still rejects `$ref`;
+ref-bearing docs go through `parse_schema_doc`/`compile_schema_doc` →
+`SchemaDoc { root, defs }`, and `.air` artifacts carry the arena as a
+top-level `defs` array (v1 readers default it empty).
+
 Each node reports its first blocker only — sub-schema blockers under a
 blocked parent still count independently (the audit walks into them).
 
@@ -52,7 +69,7 @@ Cross-schema node counts (first-blocker attribution):
 | construct | nodes | nature |
 |---|---|---|
 | ignorable annotations (`$comment`, `default`, `markdownDescription`, `markdownEnumDescriptions`, `$id`, misc vendor keys) | **~330** | parser whitelist — zero grammar cost |
-| `$ref` | **188** | recursion — see finding below |
+| ~~`$ref`~~ **SHIPPED** | ~~188~~ | arena indirection, not inlining — see finding below |
 | ~~`type:null`~~ **SHIPPED** | ~~193~~ | leaf literal + nullable combinator |
 | ~~`type:boolean`~~ **SHIPPED** | ~~136~~ | leaf literal |
 | `not`/`allOf` | ~12 | combinators — remaining after unions shipped |
@@ -73,37 +90,43 @@ Cross-schema node counts (first-blocker attribution):
    literal tokens (`"tr"`) mask-admit only viable continuations.
 3. ~~`enum` + `type` coexistence~~ **SHIPPED 2026-12-12** — member-kind
    check against the declared type, then parse as plain `enum`.
-4. **`$ref` is NOT a preprocessing problem** — naive inlining exploded
-   package.json 330 → 1.1M nodes (exports/fallback types are recursive;
-   github-workflow 483 → 404k). Real schemas have grammar cycles; v1
-   needs a fixpoint story (bounded unfold, or named-type recursion in
-   the FSM) before `$ref` resolution is even meaningful.
+4. ~~**`$ref` is NOT a preprocessing problem**~~ **SHIPPED 2026-12-13** —
+   the finding was right (naive inlining exploded package.json 330 →
+   1.1M nodes; real schemas have grammar cycles) and shaped the design:
+   no inlining at all. Local `#/…` pointers intern into a defs arena
+   (cycle-safe — registration precedes body parsing), `Node::Ref` rides
+   through `Expect::Value` and resolves at feed time against the arena,
+   and `compile_table`'s BFS stays budget-bounded with live-compute
+   fallback on miss. Non-local refs, dangling pointers, non-schema
+   targets, and validation-bearing `$ref` siblings reject honestly.
+   github-workflow leapt 60.5 → 82.2% — its schemas are `$ref`-dense —
+   and package.json 59.6 → 84.3% despite `ref:external` still out
+   (multi-document resolution is a v1 question).
 5. ~~`oneOf`/`anyOf`~~ **SHIPPED 2026-12-12** — nondeterministic branch
    simulation in the decode machine (`Expect::Union`), wire format
    `{"kind":"union","alts":[...]}`. `type` arrays of supported scalar
    kinds lower to unions. `not`/`allOf` remain (~12 nodes).
-6. **`additionalProperties: <schema>` + `patternProperties`** — map-of
+6. **`pattern`** — regex-constrained strings; needs a regex→NFA sub-FSM.
+   Largest single-keyword win remaining (~32 nodes across the three).
+7. **`additionalProperties: <schema>` + `patternProperties`** — map-of
    construct (dependency tables, config maps); unbounded-key object
-   states. Now the #2 blocker class after `$ref` (with `pattern`, ~35
-   nodes each across the three schemas).
-7. **`pattern`** — regex-constrained strings; needs a regex→NFA sub-FSM
-   (the largest single-keyword win remaining, ~32 nodes).
+   states (~22 + ~15 nodes).
+8. **`$ref` siblings (conjunction)** — `{"$ref":…, "oneOf":…}`/`"type"`
+   compose the ref with a constraint; needs intersection semantics the
+   mask can't express (~41 nodes, all in github-workflow). Adjacent:
+   `ref:external` (multi-document resolution, ~9 nodes).
 
 ## Implications
 
 - moat-G's "128k+ real-schema tables" reframes honestly: table compile
-  at 151k vocab is already proven; the blocker for *real* schemas is
-  dialect coverage, not vocab size. Items 1–3 are parser-level work
-  (~500 nodes of coverage, lifting these files to ~50–70%) without any
-  FSM change.
-- Items 4–7 are the actual v1 grammar work — unions, literal leaves,
-  and the constraint family shipped; cycles (`$ref`), maps
-  (`additionalProperties`/`patternProperties`), and `pattern` (regex
-  sub-FSM) are the remaining frontier — `pattern` is now the most
-  tractable single-keyword win.
+  at 151k vocab is already proven; dialect coverage was the ceiling and
+  is now 82–95% across the three fixtures. The remaining frontier is
+  `pattern` (regex sub-FSM), maps (`additionalProperties`/
+  `patternProperties`), conjunction forms (`not`/`allOf`, `$ref`
+  siblings), and multi-document `ref:external`.
 - Importer path benefits identically — real OpenAI `tools` specs hit
   the same constructs (nested `anyOf` in parameter objects, `$ref` in
-  shared definitions).
+  shared definitions — now resolved).
 
 ## Reproduce
 

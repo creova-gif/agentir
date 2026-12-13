@@ -49,7 +49,29 @@ SCHEMA_KEYS = WHITELIST | CONS_KEYS | {
 SUPPORTED_TYPES = {"object", "array", "string", "integer", "number", "boolean", "null"}
 
 
-def first_blocker(node: dict, depth: int) -> str | None:
+REF_SIBLING_OK = {
+    "$defs", "definitions", "$comment", "$id", "$schema", "title",
+    "description", "default", "examples", "deprecated", "format",
+    "readOnly", "writeOnly", "markdownDescription",
+    "markdownEnumDescriptions", "doNotSuggest", "allowComments"}
+
+
+def resolve_pointer(doc, ptr):
+    """RFC 6901 local pointer resolution; None when unresolvable."""
+    if ptr == "#":
+        return doc
+    if not isinstance(ptr, str) or not ptr.startswith("#/"):
+        return None
+    cur = doc
+    for raw in ptr[2:].split("/"):
+        seg = raw.replace("~1", "/").replace("~0", "~")
+        if not isinstance(cur, dict) or seg not in cur:
+            return None
+        cur = cur[seg]
+    return cur
+
+
+def first_blocker(node: dict, depth: int, doc) -> str | None:
     """First v0 violation on this node, or None."""
     if depth > 8:
         return "depth>8"
@@ -58,7 +80,22 @@ def first_blocker(node: dict, depth: int) -> str | None:
     if extra:
         return f"unknown:{sorted(extra)[0]}"
     if "$ref" in node:
-        return "$ref"
+        ptr = node["$ref"]
+        if not isinstance(ptr, str):
+            return "ref:nonstring"
+        if not ptr.startswith("#"):
+            return "ref:external"
+        # only annotation/def-container siblings may co-exist
+        bad = next((k for k in node
+                    if k != "$ref" and k not in REF_SIBLING_OK
+                    and not k.startswith("x-")), None)
+        if bad is not None:
+            return f"ref:sibling:{bad}"
+        target = resolve_pointer(doc, ptr)
+        if target is None:
+            return "ref:dangling"
+        if not isinstance(target, dict):
+            return "ref:non-schema"
     unions = [k for k in ("oneOf", "anyOf") if k in node]
     if len(unions) > 1:
         return "oneOf+anyOf"
@@ -181,21 +218,21 @@ def first_blocker(node: dict, depth: int) -> str | None:
     return None
 
 
-def walk(node, depth: int, stats: Counter, examples: dict):
+def walk(node, depth: int, stats: Counter, examples: dict, doc):
     """Recurse a JSON value; classify schema-node dicts."""
     if isinstance(node, dict):
         is_schema = bool(set(node) & SCHEMA_KEYS)
         if is_schema:
-            b = first_blocker(node, depth)
+            b = first_blocker(node, depth, doc)
             key = "ok" if b is None else f"blocked:{b}"
             stats[key] += 1
             if b and b.split(":")[0] not in examples:
                 examples[b.split(":")[0]] = str(node)[:160]
         for v in node.values():
-            walk(v, depth + (1 if is_schema else 0), stats, examples)
+            walk(v, depth + (1 if is_schema else 0), stats, examples, doc)
     elif isinstance(node, list):
         for v in node:
-            walk(v, depth, stats, examples)
+            walk(v, depth, stats, examples, doc)
 
 
 def main() -> None:
@@ -211,7 +248,7 @@ def main() -> None:
             doc = json.load(open(path))
         stats: Counter = Counter()
         examples: dict = {}
-        walk(doc, 0, stats, examples)
+        walk(doc, 0, stats, examples, doc)
         ok = stats["ok"]
         total = sum(stats.values())
         print(f"\n=== {path} — {total} schema nodes, {ok} v0-compatible "

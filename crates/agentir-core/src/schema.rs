@@ -20,12 +20,21 @@
 //! of supported scalar kinds lower the same way. Unions are exclusive
 //! with enum/properties/items/other-union keywords on the same node.
 //!
-//! Explicitly unsupported in v0: $ref/$defs, allOf/not,
-//! pattern/minLength/maxLength/minimum/maximum/multipleOf, boolean/null/
-//! number types, tuple items, additionalProperties: true|schema.
+//! `$ref` resolves local JSON pointers (`#/...`) against the document
+//! root through a cycle-safe arena: `parse_schema_doc` returns a
+//! `SchemaDoc` whose `defs` arena backs every `Schema::Ref(id)`.
+//! External refs, `$ref` with constraint-bearing siblings, and
+//! unresolvable pointers are rejected. `parse_schema` keeps the strict
+//! single-node contract and rejects `$ref` outright — ref-bearing
+//! documents must go through `parse_schema_doc`.
+//!
+//! Explicitly unsupported in v0: allOf/not, pattern, tuple items,
+//! additionalProperties: true|schema, external $ref.
 //!
 //! Bounds: nesting depth <= 8; these caps are the DoS surface controls
 //! (compile-budget enforcement lands with the FSM lowerer).
+
+use std::collections::HashMap;
 
 use serde_json::Value;
 
@@ -72,11 +81,42 @@ pub const ALLOWED_KEYWORDS: &[&str] = &[
     "markdownEnumDescriptions",
     "doNotSuggest",
     "allowComments",
+    "$ref",
+    "$defs",
+    "definitions",
 ];
 
 /// `x-*` vendor extension keys are always ignorable annotations.
 fn ignorable_key(key: &str) -> bool {
     ALLOWED_KEYWORDS.contains(&key) || key.starts_with("x-")
+}
+
+/// Keywords that may sit beside a `$ref` without changing its meaning:
+/// pure annotations plus the `$defs`/`definitions` containers the ref
+/// itself may resolve into. Every other keyword conjoins a constraint —
+/// unexpressible — so it must reject rather than silently drop.
+const REF_SIBLING_OK: &[&str] = &[
+    "$defs",
+    "definitions",
+    "$comment",
+    "$id",
+    "$schema",
+    "title",
+    "description",
+    "default",
+    "examples",
+    "deprecated",
+    "format",
+    "readOnly",
+    "writeOnly",
+    "markdownDescription",
+    "markdownEnumDescriptions",
+    "doNotSuggest",
+    "allowComments",
+];
+
+fn ref_sibling_ok(key: &str) -> bool {
+    REF_SIBLING_OK.contains(&key) || key.starts_with("x-")
 }
 
 /// A validated subschema in the supported fragment.
@@ -119,6 +159,26 @@ pub enum Schema {
     /// superset for `oneOf` (may admit an ambiguous-but-conformant
     /// value) — the standard approximation in constrained decoding.
     Union(Vec<Schema>),
+    /// `{"$ref": "#<pointer>"}` — arena index into `SchemaDoc::defs`.
+    /// The arena makes recursion expressible: a def's body may contain
+    /// `Ref` back to itself or its ancestors.
+    Ref(u32),
+}
+
+/// A named def entry — `name` is the JSON pointer it was interned
+/// under (`#/$defs/foo`, `#` for the document root).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SchemaDef {
+    pub name: String,
+    pub schema: Schema,
+}
+
+/// A parsed schema document — root schema plus the `$ref` arena.
+/// Documents without refs have an empty `defs`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SchemaDoc {
+    pub root: Schema,
+    pub defs: Vec<SchemaDef>,
 }
 
 /// Numeric bounds from `minimum`/`maximum`/`exclusiveMinimum`/
@@ -207,8 +267,24 @@ pub enum EnumValue {
     Null,
 }
 
-/// Parse + validate a schema document (JSON text) into the dialect AST.
+/// Parse + validate a schema node (JSON text) into the dialect AST.
+/// Strict single-node contract: `$ref` is rejected — documents using
+/// refs must go through `parse_schema_doc`.
 pub fn parse_schema(source: &str) -> Result<Schema, SchemaError> {
+    let doc = parse_schema_doc(source)?;
+    if !doc.defs.is_empty() {
+        return Err(SchemaError::UnsupportedKeyword {
+            keyword: "$ref (use parse_schema_doc for ref-bearing documents)".into(),
+            path: "$".into(),
+        });
+    }
+    Ok(doc.root)
+}
+
+/// Parse a full schema document — resolves local `$ref` pointers
+/// against the document root into the `defs` arena (cycle-safe:
+/// `Schema::Ref` is an arena index, never inlined).
+pub fn parse_schema_doc(source: &str) -> Result<SchemaDoc, SchemaError> {
     let value: Value = serde_json::from_str(source).map_err(|e| SchemaError::Parse {
         line: e.line(),
         column: e.column(),
@@ -219,7 +295,82 @@ pub fn parse_schema(source: &str) -> Result<Schema, SchemaError> {
             got: json_kind(&value).to_string(),
         });
     }
-    parse_node(&value, "$", 0)
+    let mut ctx = ParseCtx {
+        root: &value,
+        interned: HashMap::new(),
+        defs: Vec::new(),
+    };
+    let root = parse_node(&value, "$", 0, &mut ctx)?;
+    let defs = ctx
+        .defs
+        .into_iter()
+        .map(|(name, schema)| SchemaDef {
+            name,
+            schema: schema.expect("interned def unparsed"),
+        })
+        .collect();
+    Ok(SchemaDoc { root, defs })
+}
+
+/// `$ref` interning state for one document parse. `interned` maps a
+/// JSON pointer to its arena id — registered *before* the body parses,
+/// so a ref back to a still-parsing def resolves to its id immediately
+/// (that's what makes cycles terminate).
+struct ParseCtx<'a> {
+    root: &'a Value,
+    interned: HashMap<String, u32>,
+    defs: Vec<(String, Option<Schema>)>,
+}
+
+impl<'a> ParseCtx<'a> {
+    /// Resolve a local `#/a/b` pointer against the document root.
+    /// `~0`/`~1` unescaping applied per RFC 6901.
+    fn resolve_pointer(&self, ptr: &str) -> Result<&'a Value, SchemaError> {
+        let mut cur = self.root;
+        if ptr == "#" {
+            return Ok(cur);
+        }
+        let segs = ptr
+            .strip_prefix("#/")
+            .ok_or_else(|| SchemaError::UnsupportedKeyword {
+                keyword: format!("non-local or malformed $ref `{ptr}`"),
+                path: "$".into(),
+            })?;
+        for raw in segs.split('/') {
+            let seg = raw.replace("~1", "/").replace("~0", "~");
+            cur = cur
+                .get(&seg)
+                .ok_or_else(|| SchemaError::UnsupportedKeyword {
+                    keyword: format!("unresolvable $ref `{ptr}`"),
+                    path: "$".into(),
+                })?;
+        }
+        Ok(cur)
+    }
+
+    /// Intern a `$ref` pointer → arena id, parsing the target body
+    /// once. Registration precedes body parsing so cyclic refs
+    /// terminate (`defs[id]` filled after the body returns).
+    fn intern(&mut self, ptr: &str, path: &str) -> Result<u32, SchemaError> {
+        if let Some(id) = self.interned.get(ptr) {
+            return Ok(*id);
+        }
+        let target = self.resolve_pointer(ptr)?;
+        if !target.is_object() {
+            return Err(SchemaError::UnsupportedKeyword {
+                keyword: format!("$ref `{ptr}` targets a non-schema value"),
+                path: path.into(),
+            });
+        }
+        let id = self.defs.len() as u32;
+        self.interned.insert(ptr.to_string(), id);
+        self.defs.push((ptr.to_string(), None));
+        // Refs inside a def body are resolved at *use* depth 0 —
+        // the arena makes pointer indirection, not text nesting.
+        let body = parse_node(target, ptr, 0, self)?;
+        self.defs[id as usize].1 = Some(body);
+        Ok(id)
+    }
 }
 
 fn json_kind(v: &Value) -> &'static str {
@@ -237,10 +388,36 @@ fn child_path(parent: &str, key: &str) -> String {
     format!("{parent}.{key}")
 }
 
-fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Schema, SchemaError> {
+fn parse_node(
+    value: &Value,
+    path: &str,
+    depth: usize,
+    ctx: &mut ParseCtx<'_>,
+) -> Result<Schema, SchemaError> {
     let obj = value.as_object().ok_or_else(|| SchemaError::NotAnObject {
         got: json_kind(value).to_string(),
     })?;
+
+    // `$ref` — local pointers only, exclusive with constraint-bearing
+    // siblings (conjunction is unexpressible in the mask). Ignorable
+    // annotations may co-exist.
+    if let Some(r) = obj.get("$ref") {
+        let ptr = r.as_str().ok_or_else(|| SchemaError::Parse {
+            line: 0,
+            column: 0,
+            message: "$ref must be a string".into(),
+        })?;
+        for key in obj.keys() {
+            if key != "$ref" && !ref_sibling_ok(key) {
+                return Err(SchemaError::UnsupportedKeyword {
+                    keyword: format!("$ref sibling `{key}` (conjunction unsupported)"),
+                    path: child_path(path, key),
+                });
+            }
+        }
+        let id = ctx.intern(ptr, path)?;
+        return Ok(Schema::Ref(id));
+    }
 
     if depth > MAX_DEPTH {
         return Err(SchemaError::DepthExceeded {
@@ -369,6 +546,7 @@ fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Schema, SchemaE
                     sub,
                     &child_path(path, &format!("{key}[{i}]")),
                     depth + 1,
+                    ctx,
                 )?);
             }
             return Ok(Schema::Union(subs));
@@ -447,13 +625,13 @@ fn parse_node(value: &Value, path: &str, depth: usize) -> Result<Schema, SchemaE
             if cons.string() || cons.array() || cons.bounds.any() {
                 return Err(cons.misplaced(path));
             }
-            parse_object(obj, path, depth, &cons)
+            parse_object(obj, path, depth, &cons, ctx)
         }
         "array" => {
             if cons.string() || cons.object() || cons.bounds.any() {
                 return Err(cons.misplaced(path));
             }
-            parse_array(obj, path, depth, &cons)
+            parse_array(obj, path, depth, &cons, ctx)
         }
         "string" => {
             if cons.array() || cons.object() || cons.bounds.any() {
@@ -745,6 +923,7 @@ fn parse_object(
     path: &str,
     depth: usize,
     cons: &Cons,
+    ctx: &mut ParseCtx<'_>,
 ) -> Result<Schema, SchemaError> {
     // additionalProperties: absent or false only in v0.
     if let Some(ap) = obj.get("additionalProperties") {
@@ -763,7 +942,7 @@ fn parse_object(
         })?;
         for (name, subschema) in props {
             let p = child_path(path, &format!("properties.{name}"));
-            properties.push((name.clone(), parse_node(subschema, &p, depth + 1)?));
+            properties.push((name.clone(), parse_node(subschema, &p, depth + 1, ctx)?));
         }
     }
 
@@ -813,6 +992,7 @@ fn parse_array(
     path: &str,
     depth: usize,
     cons: &Cons,
+    ctx: &mut ParseCtx<'_>,
 ) -> Result<Schema, SchemaError> {
     let items = obj.get("items").ok_or_else(|| SchemaError::Parse {
         line: 0,
@@ -825,7 +1005,7 @@ fn parse_array(
             path: child_path(path, "items"),
         });
     }
-    let elem = parse_node(items, &child_path(path, "items"), depth + 1)?;
+    let elem = parse_node(items, &child_path(path, "items"), depth + 1, ctx)?;
     // `uniqueItems` on composite elements needs deep-equality tracking —
     // the FSM only sees lexemes; scalar elements admit a repr-key set.
     if cons.unique

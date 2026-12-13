@@ -89,6 +89,12 @@ fn machine_for(schema: &str) -> Machine {
     Machine::new(&node)
 }
 
+/// `$ref` documents go through the doc API — root plus the defs arena.
+fn machine_for_doc(schema: &str) -> Machine {
+    let (node, defs) = agentir_core::compile_schema_doc(schema).unwrap();
+    Machine::with_defs(&node, std::sync::Arc::new(defs))
+}
+
 fn run(schema: &str, doc: &str) -> Result<(), agentir_core::DecodeError> {
     let mut m = machine_for(schema);
     for lx in lex(doc) {
@@ -495,4 +501,120 @@ fn bounds_inside_union_rejected_at_schema() {
             .feed(&Lexeme::Int(1))
             .is_ok()
     );
+}
+
+// ----- $ref documents -----
+
+/// Linked list: `next` is `oneOf: [{$ref:"#"}, null]` — the recursive
+/// object shape re-enters itself through the arena.
+#[test]
+fn ref_self_recursive_linked_list() {
+    let mut m = machine_for_doc(
+        r##"{"type":"object","required":["val"],"properties":{
+            "val":{"type":"integer"},
+            "next":{"oneOf":[{"$ref":"#"},{"type":"null"}]}}}"##,
+    );
+    for lx in lex(r##"{"val":1,"next":{"val":2,"next":null}}"##) {
+        m.feed(&lx).unwrap();
+    }
+    assert!(m.is_complete());
+}
+
+/// Depth-3 recursion — every level re-enters defs[0], so the machine
+/// proves ref resolution composes across nested konts.
+#[test]
+fn ref_recursion_nests_three_levels() {
+    let mut m = machine_for_doc(
+        r##"{"type":"object","required":["v"],"properties":{
+            "v":{"type":"integer"},
+            "child":{"oneOf":[{"$ref":"#"},{"type":"null"}]}}}"##,
+    );
+    for lx in lex(r##"{"v":1,"child":{"v":2,"child":{"v":3,"child":null}}}"##) {
+        m.feed(&lx).unwrap();
+    }
+    assert!(m.is_complete());
+}
+
+/// Shared defs arena — two fields resolve the same `#/$defs/` pointer
+/// to one arena entry (interned, not inlined).
+#[test]
+fn ref_shared_def_used_twice() {
+    let (node, defs) = agentir_core::compile_schema_doc(
+        r##"{"type":"object","properties":{
+            "a":{"$ref":"#/$defs/pos"},
+            "b":{"$ref":"#/$defs/pos"}},
+            "$defs":{"pos":{"type":"integer","minimum":1}}}"##,
+    )
+    .unwrap();
+    assert_eq!(defs.len(), 1, "same pointer interns to one arena entry");
+    let mut m = Machine::with_defs(&node, std::sync::Arc::new(defs));
+    for lx in lex(r##"{"a":3,"b":7}"##) {
+        m.feed(&lx).unwrap();
+    }
+    assert!(m.is_complete());
+
+    // Bounds travel with the ref — a zero violates `minimum:1`.
+    let (node, defs) = agentir_core::compile_schema_doc(
+        r##"{"type":"object","properties":{"a":{"$ref":"#/$defs/pos"}},
+            "$defs":{"pos":{"type":"integer","minimum":1}}}"##,
+    )
+    .unwrap();
+    let mut m = Machine::with_defs(&node, std::sync::Arc::new(defs));
+    let mut hit = None;
+    for lx in lex(r##"{"a":0}"##) {
+        if let Err(e) = m.feed(&lx) {
+            hit = Some(e);
+            break;
+        }
+    }
+    assert!(hit.is_some(), "def's minimum bound must gate the value");
+}
+
+/// Mutual recursion through the arena: even ↔ odd.
+#[test]
+fn ref_mutual_recursion() {
+    let mut m = machine_for_doc(
+        r##"{"$ref":"#/$defs/even","$defs":{
+            "even":{"type":"object","required":["k"],"properties":{
+                "k":{"type":"integer","multipleOf":2},
+                "next":{"oneOf":[{"$ref":"#/$defs/odd"},{"type":"null"}]}}},
+            "odd":{"type":"object","required":["k"],"properties":{
+                "k":{"type":"integer"},
+                "next":{"oneOf":[{"$ref":"#/$defs/even"},{"type":"null"}]}}}}}"##,
+    );
+    for lx in lex(r##"{"k":2,"next":{"k":3,"next":{"k":4,"next":null}}}"##) {
+        m.feed(&lx).unwrap();
+    }
+    assert!(m.is_complete());
+}
+
+/// A pure-ref cycle (`x` = `{"$ref":"#/$defs/y"}`, `y` = ref to x) has
+/// no concrete schema — the hop-bound resolves it as a dead end, not
+/// an infinite loop.
+#[test]
+fn ref_pure_cycle_dead_ends_not_hangs() {
+    let (node, defs) = agentir_core::compile_schema_doc(
+        r##"{"$ref":"#/$defs/x","$defs":{
+            "x":{"$ref":"#/$defs/y"},
+            "y":{"$ref":"#/$defs/x"}}}"##,
+    )
+    .unwrap();
+    let mut m = Machine::with_defs(&node, std::sync::Arc::new(defs));
+    let err = m.feed(&Lexeme::LBrace);
+    assert!(err.is_err(), "concrete-less ref cycle must reject");
+}
+
+/// Refs reachable through object/union/array templates all resolve —
+/// array elem ref decodes a list of the def's shape.
+#[test]
+fn ref_as_array_element() {
+    let mut m = machine_for_doc(
+        r##"{"type":"array","items":{"$ref":"#/$defs/item"},
+            "$defs":{"item":{"type":"object","required":["id"],"properties":{
+                "id":{"type":"integer"}}}}}"##,
+    );
+    for lx in lex(r##"[{"id":1},{"id":2}]"##) {
+        m.feed(&lx).unwrap();
+    }
+    assert!(m.is_complete());
 }

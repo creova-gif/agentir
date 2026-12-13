@@ -32,7 +32,10 @@ pub use ir::{lower, Field, Node};
 pub use lexer::{Lexer, Pending};
 pub use machine::{Allowed, Lexeme, Machine};
 pub use mask::{Mask, MaskProvider, Vocab};
-pub use schema::{parse_schema, EnumValue, NumBounds, Schema, ALLOWED_KEYWORDS, MAX_DEPTH};
+pub use schema::{
+    parse_schema, parse_schema_doc, EnumValue, NumBounds, Schema, SchemaDoc, ALLOWED_KEYWORDS,
+    MAX_DEPTH,
+};
 pub use table::{compile_table, table_index, MaskTable, TableEntry};
 pub use tokenizer::HfVocab;
 
@@ -42,7 +45,14 @@ pub use tokenizer::HfVocab;
 /// Tokenizer coupling happens in the (upcoming) mask-table stage.
 pub fn compile_schema(source: &str) -> Result<Node, SchemaError> {
     let schema = parse_schema(source)?;
-    Ok(lower(&schema))
+    Ok(lower(&schema, &[]))
+}
+
+/// Compile a schema document that may use local `$ref`s — returns the
+/// root IR plus the defs arena `Node::Ref { id }` indexes into.
+pub fn compile_schema_doc(source: &str) -> Result<(Node, Vec<Node>), SchemaError> {
+    let doc = parse_schema_doc(source)?;
+    Ok(crate::ir::lower_doc(&doc))
 }
 
 /// Schema dialect version tag — recorded in `.air` artifacts so a

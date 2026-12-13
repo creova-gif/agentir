@@ -467,9 +467,15 @@ fn validate(schema: &str, json_out: bool) {
             std::process::exit(2);
         }
     };
-    match agentir_core::compile_schema(&src) {
-        Ok(node) => {
-            let (nodes, fields, enums) = ir_stats(&node);
+    match agentir_core::compile_schema_doc(&src) {
+        Ok((node, defs)) => {
+            let (mut nodes, mut fields, mut enums) = ir_stats(&node);
+            for d in &defs {
+                let (n, f, e) = ir_stats(d);
+                nodes += n;
+                fields += f;
+                enums += e;
+            }
             if json_out {
                 println!(
                     "{}",
@@ -562,6 +568,13 @@ fn inspect(path: &str) {
     }
     println!("  ir:");
     print_ir(artifact.ir(), 1);
+    if !artifact.defs.is_empty() {
+        println!("  defs arena:");
+        for (i, d) in artifact.defs.iter().enumerate() {
+            println!("    [{i}]");
+            print_ir(d, 2);
+        }
+    }
 }
 
 fn prop_cons(min: u32, max: Option<u32>) -> String {
@@ -645,6 +658,7 @@ fn print_ir(node: &agentir_core::ir::Node, depth: usize) {
                 print_ir(a, depth + 1);
             }
         }
+        Node::Ref { id, name } => println!("{pad}$ref → defs[{id}] ({name})"),
     }
 }
 
@@ -660,8 +674,8 @@ fn bench(schema: &str, tokenizer: &str, steps: usize, json_out: bool) {
     };
 
     let t = Instant::now();
-    let node = match agentir_core::compile_schema(&src) {
-        Ok(n) => n,
+    let (node, defs) = match agentir_core::compile_schema_doc(&src) {
+        Ok(nd) => nd,
         Err(e) => {
             eprintln!("agentir bench: schema compile failed: {e}");
             std::process::exit(1);
@@ -681,7 +695,8 @@ fn bench(schema: &str, tokenizer: &str, steps: usize, json_out: bool) {
     let vocab_len = vocab.len();
 
     let t = Instant::now();
-    let mut provider = agentir_core::MaskProvider::new(&node, vocab);
+    let mut provider =
+        agentir_core::MaskProvider::with_defs(&node, std::sync::Arc::new(defs), vocab);
     let provider_ms = t.elapsed().as_secs_f64() * 1e3;
 
     // Per-step mask latency: mask() then feed the first allowed id.

@@ -52,6 +52,12 @@ pub enum Node {
     /// branches as they fail; `oneOf`'s exclusivity is approximated as
     /// `anyOf` (a local mask can't check uniqueness anyway).
     Union(Arc<Vec<Node>>),
+    /// `$ref` to a named def — `id` indexes the document's `defs`
+    /// arena; `name` is the JSON pointer it was interned under (kept
+    /// for schema reconstruction + diagnostics). Cyclic defs are the
+    /// point: the machine resolves the arena entry on demand, so a
+    /// recursive schema is a finite graph, not an infinite tree.
+    Ref { id: u32, name: Arc<str> },
 }
 
 /// One object field: name + type + whether it may be omitted.
@@ -158,6 +164,7 @@ impl Node {
                     .map(|a| a.to_json_schema())
                     .collect::<Vec<_>>(),
             }),
+            Node::Ref { name, .. } => json!({ "$ref": name.as_ref() }),
         }
     }
 }
@@ -167,7 +174,10 @@ impl Node {
 /// Currently a normalization pass (ordering is preserved from the schema);
 /// this is where future grammar-level optimizations (common-prefix factoring,
 /// enum merging) will live — before any tokenizer coupling.
-pub fn lower(schema: &Schema) -> Node {
+///
+/// `def_names` maps `Schema::Ref` arena ids to their interned pointer
+/// names (empty for documents without refs).
+pub fn lower(schema: &Schema, def_names: &[String]) -> Node {
     match schema {
         Schema::Object {
             properties,
@@ -180,7 +190,7 @@ pub fn lower(schema: &Schema) -> Node {
                     .iter()
                     .map(|(name, sub)| Field {
                         name: name.clone(),
-                        ty: lower(sub),
+                        ty: lower(sub, def_names),
                         required: required.contains(name),
                     })
                     .collect(),
@@ -194,7 +204,7 @@ pub fn lower(schema: &Schema) -> Node {
             max_items,
             unique,
         } => Node::Array {
-            elem: Arc::new(lower(elem)),
+            elem: Arc::new(lower(elem, def_names)),
             min_items: *min_items,
             max_items: *max_items,
             unique: *unique,
@@ -213,7 +223,7 @@ pub fn lower(schema: &Schema) -> Node {
             // the machine pays a branch per alternative at every feed.
             let mut alts: Vec<Node> = Vec::new();
             for sub in subs {
-                match lower(sub) {
+                match lower(sub, def_names) {
                     Node::Union(inner) => {
                         for a in inner.iter() {
                             if !alts.contains(a) {
@@ -234,5 +244,23 @@ pub fn lower(schema: &Schema) -> Node {
                 Node::Union(Arc::new(alts))
             }
         }
+        Schema::Ref(id) => Node::Ref {
+            id: *id,
+            name: def_names
+                .get(*id as usize)
+                .cloned()
+                .unwrap_or_default()
+                .into(),
+        },
     }
+}
+
+/// Lower a full schema document — root plus the `$ref` defs arena,
+/// with pointer names carried into `Node::Ref::name`.
+pub fn lower_doc(doc: &crate::schema::SchemaDoc) -> (Node, Vec<Node>) {
+    let names: Vec<String> = doc.defs.iter().map(|d| d.name.clone()).collect();
+    (
+        lower(&doc.root, &names),
+        doc.defs.iter().map(|d| lower(&d.schema, &names)).collect(),
+    )
 }

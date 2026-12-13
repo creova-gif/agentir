@@ -66,10 +66,11 @@ impl MaskTable {
 /// decode loop can actually reach through allowed tokens.
 pub fn compile_table(
     root: &Node,
+    defs: &[Node],
     vocab: &dyn Vocab,
     budget: usize,
 ) -> Result<MaskTable, SchemaError> {
-    let start_m = Machine::new(root);
+    let start_m = Machine::with_defs(root, std::sync::Arc::new(defs.to_vec()));
     let start_l = Lexer::new();
 
     let mut seen: HashSet<u64> = HashSet::new();
@@ -375,7 +376,7 @@ mod tests {
     }
 
     fn schema_node(src: &str) -> Node {
-        lower(&parse_schema(src).unwrap())
+        lower(&parse_schema(src).unwrap(), &[])
     }
 
     #[test]
@@ -383,7 +384,7 @@ mod tests {
         let n = schema_node(
             r#"{"type":"object","properties":{"a":{"type":"integer"}},"required":["a"]}"#,
         );
-        let t = compile_table(&n, &ToyVocab, 100).unwrap();
+        let t = compile_table(&n, &[], &ToyVocab, 100).unwrap();
         assert!(!t.budget_exceeded);
         assert!(
             t.explored > 3,
@@ -403,7 +404,7 @@ mod tests {
         let n = schema_node(
             r#"{"type":"object","properties":{"a":{"type":"string"},"b":{"type":"string"},"c":{"type":"string"}},"required":["a","b","c"]}"#,
         );
-        let t = compile_table(&n, &ToyVocab, 2).unwrap();
+        let t = compile_table(&n, &[], &ToyVocab, 2).unwrap();
         assert!(t.budget_exceeded);
         assert_eq!(t.explored, 2);
         assert!(t.frontier > 0);
@@ -417,7 +418,7 @@ mod tests {
         let n = schema_node(
             r#"{"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"string"}},"required":["a","b"]}"#,
         );
-        let t = compile_table(&n, &ToyVocab, 500).unwrap();
+        let t = compile_table(&n, &[], &ToyVocab, 500).unwrap();
         assert!(t.entries.iter().any(|e| e.mask.any()));
         // `{"a":1,"b":""}` is generatable from ToyVocab → complete state
         // with empty mask must appear.
@@ -429,7 +430,7 @@ mod tests {
         let n = schema_node(
             r#"{"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"string"}},"required":["a","b"]}"#,
         );
-        let t = compile_table(&n, &ToyVocab, 500).unwrap();
+        let t = compile_table(&n, &[], &ToyVocab, 500).unwrap();
         let v = table_to_json(&t);
         assert_eq!(v["encoding"], TABLE_ENCODING);
         // Dedup actually engages on this table: repeated structural
@@ -454,7 +455,7 @@ mod tests {
         let n = schema_node(
             r#"{"type":"object","properties":{"a":{"type":"integer"}},"required":["a"]}"#,
         );
-        let t = compile_table(&n, &ToyVocab, 100).unwrap();
+        let t = compile_table(&n, &[], &ToyVocab, 100).unwrap();
         let v1 = json!({
             "encoding": "fprint-bitmask-v1",
             "vocab_size": t.vocab_size,
@@ -508,7 +509,7 @@ mod tests {
                 "note":{"type":"string"}
             },"required":["name","count","note"]}"#,
         );
-        let t = compile_table(&n, &WalkVocab, 10_000).unwrap();
+        let t = compile_table(&n, &[], &WalkVocab, 10_000).unwrap();
         assert!(!t.budget_exceeded, "enumeration must complete");
         let index = table_index(&t);
 
@@ -554,6 +555,70 @@ mod tests {
         assert_eq!(
             misses, 0,
             "{misses} runtime-reachable states missed the table"
+        );
+    }
+
+    /// Vocab that can spell the recursive fixture — `{"v":<n>,"next":…}`
+    /// nested to arbitrary depth, so the canonical space is unbounded.
+    struct RefVocab;
+    impl Vocab for RefVocab {
+        fn len(&self) -> usize {
+            10
+        }
+        fn text(&self, id: usize) -> Option<&str> {
+            [
+                "{", "}", ",", ":", "\"v\"", "\"next\"", "null", "1", "2", "3",
+            ]
+            .get(id)
+            .copied()
+        }
+    }
+
+    /// Recursive schemas have unbounded canonical state space — the BFS
+    /// stops at budget and misses are served live by the provider (the
+    /// design: cycles break enumeration, not the machine).
+    #[test]
+    fn recursive_schema_table_is_budget_bounded() {
+        let (root, defs) = crate::compile_schema_doc(
+            r##"{"type":"object","required":["v"],"properties":{
+                "v":{"type":"integer"},
+                "next":{"oneOf":[{"$ref":"#"},{"type":"null"}]}}}"##,
+        )
+        .unwrap();
+        let t = compile_table(&root, &defs, &RefVocab, 50).unwrap();
+        assert!(t.budget_exceeded, "recursive schema must exceed budget");
+        // Partial table + live fallback still decodes end to end —
+        // masks drive the walk: early states hit the table, deep
+        // recursion misses it and falls back to live compute.
+        let mut p = crate::mask::MaskProvider::with_table(
+            &root,
+            std::sync::Arc::new(defs),
+            RefVocab,
+            table_index(&t),
+        );
+        let target = r#"{"v":1,"next":{"v":2,"next":{"v":3,"next":{"v":1,"next":{"v":2,"next":{"v":3,"next":null}}}}}}"#;
+        let mut pos = 0usize;
+        while pos < target.len() && !p.is_complete() {
+            let m = p.mask().clone();
+            let mut advanced = false;
+            for id in m.iter_allowed() {
+                let t = RefVocab.text(id).unwrap();
+                if target[pos..].starts_with(t) {
+                    p.feed_ids(&[id as u32]).unwrap();
+                    pos += t.len();
+                    advanced = true;
+                    break;
+                }
+            }
+            assert!(advanced, "no allowed token advances at {pos}");
+        }
+        assert_eq!(pos, target.len());
+        p.finish().unwrap();
+        assert!(p.is_complete());
+        assert!(p.table_hits() > 0, "early states must hit the table");
+        assert!(
+            p.live_computes() > 0,
+            "deep states must miss the partial table → live compute"
         );
     }
 }

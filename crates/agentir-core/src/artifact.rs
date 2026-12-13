@@ -30,7 +30,7 @@ use crate::ir::{Field, Node};
 use crate::mask::{MaskProvider, Vocab};
 use crate::schema::EnumValue;
 use crate::table::{compile_table, table_from_json, table_index, table_to_json, MaskTable};
-use crate::{compile_schema, DIALECT_VERSION};
+use crate::DIALECT_VERSION;
 
 /// Artifact format version (the `air_version` field).
 pub const AIR_VERSION: u32 = 1;
@@ -47,6 +47,9 @@ const MAX_IR_DEPTH: usize = 128;
 pub struct Artifact {
     /// Grammar IR — tokenizer-independent validity core.
     pub ir: Node,
+    /// `$ref` arena — `Node::Ref { id }` resolves through `defs[id]`.
+    /// Empty for ref-free documents.
+    pub defs: Vec<Node>,
     /// Schema dialect the IR was compiled under.
     pub dialect: String,
     /// Optional tokenizer binding: which vocab the artifact was compiled
@@ -77,6 +80,10 @@ struct ArtifactRepr {
     air_version: u32,
     dialect: String,
     ir: Value,
+    /// `$ref` arena — omitted when empty (back-compat: ref-free
+    /// artifacts carry no `defs` key at all).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    defs: Vec<Value>,
     tokenizer: Option<TokenizerBinding>,
     mask_table: Option<Value>,
 }
@@ -109,6 +116,7 @@ pub fn vocab_fingerprint(vocab: &dyn Vocab) -> u64 {
 //   {"kind":"string","min_len"?,"max_len"?} | {"kind":"integer"|"number","min"?,"min_excl"?,"max"?,"max_excl"?,"multiple_of"?}
 //   {"kind":"enum","values":[{"type":"str"|"int"|"float"|"bool"|"null","value":..}]}
 //   {"kind":"union","alts":[<node>,...]}
+//   {"kind":"ref","id":<u32>,"name":<str>} — arena index into top-level `defs`
 //   {"kind":"boolean"} / {"kind":"null"}
 // Constraint fields are omitted at defaults (back-compat: v1 readers
 // default them to unconstrained).
@@ -190,6 +198,7 @@ fn node_to_json(n: &Node) -> Value {
             "kind": "union",
             "alts": alts.iter().map(node_to_json).collect::<Vec<_>>(),
         }),
+        Node::Ref { id, name } => json!({ "kind": "ref", "id": id, "name": name.as_ref() }),
     }
 }
 
@@ -316,6 +325,15 @@ fn value_to_node(v: &Value, depth: usize) -> Result<Node, ArtifactError> {
             }
             Ok(Node::Union(std::sync::Arc::new(alts)))
         }
+        "ref" => {
+            let id = u32_field(obj, "id")?.ok_or_else(|| bad("ref node missing `id`"))?;
+            let name: std::sync::Arc<str> = obj
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .into();
+            Ok(Node::Ref { id, name })
+        }
         other => Err(bad(&format!("unknown IR node kind `{other}`"))),
     }
 }
@@ -387,11 +405,35 @@ fn bad(reason: &str) -> ArtifactError {
     ArtifactError::InvalidStructure(reason.to_string())
 }
 
+/// Reject `Node::Ref` ids beyond the arena — every ref reachable from
+/// the IR (and inside defs themselves) must resolve at load, not at
+/// a mid-decode `DeadEnd`.
+fn validate_ref_ids(n: &Node, len: u32) -> Result<(), ArtifactError> {
+    match n {
+        Node::Ref { id, name } => {
+            if *id >= len {
+                return Err(bad(&format!(
+                    "ref id {id} (`{name}`) out of range — {len} defs"
+                )));
+            }
+            Ok(())
+        }
+        Node::Object { fields, .. } => fields.iter().try_for_each(|f| validate_ref_ids(&f.ty, len)),
+        Node::Array { elem, .. } => validate_ref_ids(elem, len),
+        Node::Union(alts) => alts.iter().try_for_each(|a| validate_ref_ids(a, len)),
+        _ => Ok(()),
+    }
+}
+
 impl Artifact {
     /// Compile a schema document into an unbound artifact (portable IR).
+    /// `$ref` documents lower to `Node::Ref` + the defs arena.
     pub fn compile(schema_src: &str) -> Result<Self, SchemaError> {
+        let doc = crate::schema::parse_schema_doc(schema_src)?;
+        let (ir, defs) = crate::ir::lower_doc(&doc);
         Ok(Self {
-            ir: compile_schema(schema_src)?,
+            ir,
+            defs,
             dialect: SCHEMA_DIALECT.to_string(),
             tokenizer: None,
             mask_table: None,
@@ -416,7 +458,7 @@ impl Artifact {
     ) -> Result<(Self, MaskTable), SchemaError> {
         let mut a = Self::compile(schema_src)?;
         a.bind_vocab(vocab);
-        let table = compile_table(&a.ir, vocab, budget)?;
+        let table = compile_table(&a.ir, &a.defs, vocab, budget)?;
         a.mask_table = Some(table.clone());
         Ok((a, table))
     }
@@ -435,6 +477,7 @@ impl Artifact {
             air_version: AIR_VERSION,
             dialect: self.dialect.clone(),
             ir: node_to_json(&self.ir),
+            defs: self.defs.iter().map(node_to_json).collect(),
             tokenizer: self.tokenizer.clone(),
             mask_table: self.mask_table.as_ref().map(table_to_json),
         };
@@ -477,8 +520,22 @@ impl Artifact {
             )));
         }
         let mask_table = repr.mask_table.map(|v| table_from_json(&v)).transpose()?;
+        let defs: Vec<Node> = repr
+            .defs
+            .iter()
+            .map(|v| value_to_node(v, 0))
+            .collect::<Result<_, _>>()?;
+        let ir = value_to_node(&repr.ir, 0)?;
+        // Arena-bound check — a dangling ref id is a corrupt artifact,
+        // not a runtime dead-end surprise.
+        let n = defs.len() as u32;
+        validate_ref_ids(&ir, n)?;
+        for d in &defs {
+            validate_ref_ids(d, n)?;
+        }
         Ok(Self {
-            ir: value_to_node(&repr.ir, 0)?,
+            ir,
+            defs,
             dialect: repr.dialect,
             tokenizer: repr.tokenizer,
             mask_table,
@@ -507,9 +564,18 @@ impl Artifact {
                     actual: format!("vocab#{}", vocab.len()),
                 });
             }
-            return Ok(MaskProvider::with_table(&self.ir, vocab, table_index(t)));
+            return Ok(MaskProvider::with_table(
+                &self.ir,
+                std::sync::Arc::new(self.defs.clone()),
+                vocab,
+                table_index(t),
+            ));
         }
-        Ok(MaskProvider::new(&self.ir, vocab))
+        Ok(MaskProvider::with_defs(
+            &self.ir,
+            std::sync::Arc::new(self.defs.clone()),
+            vocab,
+        ))
     }
 
     /// The compiled grammar IR.
@@ -521,6 +587,7 @@ impl Artifact {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::machine::{Lexeme, Machine};
     use crate::mask::Vocab;
 
     struct TinyVocab;
@@ -680,9 +747,47 @@ mod tests {
             air_version: AIR_VERSION,
             dialect: SCHEMA_DIALECT.into(),
             ir: v,
+            defs: vec![],
             tokenizer: None,
             mask_table: None,
         };
         assert!(Artifact::from_repr(repr).is_err());
+    }
+
+    #[test]
+    fn ref_doc_round_trip_preserves_defs() {
+        let a = Artifact::compile(
+            r##"{"type":"object","required":["v"],"properties":{
+                "v":{"type":"integer"},
+                "next":{"oneOf":[{"$ref":"#"},{"type":"null"}]}}}"##,
+        )
+        .unwrap();
+        assert_eq!(a.defs.len(), 1);
+        let b = Artifact::from_bytes(&a.to_bytes().unwrap()).unwrap();
+        assert_eq!(b.defs.len(), 1);
+        // Same decode behaviour through the round-trip.
+        let mut m = Machine::with_defs(&b.ir, std::sync::Arc::new(b.defs.clone()));
+        for lx in [
+            Lexeme::LBrace,
+            Lexeme::Str("v".into()),
+            Lexeme::Colon,
+            Lexeme::Int(1),
+            Lexeme::Comma,
+            Lexeme::Str("next".into()),
+            Lexeme::Colon,
+            Lexeme::Null,
+            Lexeme::RBrace,
+        ] {
+            m.feed(&lx).unwrap();
+        }
+        assert!(m.is_complete());
+    }
+
+    #[test]
+    fn dangling_ref_id_rejected_at_load() {
+        let mut a =
+            Artifact::compile(r##"{"$ref":"#/$defs/s","$defs":{"s":{"type":"string"}}}"##).unwrap();
+        a.defs.clear();
+        assert!(Artifact::from_bytes(&a.to_bytes().unwrap()).is_err());
     }
 }

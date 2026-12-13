@@ -237,16 +237,26 @@ enum Expect {
 pub struct Machine {
     stack: Vec<Expect>,
     accepted: bool,
+    /// `$ref` arena — `Node::Ref { id }` resolves through `defs[id]`.
+    /// Shared, not owned: every union branch clone bumps a refcount.
+    defs: Arc<Vec<Node>>,
 }
 
 impl Machine {
     pub fn new(root: &Node) -> Self {
+        Self::with_defs(root, Arc::new(Vec::new()))
+    }
+
+    /// Machine over a document with a `$ref` arena — `defs[id]` is the
+    /// node `Node::Ref { id }` resolves to.
+    pub fn with_defs(root: &Node, defs: Arc<Vec<Node>>) -> Self {
         Self {
             stack: vec![Expect::Value {
                 node: root.clone(),
                 kont: Kont::Top,
             }],
             accepted: false,
+            defs,
         }
     }
 
@@ -258,7 +268,7 @@ impl Machine {
     /// Lexeme categories admitted at the current position.
     pub fn allowed(&self) -> Vec<Allowed> {
         match self.stack.last() {
-            Some(top) => expect_allowed(top),
+            Some(top) => expect_allowed(top, &self.defs),
             None => vec![],
         }
     }
@@ -268,7 +278,7 @@ impl Machine {
         if self.accepted {
             return Err(dead("trailing data after complete document"));
         }
-        if feed_on_stack(&mut self.stack, lx)? {
+        if feed_on_stack(&mut self.stack, lx, &self.defs)? {
             self.accepted = true;
         }
         Ok(())
@@ -285,7 +295,7 @@ impl Machine {
     pub(crate) fn admits_string_prefix(&self, decoded: &[u8]) -> bool {
         self.stack
             .last()
-            .is_some_and(|e| expect_admits_string_prefix(e, decoded))
+            .is_some_and(|e| expect_admits_string_prefix(e, decoded, &self.defs))
     }
 
     /// Pending integer text (`-?[0-9]*`) admitted — borrow-based mirror
@@ -293,7 +303,7 @@ impl Machine {
     pub(crate) fn admits_int_prefix(&self, text: &str) -> bool {
         self.stack
             .last()
-            .is_some_and(|e| expect_admits_int_prefix(e, text))
+            .is_some_and(|e| expect_admits_int_prefix(e, text, &self.defs))
     }
 
     /// `true`/`false`/`null` literal prefix viability — the lexer only
@@ -302,54 +312,52 @@ impl Machine {
     /// String-length bounds on the current expectation (if a
     /// `String` node is expected) — `(min_len, max_len)`.
     pub(crate) fn str_bounds(&self) -> Option<(u32, Option<u32>)> {
-        fn top(e: &Expect) -> Option<(u32, Option<u32>)> {
+        fn top<'a>(e: &'a Expect, defs: &'a [Node]) -> Option<(u32, Option<u32>)> {
             let node = match e {
                 Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => Some(node),
                 Expect::ArrValue { ctx, .. } => Some(&*ctx.elem),
                 Expect::Union { branches, .. } => {
-                    return branches.iter().find_map(|b| b.last().and_then(top))
+                    return branches
+                        .iter()
+                        .find_map(|b| b.last().and_then(|t| top(t, defs)))
                 }
                 _ => None,
             };
-            match node {
-                Some(Node::String { min_len, max_len }) => Some((*min_len, *max_len)),
+            match resolve(defs, node?) {
+                Node::String { min_len, max_len } => Some((*min_len, *max_len)),
                 _ => None,
             }
         }
-        self.stack.last().and_then(top)
+        self.stack.last().and_then(|e| top(e, &self.defs))
     }
 
     /// Numeric bounds on the current numeric expectation (if any) —
     /// the canonical quotient includes the pending digits verbatim
     /// under bounds since viability is text-dependent.
     pub(crate) fn num_bounds(&self) -> Option<NumBounds> {
-        fn top(e: &Expect) -> Option<NumBounds> {
-            match e {
-                Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => match node {
-                    Node::Integer { bounds } | Node::Number { bounds } if bounds.any() => {
-                        Some(*bounds)
-                    }
-                    _ => None,
-                },
-                Expect::ArrValue { ctx, .. } => match &*ctx.elem {
-                    Node::Integer { bounds } | Node::Number { bounds } if bounds.any() => {
-                        Some(*bounds)
-                    }
-                    _ => None,
-                },
+        fn top<'a>(e: &'a Expect, defs: &'a [Node]) -> Option<NumBounds> {
+            let node = match e {
+                Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => Some(node),
+                Expect::ArrValue { ctx, .. } => Some(&*ctx.elem),
                 Expect::Union { branches, .. } => {
-                    branches.iter().find_map(|b| b.last().and_then(top))
+                    return branches
+                        .iter()
+                        .find_map(|b| b.last().and_then(|t| top(t, defs)))
                 }
+                _ => None,
+            };
+            match resolve(defs, node?) {
+                Node::Integer { bounds } | Node::Number { bounds } if bounds.any() => Some(*bounds),
                 _ => None,
             }
         }
-        self.stack.last().and_then(top)
+        self.stack.last().and_then(|e| top(e, &self.defs))
     }
 
     pub(crate) fn admits_lit_prefix(&self, text: &str) -> bool {
         self.stack
             .last()
-            .is_some_and(|e| expect_admits_lit_prefix(e, text))
+            .is_some_and(|e| expect_admits_lit_prefix(e, text, &self.defs))
     }
 
     /// Signal end-of-input. Errors if the document is incomplete.
@@ -381,7 +389,7 @@ impl Machine {
 /// when the stack was emptied by `Kont::Top` — i.e. the value this
 /// stack was parsing completed. Only reachable inside union branches;
 /// the top-level machine surfaces Top completion via `accepted`.
-fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme) -> Result<bool, DecodeError> {
+fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme, defs: &[Node]) -> Result<bool, DecodeError> {
     // `]` closes an array only where a close is allowed (fresh position,
     // not after a comma — JSON forbids trailing commas).
     if lx == &Lexeme::RBracket {
@@ -407,7 +415,7 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme) -> Result<bool, DecodeErr
     };
 
     // Normalize value positions into `Value` with the right continuation.
-    let top = match top {
+    let mut top = match top {
         Expect::ObjValue {
             ctx,
             name,
@@ -431,6 +439,37 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme) -> Result<bool, DecodeErr
         other => other,
     };
 
+    // `$ref` resolution — the arena indirection lands here, not at
+    // push time, so `Ref` nodes inside ctx templates (ArrCtx.elem,
+    // Field.ty) need no special casing anywhere else. A chain of
+    // pure refs (def body is itself a `$ref`) resolves in a loop;
+    // more hops than the arena size means a cycle with no concrete
+    // schema — a pathological but reachable shape, rejected honestly.
+    let mut hops = 0usize;
+    while let Expect::Value {
+        node: Node::Ref { .. },
+        ..
+    } = &top
+    {
+        let Expect::Value { node, kont } = top else {
+            unreachable!()
+        };
+        let Node::Ref { id, .. } = node else {
+            unreachable!()
+        };
+        let Some(body) = defs.get(id as usize) else {
+            return Err(dead("internal: dangling $ref id"));
+        };
+        hops += 1;
+        if hops > defs.len() {
+            return Err(dead("$ref cycle with no concrete schema"));
+        }
+        top = Expect::Value {
+            node: body.clone(),
+            kont,
+        };
+    }
+
     // Union values expand into parallel branch stacks *before* the
     // lexeme is consumed — re-dispatch the same lexeme at the union.
     // Each branch is a private machine for the alternative's *value*
@@ -453,7 +492,7 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme) -> Result<bool, DecodeErr
                 .collect(),
             kont,
         });
-        return feed_on_stack(stack, lx);
+        return feed_on_stack(stack, lx, defs);
     }
 
     match (top, lx.clone()) {
@@ -677,7 +716,7 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme) -> Result<bool, DecodeErr
             let mut survivors = Vec::with_capacity(branches.len());
             let mut completed = false;
             for mut b in branches {
-                match feed_on_stack(&mut b, &lx) {
+                match feed_on_stack(&mut b, &lx, defs) {
                     // Branch stack emptied — its value is done;
                     // the union's shared kont applies.
                     Ok(true) => {
@@ -741,9 +780,11 @@ fn complete_on(stack: &mut Vec<Expect>, kont: &Kont) -> Result<bool, DecodeError
 
 /// Lexeme categories admitted by a single expect — extracted so union
 /// branches (private expect stacks) can query their top the same way.
-fn expect_allowed(e: &Expect) -> Vec<Allowed> {
+fn expect_allowed(e: &Expect, defs: &[Node]) -> Vec<Allowed> {
     match e {
-        Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => value_allowed(node),
+        Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => {
+            value_allowed(resolve(defs, node), defs)
+        }
         Expect::ObjKeyOrEnd {
             ctx, allow_close, ..
         } => {
@@ -780,7 +821,7 @@ fn expect_allowed(e: &Expect) -> Vec<Allowed> {
             if *allow_close && ctx.can_close() {
                 out.push(Allowed::Punct("]"));
             }
-            let mut vals = value_allowed(&ctx.elem);
+            let mut vals = value_allowed(resolve(defs, &ctx.elem), defs);
             if ctx.unique {
                 for a in vals.iter_mut() {
                     filter_used_candidates(a, &ctx.used);
@@ -803,12 +844,31 @@ fn expect_allowed(e: &Expect) -> Vec<Allowed> {
             let mut out = vec![];
             for b in branches {
                 if let Some(top) = b.last() {
-                    merge_allowed(&mut out, expect_allowed(top));
+                    merge_allowed(&mut out, expect_allowed(top, defs));
                 }
             }
             out
         }
     }
+}
+
+/// Follow a `Node::Ref` chain through the defs arena. Pure-ref cycles
+/// (`{"$ref":"#"}` as a def body) can't resolve to a concrete kind —
+/// returned unresolved after `defs.len()` hops; downstream treats a
+/// bare `Ref` as admitting nothing, which is the honest dead end.
+fn resolve<'a>(defs: &'a [Node], mut n: &'a Node) -> &'a Node {
+    let mut hops = 0usize;
+    while let Node::Ref { id, .. } = n {
+        let Some(body) = defs.get(*id as usize) else {
+            return n;
+        };
+        n = body;
+        hops += 1;
+        if hops > defs.len() {
+            return n;
+        }
+    }
+    n
 }
 
 /// Set-union of allowed categories — `AnyString` subsumes `Strings`,
@@ -908,12 +968,14 @@ fn merge_allowed(dst: &mut Vec<Allowed>, src: Vec<Allowed>) {
 
 /// Borrow-based string-prefix admissibility for a single expect —
 /// union recursion goes through branch tops.
-fn expect_admits_string_prefix(e: &Expect, decoded: &[u8]) -> bool {
+fn expect_admits_string_prefix(e: &Expect, decoded: &[u8], defs: &[Node]) -> bool {
     match e {
         Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => {
-            node_admits_string_prefix(node, decoded)
+            node_admits_string_prefix(resolve(defs, node), decoded, defs)
         }
-        Expect::ArrValue { ctx, .. } => node_admits_string_prefix(&ctx.elem, decoded),
+        Expect::ArrValue { ctx, .. } => {
+            node_admits_string_prefix(resolve(defs, &ctx.elem), decoded, defs)
+        }
         Expect::ObjKeyOrEnd { ctx, .. } => ctx
             .fields
             .iter()
@@ -921,22 +983,25 @@ fn expect_admits_string_prefix(e: &Expect, decoded: &[u8]) -> bool {
             .any(|f| f.name.as_bytes().starts_with(decoded)),
         Expect::Union { branches, .. } => branches.iter().any(|b| {
             b.last()
-                .is_some_and(|t| expect_admits_string_prefix(t, decoded))
+                .is_some_and(|t| expect_admits_string_prefix(t, decoded, defs))
         }),
         _ => false,
     }
 }
 
 /// Borrow-based int-prefix admissibility for a single expect.
-fn expect_admits_int_prefix(e: &Expect, text: &str) -> bool {
+fn expect_admits_int_prefix(e: &Expect, text: &str, defs: &[Node]) -> bool {
     match e {
         Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => {
-            node_admits_num_prefix(node, text)
+            node_admits_num_prefix(resolve(defs, node), text, defs)
         }
-        Expect::ArrValue { ctx, .. } => node_admits_num_prefix(&ctx.elem, text),
-        Expect::Union { branches, .. } => branches
-            .iter()
-            .any(|b| b.last().is_some_and(|t| expect_admits_int_prefix(t, text))),
+        Expect::ArrValue { ctx, .. } => {
+            node_admits_num_prefix(resolve(defs, &ctx.elem), text, defs)
+        }
+        Expect::Union { branches, .. } => branches.iter().any(|b| {
+            b.last()
+                .is_some_and(|t| expect_admits_int_prefix(t, text, defs))
+        }),
         _ => false,
     }
 }
@@ -945,8 +1010,11 @@ fn expect_admits_int_prefix(e: &Expect, text: &str) -> bool {
 /// JSON-shaped number prefix (`-?[0-9]*([.][0-9]*)?([eE][+-]?[0-9]*)?`
 /// possibly truncated); `Node::Number` admits any such shape,
 /// `Node::Integer` only shapes still completable as integers.
-fn node_admits_num_prefix(node: &Node, text: &str) -> bool {
+fn node_admits_num_prefix(node: &Node, text: &str, defs: &[Node]) -> bool {
     match node {
+        Node::Ref { id, .. } => defs
+            .get(*id as usize)
+            .is_some_and(|b| node_admits_num_prefix(b, text, defs)),
         Node::Number { bounds } => num_prefix_in_bounds(text, bounds, false),
         // Float syntax has begun (`.`/`e` present) — no integer
         // completion exists.
@@ -962,25 +1030,31 @@ fn node_admits_num_prefix(node: &Node, text: &str) -> bool {
                 _ => false,
             })
         }
-        Node::Union(alts) => alts.iter().any(|a| node_admits_num_prefix(a, text)),
+        Node::Union(alts) => alts.iter().any(|a| node_admits_num_prefix(a, text, defs)),
         _ => false,
     }
 }
 
-fn expect_admits_lit_prefix(e: &Expect, text: &str) -> bool {
+fn expect_admits_lit_prefix(e: &Expect, text: &str, defs: &[Node]) -> bool {
     match e {
-        Expect::Value { node, .. } => node_admits_lit_prefix(node, text),
-        Expect::ObjValue { ty, .. } => node_admits_lit_prefix(ty, text),
-        Expect::ArrValue { ctx, .. } => node_admits_lit_prefix(&ctx.elem, text),
-        Expect::Union { branches, .. } => branches
-            .iter()
-            .any(|b| b.last().is_some_and(|e| expect_admits_lit_prefix(e, text))),
+        Expect::Value { node, .. } => node_admits_lit_prefix(resolve(defs, node), text, defs),
+        Expect::ObjValue { ty, .. } => node_admits_lit_prefix(resolve(defs, ty), text, defs),
+        Expect::ArrValue { ctx, .. } => {
+            node_admits_lit_prefix(resolve(defs, &ctx.elem), text, defs)
+        }
+        Expect::Union { branches, .. } => branches.iter().any(|b| {
+            b.last()
+                .is_some_and(|e| expect_admits_lit_prefix(e, text, defs))
+        }),
         _ => false,
     }
 }
 
-fn node_admits_lit_prefix(node: &Node, text: &str) -> bool {
+fn node_admits_lit_prefix(node: &Node, text: &str, defs: &[Node]) -> bool {
     match node {
+        Node::Ref { id, .. } => defs
+            .get(*id as usize)
+            .is_some_and(|b| node_admits_lit_prefix(b, text, defs)),
         Node::Boolean => "true".starts_with(text) || "false".starts_with(text),
         Node::Null => "null".starts_with(text),
         Node::Enum(values) => values.iter().any(|v| match v {
@@ -991,7 +1065,7 @@ fn node_admits_lit_prefix(node: &Node, text: &str) -> bool {
             EnumValue::Null => "null".starts_with(text),
             _ => false,
         }),
-        Node::Union(alts) => alts.iter().any(|a| node_admits_lit_prefix(a, text)),
+        Node::Union(alts) => alts.iter().any(|a| node_admits_lit_prefix(a, text, defs)),
         _ => false,
     }
 }
@@ -1076,6 +1150,12 @@ fn hash_node(h: &mut DefaultHasher, n: &Node) {
             for a in alts.iter() {
                 hash_node(h, a);
             }
+        }
+        // Arena id only — hashing the resolved body would recurse
+        // forever on cyclic defs; ids are stable within an artifact.
+        Node::Ref { id, .. } => {
+            9u8.hash(h);
+            id.hash(h);
         }
     }
 }
@@ -1202,8 +1282,11 @@ fn hash_expect(h: &mut DefaultHasher, e: &Expect) {
     }
 }
 
-fn node_admits_string_prefix(n: &Node, decoded: &[u8]) -> bool {
+fn node_admits_string_prefix(n: &Node, decoded: &[u8], defs: &[Node]) -> bool {
     match n {
+        Node::Ref { id, .. } => defs
+            .get(*id as usize)
+            .is_some_and(|b| node_admits_string_prefix(b, decoded, defs)),
         Node::String { max_len, .. } => max_len.is_none_or(|m| {
             let n = std::str::from_utf8(decoded)
                 .map(|t| t.chars().count())
@@ -1213,13 +1296,19 @@ fn node_admits_string_prefix(n: &Node, decoded: &[u8]) -> bool {
         Node::Enum(values) => values
             .iter()
             .any(|v| matches!(v, EnumValue::Str(s) if s.as_bytes().starts_with(decoded))),
-        Node::Union(alts) => alts.iter().any(|a| node_admits_string_prefix(a, decoded)),
+        Node::Union(alts) => alts
+            .iter()
+            .any(|a| node_admits_string_prefix(a, decoded, defs)),
         _ => false,
     }
 }
 
-fn value_allowed(node: &Node) -> Vec<Allowed> {
+fn value_allowed(node: &Node, defs: &[Node]) -> Vec<Allowed> {
     match node {
+        Node::Ref { id, .. } => defs
+            .get(*id as usize)
+            .map(|b| value_allowed(b, defs))
+            .unwrap_or_default(),
         Node::Object { .. } => vec![Allowed::Punct("{")],
         Node::Array { .. } => vec![Allowed::Punct("[")],
         Node::String { .. } => vec![Allowed::AnyString],
@@ -1277,7 +1366,7 @@ fn value_allowed(node: &Node) -> Vec<Allowed> {
         Node::Union(alts) => {
             let mut out = vec![];
             for a in alts.iter() {
-                merge_allowed(&mut out, value_allowed(a));
+                merge_allowed(&mut out, value_allowed(a, defs));
             }
             out
         }
