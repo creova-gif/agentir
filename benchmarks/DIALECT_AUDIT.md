@@ -5,11 +5,11 @@ Every node in three real schemas classified against the v0 whitelist
 (committed; re-runnable). Schemas fetched from schemastore.org — provenance
 URLs below; not committed (upstream licensing).
 
-| schema | nodes | v0 | +relax | +unions | +literals | +constraints | +`$ref` | +`pattern` | +maps | +routing (2026-12-13) | top remaining blockers |
-|---|---|---|---|---|---|---|---|---|---|---|
-| `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 332 | 44.5% | 48.2% | 54.5% | 58.4% | 59.6% | 84.3% | 85.5% | 91.9% | **94.9%** | `ref:external` 9, `unknown` ~8 |
-| `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 483 | 19.5% | 35.2% | 44.7% | 56.1% | 60.5% | 82.2% | 83.2% | 85.9% | **86.7%** | `ref:sibling` 41, `not` 9, `type:nonstandard` 4, `allOf` 3 |
-| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 587 | 11.9% | 13.8% | 42.9% | 90.5% | 93.0% | 95.2% | 95.9% | 96.4% | **99.3%** | `uniqueItems:composite`, `items:tuple`, `ref:sibling`, `unknown` |
+| schema | nodes | v0 | +relax | +unions | +literals | +constraints | +`$ref` | +`pattern` | +maps | +routing (2026-12-13) | +conjoin (2026-12-13) | top remaining blockers |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 332 | 44.5% | 48.2% | 54.5% | 58.4% | 59.6% | 84.3% | 85.5% | 91.9% | **94.9%** | **94.9%** | `ref:external` 9, `unknown` ~8 |
+| `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 483 | 19.5% | 35.2% | 44.7% | 56.1% | 60.5% | 82.2% | 83.2% | 85.9% | **86.7%** | **95.2%** | `not` 9, `type:nonstandard` 4, `allOf` 3, misc ~7 |
+| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 587 | 11.9% | 13.8% | 42.9% | 90.5% | 93.0% | 95.2% | 95.9% | 96.4% | **99.3%** | **99.5%** | `items:tuple`, `uniqueItems:composite`, `unknown` (1 each) |
 
 The "v0 + relax" column measures the parser relaxations shipped the same
 day as this audit: ignorable-annotation whitelist (`default`, `$comment`,
@@ -51,10 +51,9 @@ the canonical state space unbounded, so `compile_table` stays
 budget-bounded — misses fall back to live `compute_mask` (verified: a
 50-state table over a recursive schema decodes depth-6 nesting with early
 hits + live-compute tails). Rejected honestly: external refs
-(`http:`/`file:`/`./x.json`), dangling pointers, non-schema targets, and
-`$ref` co-declared with validation-bearing siblings (conjunction — the
-`ref:sibling` bucket; annotations like `description`/`title` may
-co-exist). The strict single-node `parse_schema` still rejects `$ref`;
+(`http:`/`file:`/`./x.json`), dangling pointers, and non-schema
+targets. Validation-bearing siblings conjoin — see the last column;
+annotations like `description`/`title` may co-exist. The strict single-node `parse_schema` still rejects `$ref`;
 ref-bearing docs go through `parse_schema_doc`/`compile_schema_doc` →
 `SchemaDoc { root, defs }`, and `.air` artifacts carry the arena as a
 top-level `defs` array (v1 readers default it empty).
@@ -176,19 +175,42 @@ Cross-schema node counts (first-blocker attribution):
    `enum` + `type:[kinds]` member-kind compat check; `MAX_DEPTH` 8→16
    (3 real ghwf nodes nest deeper legitimately; the compile budget is
    the actual DoS cap); `object`/`array` arms allowed in `type` arrays.
-9. **`$ref` siblings (conjunction)** — `{"$ref":…, "oneOf":…}`/`"type"`
-   compose the ref with a constraint; needs intersection semantics the
-   mask can't express (~41 nodes, all in github-workflow). Adjacent:
-   `ref:external` (multi-document resolution, ~9 nodes).
+9. ~~**`$ref` siblings (conjunction)**~~ **SHIPPED 2026-12-13** — the
+   bounded `conjoin(a, b)` engine in `schema.rs` merges a ref target
+   with its validation-bearing siblings: `Any` absorbs, refs resolve
+   through the defs arena (fuel-bounded, mid-cycle rejects), unions
+   distribute with unsatisfiable arms dropped and duplicates collapsed
+   (union∩union capped at 64 pairs), enums filter through
+   `member_satisfies` (scalar literals only — composite targets
+   reject), same-kind leaves merge constraints (bounds tighten —
+   exclusive wins ties, `multipleOf` needs divisibility; pattern
+   equality by source; lengths/items intersect), open objects absorb
+   into typed objects, arrays merge elem + bounds. github-workflow
+   leapt 86.7 → 95.2% — all 41 `ref:sibling` nodes cleared (20×
+   `{$ref,oneOf}` union-distribute, 20× `{$ref,type,items}` array∩union,
+   1× `{$ref,anyOf}`). Same commit: absent `items` now means
+   `Schema::Any` elements (spec-exact "array of anything") — previously
+   a parse error that blocked ghwf's `{"type":"array","minItems":1}`
+   def. Still honest-Err: two *constrained* objects intersecting
+   (shared-field conjunction needs deeper merging), distinct patterns
+   on `String∩String`, cross-kind intersections.
+10. **Remaining frontier** — `not` (9 ghwf, complement — genuinely
+    unexpressible), `allOf` (3 ghwf — same conjunction engine, blocked
+    only where arms are two constrained objects), `type:nonstandard`
+    (4 ghwf — `type` declared as an object literal `{"const":…}`),
+    `ref:external` (9 pkg — multi-doc resolution), `uniqueItems` on
+    composite elements (1 tsconfig), `items` tuples (1 tsconfig),
+    assorted vendor/`unknown` keys (~8 pkg, ~3 ghwf, 1 tsconfig).
 
 ## Implications
 
 - moat-G's "128k+ real-schema tables" reframes honestly: table compile
   at 151k vocab is already proven; dialect coverage was the ceiling and
-  is now 87–99% across the three fixtures. The remaining frontier is
-  conjunction forms (`$ref` siblings ~41, `not`/`allOf` ~12), multi-
-  document `ref:external` (~9), and composite `uniqueItems`/`items`
-  tuples (each <5 nodes).
+  is now 94.9–99.5% across the three fixtures. The remaining
+  frontier is `not` (~9, complement — unexpressible by design),
+  `allOf` (~3, needs deeper object∩object), `ref:external` (~9,
+  multi-document), and singleton misc (`items:tuple`,
+  `uniqueItems:composite`, nonstandard `type`, vendor keys).
 - Importer path benefits identically — real OpenAI `tools` specs hit
   the same constructs (nested `anyOf` in parameter objects, `$ref` in
   shared definitions — now resolved).

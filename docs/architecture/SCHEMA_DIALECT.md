@@ -15,7 +15,7 @@ generation count.
 | `type` | JSON produced | Supported constraints |
 |--------|---------------|------------------------|
 | `object` | `{...}` | `properties`, `required`, `minProperties`, `maxProperties`, `patternProperties`, `additionalProperties` (false/true/subschema) |
-| `array` | `[...]` | `items` (single subschema — tuple form unsupported), `minItems`, `maxItems`, `uniqueItems` (scalar elements) |
+| `array` | `[...]` | `items` (single subschema — tuple form unsupported; **absent `items` = unconstrained elements**, spec-exact "array of anything"), `minItems`, `maxItems`, `uniqueItems` (scalar elements) |
 | `string` | `"..."` | `pattern` (Rust `regex` syntax — no look-around/backrefs), `minLength`, `maxLength` |
 | `integer` | `123` | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf` |
 | `number` | `1.5` | same as `integer` (integers are admitted where `number` is expected) |
@@ -77,10 +77,21 @@ recursive schemas are supported. Entry points:
   `defs` arena backs every `Schema::Ref(id)`/`Node::Ref`.
 - `parse_schema` keeps the strict single-node contract and rejects `$ref`.
 
+**`$ref` siblings conjoin.** A sibling-bearing ref
+(`{"$ref":…,"type":…}`) is the *intersection* of the target and the
+sibling, merged by the bounded `conjoin` engine: `Any` absorbs, refs
+resolve through the arena (fuel-bounded — mid-cycle targets reject),
+unions distribute (unsatisfiable arms drop, duplicates collapse,
+union∩union capped at 64 pairs), `enum` members filter through the
+other side, and same-kind leaves merge constraints (tightest bounds,
+exclusive wins ties, `multipleOf` by divisibility, identical patterns
+only, open objects absorb into typed objects). Unmergeable
+intersections — two constrained objects, distinct patterns, cross-kind
+— reject honestly.
+
 Rejected: external refs (`http://…`, `file://…`, other documents),
-dangling pointers, pointers to non-schema targets, pure-ref cycles, and
-`$ref` beside **validation-bearing** siblings (`{"$ref":…,"type":…}` —
-the conjunction is unexpressible). Annotation siblings
+dangling pointers, pointers to non-schema targets, and pure-ref
+cycles. Annotation siblings
 (`title`, `description`, `default`, `examples`, `deprecated`, `format`,
 `readOnly`, `writeOnly`, markdown annotations, `x-*`) and the
 `$defs`/`definitions` containers co-exist freely.
@@ -106,7 +117,8 @@ the conjunction is unexpressible). Annotation siblings
 
 ## Bounds
 
-- Nesting depth ≤ 8 (`DepthExceeded` beyond).
+- Nesting depth ≤ 16 (`DepthExceeded` beyond) — the compile-state
+  budget, not depth, is the real resource cap.
 - Compile budget: bounded FSM states/time — overflow →
   `CompileBudgetExceeded`, never a truncated mask. Recursive schemas have
   unbounded canonical state spaces; `compile_table` stays budget-bounded

@@ -539,15 +539,63 @@ fn ref_non_schema_target_rejected() {
 }
 
 #[test]
-fn ref_constraint_sibling_rejected() {
+fn ref_constraint_siblings_conjoin() {
+    // `{$ref, siblings}` = target ∩ sibling — merges where expressible.
+    let doc = agentir_core::parse_schema_doc(
+        r##"{"$ref":"#/$defs/s","type":"string","$defs":{"s":{"type":"string"}}}"##,
+    )
+    .unwrap();
+    assert!(matches!(
+        doc.root,
+        agentir_core::schema::Schema::String { .. }
+    ));
+    // constraint-bearing sibling routes through the implicit union —
+    // {minimum:5} typeless ∩ integer = bounded integer
+    let doc = agentir_core::parse_schema_doc(
+        r##"{"$ref":"#/$defs/s","minimum":5,"$defs":{"s":{"type":"integer"}}}"##,
+    )
+    .unwrap();
+    assert!(matches!(
+        doc.root,
+        agentir_core::schema::Schema::Integer { .. }
+    ));
+}
+
+#[test]
+fn ref_sibling_unsatisfiable_rejected() {
+    // string ∩ array = empty intersection → honest reject
     assert!(agentir_core::parse_schema_doc(
-        r##"{"$ref":"#/$defs/s","type":"string","$defs":{"s":{"type":"string"}}}"##
+        r##"{"$ref":"#/$defs/s","type":"array",
+            "$defs":{"s":{"type":"string"}}}"##
     )
     .is_err());
+    // contradictory bounds
     assert!(agentir_core::parse_schema_doc(
-        r##"{"$ref":"#/$defs/s","minimum":5,"$defs":{"s":{"type":"integer"}}}"##
+        r##"{"$ref":"#/$defs/s","type":"integer","minimum":50,"maximum":10,
+            "$defs":{"s":{"type":"integer"}}}"##
     )
     .is_err());
+}
+
+#[test]
+fn ref_sibling_union_distributes() {
+    // github-workflow idiom: ref target is a union; sibling's type
+    // drops the incompatible arms.
+    let doc = agentir_core::parse_schema_doc(
+        r##"{"$ref":"#/$defs/t","type":"array",
+            "items":{"type":"string","enum":["a","b"]},
+            "$defs":{"t":{"oneOf":[
+                {"type":"array","items":{"type":"string","enum":["a","b","c"]}},
+                {"type":"string"}]}}}"##,
+    )
+    .unwrap();
+    // intersection = array{items: {a,b} ∩ {a,b,c}} = array of {a,b}
+    match &doc.root {
+        agentir_core::schema::Schema::Array { elem, .. } => {
+            assert!(matches!(&**elem, agentir_core::schema::Schema::Enum(m) if m.len() == 2));
+        }
+        other => panic!("expected array, got {other:?}"),
+    }
 }
 
 #[test]

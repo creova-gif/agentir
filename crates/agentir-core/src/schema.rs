@@ -459,25 +459,39 @@ fn parse_node(
         got: json_kind(value).to_string(),
     })?;
 
-    // `$ref` — local pointers only, exclusive with constraint-bearing
-    // siblings (conjunction is unexpressible in the mask). Ignorable
-    // annotations may co-exist.
+    // `$ref` — local pointers only. Constraint-bearing siblings conjoin
+    // with the ref target (`{$ref: T, type:…, oneOf:…}` = T ∩ sibling —
+    // the github-workflow `types`/`eventObject` idiom). `conjoin` is a
+    // bounded engine: it merges provably-compatible shapes (unions
+    // distribute, open arms absorb, enums intersect, constraints merge)
+    // and rejects honestly where intersection is unexpressible.
+    // Annotations may co-exist freely.
     if let Some(r) = obj.get("$ref") {
         let ptr = r.as_str().ok_or_else(|| SchemaError::Parse {
             line: 0,
             column: 0,
             message: "$ref must be a string".into(),
         })?;
-        for key in obj.keys() {
+        let mut sib_map = serde_json::Map::new();
+        for (key, v) in obj {
             if key != "$ref" && !ref_sibling_ok(key) {
-                return Err(SchemaError::UnsupportedKeyword {
-                    keyword: format!("$ref sibling `{key}` (conjunction unsupported)"),
-                    path: child_path(path, key),
-                });
+                sib_map.insert(key.clone(), v.clone());
             }
         }
         let id = ctx.intern(ptr, path)?;
-        return Ok(Schema::Ref(id));
+        if sib_map.is_empty() {
+            return Ok(Schema::Ref(id));
+        }
+        let sib = parse_node(&Value::Object(sib_map), path, depth, ctx)?;
+        let Some(target) = ctx.defs[id as usize].1.clone() else {
+            // A ref still mid-body (self-recursive through a conjoined
+            // ref) can't be intersected eagerly — honest reject.
+            return Err(SchemaError::UnsupportedKeyword {
+                keyword: format!("cyclic $ref `{ptr}` with constraint siblings"),
+                path: path.to_string(),
+            });
+        };
+        return conjoin(&target, &sib, ctx, path);
     }
 
     if depth > MAX_DEPTH {
@@ -1293,18 +1307,20 @@ fn parse_array(
     cons: &Cons,
     ctx: &mut ParseCtx<'_>,
 ) -> Result<Schema, SchemaError> {
-    let items = obj.get("items").ok_or_else(|| SchemaError::Parse {
-        line: 0,
-        column: 0,
-        message: format!("array schema at {path} missing `items`"),
-    })?;
-    if items.is_array() {
-        return Err(SchemaError::UnsupportedKeyword {
-            keyword: "items (tuple form)".into(),
-            path: child_path(path, "items"),
-        });
-    }
-    let elem = parse_node(items, &child_path(path, "items"), depth + 1, ctx)?;
+    // Absent `items` = unconstrained elements (spec semantics —
+    // `{"type":"array","minItems":1}` is "non-empty array of anything").
+    let elem = match obj.get("items") {
+        None => Schema::Any,
+        Some(items) => {
+            if items.is_array() {
+                return Err(SchemaError::UnsupportedKeyword {
+                    keyword: "items (tuple form)".into(),
+                    path: child_path(path, "items"),
+                });
+            }
+            parse_node(items, &child_path(path, "items"), depth + 1, ctx)?
+        }
+    };
     // `uniqueItems` on composite elements needs deep-equality tracking —
     // the FSM only sees lexemes; scalar elements admit a repr-key set.
     if cons.unique
@@ -1329,4 +1345,366 @@ fn parse_array(
         max_items: cons.max_items,
         unique: cons.unique,
     })
+}
+
+// ─── Conjunction engine (`{$ref, siblings}` merging) ─────────────────
+
+/// Fuel for ref-resolution hops inside `conjoin`/`member_satisfies` —
+/// each hop costs one; chains deeper than this reject.
+const CONJOIN_FUEL: u8 = 16;
+
+/// Arms product cap for union∩union distribution.
+const CONJOIN_ARMS_CAP: usize = 64;
+
+fn conjunction_err(path: &str, why: &str) -> SchemaError {
+    SchemaError::UnsupportedKeyword {
+        keyword: format!("$ref sibling conjunction unsatisfiable ({why})"),
+        path: path.to_string(),
+    }
+}
+
+/// `A ∩ B` where the intersection is expressible in the dialect.
+/// Mergeable: `Any` absorbs, `Ref` resolves through the defs arena,
+/// unions distribute (unsatisfiable arms drop), enums intersect/filter,
+/// same-kind leaves merge constraints. Everything else rejects.
+fn conjoin(a: &Schema, b: &Schema, ctx: &ParseCtx<'_>, path: &str) -> Result<Schema, SchemaError> {
+    conjoin_inner(a, b, ctx, path, CONJOIN_FUEL)
+}
+
+fn resolve_def<'a>(ctx: &'a ParseCtx<'_>, id: u32, path: &str) -> Result<&'a Schema, SchemaError> {
+    ctx.defs
+        .get(id as usize)
+        .and_then(|d| d.1.as_ref())
+        .ok_or_else(|| conjunction_err(path, "cyclic $ref in conjunction"))
+}
+
+fn conjoin_inner(
+    a: &Schema,
+    b: &Schema,
+    ctx: &ParseCtx<'_>,
+    path: &str,
+    fuel: u8,
+) -> Result<Schema, SchemaError> {
+    if fuel == 0 {
+        return Err(conjunction_err(path, "ref-resolution depth"));
+    }
+    match (a, b) {
+        (Schema::Any, _) => Ok(b.clone()),
+        (_, Schema::Any) => Ok(a.clone()),
+        (Schema::Ref(id), _) => conjoin_inner(resolve_def(ctx, *id, path)?, b, ctx, path, fuel - 1),
+        (_, Schema::Ref(id)) => conjoin_inner(a, resolve_def(ctx, *id, path)?, ctx, path, fuel - 1),
+        (Schema::Union(arms), Schema::Union(other)) => {
+            if arms.len().saturating_mul(other.len()) > CONJOIN_ARMS_CAP {
+                return Err(conjunction_err(path, "union product too large"));
+            }
+            let mut out = Vec::with_capacity(arms.len());
+            for arm in arms.iter() {
+                for arm2 in other.iter() {
+                    if let Ok(c) = conjoin_inner(arm, arm2, ctx, path, fuel - 1) {
+                        if !out.contains(&c) {
+                            out.push(c);
+                        }
+                    }
+                }
+            }
+            if out.is_empty() {
+                Err(conjunction_err(path, "empty intersection"))
+            } else if out.len() == 1 {
+                match out.pop() {
+                    Some(c) => Ok(c),
+                    None => Err(conjunction_err(path, "empty intersection")),
+                }
+            } else {
+                Ok(Schema::Union(out))
+            }
+        }
+        (Schema::Union(arms), _) => {
+            let mut out = Vec::with_capacity(arms.len());
+            for arm in arms.iter() {
+                if let Ok(c) = conjoin_inner(arm, b, ctx, path, fuel - 1) {
+                    if !out.contains(&c) {
+                        out.push(c);
+                    }
+                }
+            }
+            if out.is_empty() {
+                Err(conjunction_err(path, "empty intersection"))
+            } else if out.len() == 1 {
+                match out.pop() {
+                    Some(c) => Ok(c),
+                    None => Err(conjunction_err(path, "empty intersection")),
+                }
+            } else {
+                Ok(Schema::Union(out))
+            }
+        }
+        (_, Schema::Union(arms)) => {
+            let mut out = Vec::with_capacity(arms.len());
+            for arm in arms.iter() {
+                if let Ok(c) = conjoin_inner(a, arm, ctx, path, fuel - 1) {
+                    if !out.contains(&c) {
+                        out.push(c);
+                    }
+                }
+            }
+            if out.is_empty() {
+                Err(conjunction_err(path, "empty intersection"))
+            } else if out.len() == 1 {
+                match out.pop() {
+                    Some(c) => Ok(c),
+                    None => Err(conjunction_err(path, "empty intersection")),
+                }
+            } else {
+                Ok(Schema::Union(out))
+            }
+        }
+        (Schema::Enum(members), _) => filter_enum(members, b, ctx, path, fuel),
+        (_, Schema::Enum(members)) => filter_enum(members, a, ctx, path, fuel),
+        (
+            Schema::String {
+                min_len: l1,
+                max_len: h1,
+                pattern: p1,
+            },
+            Schema::String {
+                min_len: l2,
+                max_len: h2,
+                pattern: p2,
+            },
+        ) => {
+            let pattern = match (p1, p2) {
+                (None, p) | (p, None) => p.clone(),
+                (Some(x), Some(y)) if x.source() == y.source() => Some(x.clone()),
+                _ => {
+                    return Err(conjunction_err(
+                        path,
+                        "two distinct `pattern` regexes can't conjoin",
+                    ))
+                }
+            };
+            let (min_len, max_len) = (*l1.max(l2), opt_min(*h1, *h2));
+            if let Some(hi) = max_len {
+                if min_len > hi {
+                    return Err(conjunction_err(path, "contradictory length bounds"));
+                }
+            }
+            Ok(Schema::String {
+                min_len,
+                max_len,
+                pattern,
+            })
+        }
+        (Schema::Integer { bounds: b1 }, Schema::Integer { bounds: b2 })
+        | (Schema::Integer { bounds: b1 }, Schema::Number { bounds: b2 })
+        | (Schema::Number { bounds: b2 }, Schema::Integer { bounds: b1 }) => {
+            // integer ⊆ number — the integer arm carries the merged bounds
+            Ok(Schema::Integer {
+                bounds: merge_bounds(b1, b2)
+                    .ok_or_else(|| conjunction_err(path, "contradictory numeric bounds"))?,
+            })
+        }
+        (Schema::Number { bounds: b1 }, Schema::Number { bounds: b2 }) => Ok(Schema::Number {
+            bounds: merge_bounds(b1, b2)
+                .ok_or_else(|| conjunction_err(path, "contradictory numeric bounds"))?,
+        }),
+        (Schema::Boolean, Schema::Boolean) => Ok(Schema::Boolean),
+        (Schema::Null, Schema::Null) => Ok(Schema::Null),
+        (
+            Schema::Array {
+                elem: e1,
+                min_items: m1,
+                max_items: h1,
+                unique: u1,
+            },
+            Schema::Array {
+                elem: e2,
+                min_items: m2,
+                max_items: h2,
+                unique: u2,
+            },
+        ) => {
+            let (min_items, max_items) = (*m1.max(m2), opt_min(*h1, *h2));
+            if let Some(hi) = max_items {
+                if min_items > hi {
+                    return Err(conjunction_err(path, "contradictory item bounds"));
+                }
+            }
+            Ok(Schema::Array {
+                elem: Box::new(conjoin_inner(e1, e2, ctx, path, fuel - 1)?),
+                min_items,
+                max_items,
+                unique: *u1 || *u2,
+            })
+        }
+        (Schema::Object { .. }, Schema::Object { .. }) => conjoin_objects(a, b, path),
+        _ => Err(conjunction_err(path, "kind mismatch")),
+    }
+}
+
+fn opt_min(a: Option<u32>, b: Option<u32>) -> Option<u32> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(x.min(y)),
+        (x, y) => x.or(y),
+    }
+}
+
+/// Enum members surviving `member_satisfies` against `s`.
+fn filter_enum(
+    members: &[EnumValue],
+    s: &Schema,
+    ctx: &ParseCtx<'_>,
+    path: &str,
+    fuel: u8,
+) -> Result<Schema, SchemaError> {
+    let out: Vec<EnumValue> = members
+        .iter()
+        .filter(|m| member_satisfies(m, s, ctx, fuel))
+        .cloned()
+        .collect();
+    if out.is_empty() {
+        Err(conjunction_err(path, "enum ∩ sibling is empty"))
+    } else {
+        Ok(Schema::Enum(out))
+    }
+}
+
+/// Does literal `v` satisfy schema `s`? (Scalar members only — enum
+/// members can't be objects/arrays, so composite schemas reject.)
+fn member_satisfies(v: &EnumValue, s: &Schema, ctx: &ParseCtx<'_>, fuel: u8) -> bool {
+    if fuel == 0 {
+        return false;
+    }
+    match s {
+        Schema::Any => true,
+        Schema::Ref(id) => ctx
+            .defs
+            .get(*id as usize)
+            .and_then(|d| d.1.as_ref())
+            .is_some_and(|t| member_satisfies(v, t, ctx, fuel - 1)),
+        Schema::Union(arms) => arms.iter().any(|a| member_satisfies(v, a, ctx, fuel - 1)),
+        Schema::Enum(ms) => ms.contains(v),
+        Schema::String {
+            min_len,
+            max_len,
+            pattern,
+        } => match v {
+            EnumValue::Str(t) => {
+                let n = t.chars().count() as u32;
+                n >= *min_len
+                    && max_len.is_none_or(|h| n <= h)
+                    && pattern.as_ref().is_none_or(|p| p.matches(t))
+            }
+            _ => false,
+        },
+        Schema::Integer { bounds } => match v {
+            EnumValue::Int(i) => bounds.admits(*i as f64),
+            _ => false,
+        },
+        Schema::Number { bounds } => match v {
+            EnumValue::Int(i) => bounds.admits(*i as f64),
+            EnumValue::Float(r) => bounds.admits(r.parse::<f64>().unwrap_or(f64::NAN)),
+            _ => false,
+        },
+        Schema::Boolean => matches!(v, EnumValue::Bool(_)),
+        Schema::Null => matches!(v, EnumValue::Null),
+        Schema::Object { .. } | Schema::Array { .. } => false,
+    }
+}
+
+/// Tighter-of-two for one-sided numeric bounds: `None` loses; on equal
+/// values the exclusive side is tighter.
+fn tighter(a: Option<(f64, bool)>, b: Option<(f64, bool)>, is_min: bool) -> Option<(f64, bool)> {
+    match (a, b) {
+        (Some(x), Some(y)) => {
+            let a_tighter = if is_min { x.0 > y.0 } else { x.0 < y.0 };
+            Some(if x.0 == y.0 {
+                (x.0, x.1 || y.1)
+            } else if a_tighter {
+                x
+            } else {
+                y
+            })
+        }
+        (x, y) => x.or(y),
+    }
+}
+
+/// Merge two `NumBounds` — `None` when contradictory or when both
+/// moduli are incompatible.
+fn merge_bounds(a: &NumBounds, b: &NumBounds) -> Option<NumBounds> {
+    let (min, min_excl) = tighter(
+        a.min.map(|v| (v, a.min_excl)),
+        b.min.map(|v| (v, b.min_excl)),
+        true,
+    )
+    .map_or((None, false), |(v, e)| (Some(v), e));
+    let (max, max_excl) = tighter(
+        a.max.map(|v| (v, a.max_excl)),
+        b.max.map(|v| (v, b.max_excl)),
+        false,
+    )
+    .map_or((None, false), |(v, e)| (Some(v), e));
+    let multiple_of = match (a.multiple_of, b.multiple_of) {
+        (None, m) | (m, None) => m,
+        (Some(x), Some(y)) => {
+            if x == y || (y != 0.0 && (x % y) == 0.0) {
+                Some(x)
+            } else if x != 0.0 && (y % x) == 0.0 {
+                Some(y)
+            } else {
+                return None;
+            }
+        }
+    };
+    // min must not exceed max (strict when either side is exclusive)
+    if let (Some(lo), Some(hi)) = (min, max) {
+        if lo > hi || (lo == hi && (min_excl || max_excl)) {
+            return None;
+        }
+    }
+    Some(NumBounds {
+        min,
+        min_excl,
+        max,
+        max_excl,
+        multiple_of,
+    })
+}
+
+/// Fully-open object — `fields` empty, `additional: Any`, no patterns,
+/// no cardinality bounds. Admits every object; intersects to the other
+/// side.
+fn is_open_object(s: &Schema) -> bool {
+    matches!(
+        s,
+        Schema::Object {
+            properties,
+            required,
+            map: Some(ObjectMap {
+                patterns,
+                additional: Some(add),
+            }),
+            min_props: 0,
+            max_props: None,
+        } if properties.is_empty()
+            && required.is_empty()
+            && patterns.is_empty()
+            && matches!(**add, Schema::Any)
+    )
+}
+
+/// Restricted `Object ∩ Object`: an open side absorbs, identical sides
+/// collapse — everything deeper (shared-field subschema intersections,
+/// map/field-name conjunction) is honest-Err for now.
+fn conjoin_objects(a: &Schema, b: &Schema, path: &str) -> Result<Schema, SchemaError> {
+    if is_open_object(a) {
+        Ok(b.clone())
+    } else if is_open_object(b) || a == b {
+        Ok(a.clone())
+    } else {
+        Err(conjunction_err(
+            path,
+            "two constrained objects can't intersect yet",
+        ))
+    }
 }

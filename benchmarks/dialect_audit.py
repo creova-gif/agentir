@@ -56,6 +56,14 @@ REF_SIBLING_OK = {
     "readOnly", "writeOnly", "markdownDescription",
     "markdownEnumDescriptions", "doNotSuggest", "allowComments"}
 
+# Validation-bearing $ref siblings now conjoin: ref ∩ sibling via the
+# bounded `conjoin` engine (union distribution, same-kind constraint
+# merge, enum intersection, open-object absorb). Any schema keyword may
+# appear as a sibling — conjoinability is decided by the target's shape,
+# which this static model approximates as OK. Over-estimate is bounded
+# by the CLI spot-checks in DIALECT_AUDIT.md.
+REF_SIBLING_CONJOIN = SCHEMA_KEYS - {"$defs", "definitions", "$ref"}
+
 
 def resolve_pointer(doc, ptr):
     """RFC 6901 local pointer resolution; None when unresolvable."""
@@ -86,9 +94,11 @@ def first_blocker(node: dict, depth: int, doc) -> str | None:
             return "ref:nonstring"
         if not ptr.startswith("#"):
             return "ref:external"
-        # only annotation/def-container siblings may co-exist
+        # annotations co-exist; validation-bearing siblings conjoin —
+        # only unknown keywords still block
         bad = next((k for k in node
-                    if k != "$ref" and k not in REF_SIBLING_OK
+                    if k != "$ref"
+                    and k not in REF_SIBLING_OK | REF_SIBLING_CONJOIN
                     and not k.startswith("x-")), None)
         if bad is not None:
             return f"ref:sibling:{bad}"
