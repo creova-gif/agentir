@@ -44,7 +44,7 @@
 //! Explicitly unsupported: allOf/not/if-then-else, tuple items,
 //! external $ref, validation-bearing $ref siblings.
 //!
-//! Bounds: nesting depth <= 8; these caps are the DoS surface controls
+//! Bounds: nesting depth <= 16; these caps are the DoS surface controls
 //! (compile-budget enforcement lands with the FSM lowerer).
 
 use std::collections::HashMap;
@@ -54,7 +54,7 @@ use serde_json::Value;
 
 use crate::error::SchemaError;
 
-pub const MAX_DEPTH: usize = 8;
+pub const MAX_DEPTH: usize = 16;
 
 /// Keywords recognized by the v0 dialect — constraint-bearing terms plus
 /// ignorable annotations (non-validating metadata real schemas carry:
@@ -548,25 +548,36 @@ fn parse_node(
             });
         }
         let schema = Schema::Enum(members);
-        if let Some(ty) = obj.get("type").and_then(Value::as_str) {
-            let Schema::Enum(members) = &schema else {
-                unreachable!()
+        // `type` (string or kind array) may co-declare when redundant —
+        // every member's JSON kind must match a declared kind.
+        if let Some(t) = obj.get("type") {
+            let declared: Vec<&str> = match t {
+                Value::String(s) => vec![s.as_str()],
+                Value::Array(kinds) => kinds.iter().filter_map(Value::as_str).collect(),
+                _ => Vec::new(),
             };
-            let ok = members.iter().all(|m| {
-                matches!(
-                    (ty, m),
-                    ("string", EnumValue::Str(_))
-                        | ("integer", EnumValue::Int(_))
-                        | ("number", EnumValue::Int(_) | EnumValue::Float(_))
-                        | ("boolean", EnumValue::Bool(_))
-                        | ("null", EnumValue::Null)
-                )
-            });
-            if !ok {
-                return Err(SchemaError::InvalidEnum {
-                    path: path.to_string(),
-                    reason: format!("enum members do not match declared type {ty}"),
+            if !declared.is_empty() {
+                let Schema::Enum(members) = &schema else {
+                    unreachable!()
+                };
+                let ok = members.iter().all(|m| {
+                    declared.iter().any(|d| {
+                        matches!(
+                            (*d, m),
+                            ("string", EnumValue::Str(_))
+                                | ("integer", EnumValue::Int(_))
+                                | ("number", EnumValue::Int(_) | EnumValue::Float(_))
+                                | ("boolean", EnumValue::Bool(_))
+                                | ("null", EnumValue::Null)
+                        )
+                    })
                 });
+                if !ok {
+                    return Err(SchemaError::InvalidEnum {
+                        path: path.to_string(),
+                        reason: format!("enum members do not match declared type {t}"),
+                    });
+                }
             }
         }
         return Ok(schema);
@@ -615,77 +626,55 @@ fn parse_node(
         }
     }
 
-    // `type` may be an array of kind names — `{"type":["string","integer"]}`
-    // lowers to a union of the (supported) scalar kinds. A single-element
-    // array behaves like the scalar form (may combine with properties/items).
-    let ty =
-        match obj.get("type") {
-            Some(Value::Array(kinds)) => {
-                let mut names = Vec::with_capacity(kinds.len());
-                for (i, k) in kinds.iter().enumerate() {
-                    names.push(k.as_str().ok_or_else(|| SchemaError::Parse {
-                        line: 0,
-                        column: 0,
-                        message: format!("type[{i}] must be a kind-name string"),
-                    })?);
-                }
-                if names.len() == 1 {
-                    names[0]
-                } else {
-                    if obj.contains_key("properties")
-                        || obj.contains_key("items")
-                        || obj.contains_key("enum")
-                    {
-                        return Err(SchemaError::UnsupportedKeyword {
-                            keyword: "type-array combined with properties/items/enum".into(),
-                            path: child_path(path, "type"),
-                        });
-                    }
-                    if cons.array() || cons.object() {
-                        return Err(cons.misplaced(path));
-                    }
-                    let mut subs = Vec::with_capacity(names.len());
-                    let mut str_applied = false;
-                    let mut num_applied = false;
-                    for name in names {
-                        let mut sub = scalar_kind(name, path)?;
-                        match &mut sub {
-                            Schema::String {
-                                min_len,
-                                max_len,
-                                pattern,
-                            } if cons.string() => {
-                                *min_len = cons.min_len.unwrap_or(0);
-                                *max_len = cons.max_len;
-                                *pattern = cons.pattern.clone();
-                                str_applied = true;
-                            }
-                            Schema::Integer { bounds } | Schema::Number { bounds }
-                                if cons.bounds.any() =>
-                            {
-                                *bounds = cons.bounds;
-                                num_applied = true;
-                            }
-                            _ => {}
-                        }
-                        subs.push(sub);
-                    }
-                    if (cons.string() && !str_applied) || (cons.bounds.any() && !num_applied) {
-                        return Err(cons.misplaced(path));
-                    }
-                    return Ok(Schema::Union(subs));
-                }
+    // `type` may be a single kind, an array of kinds, or absent. Absent
+    // `type` means "the node's keywords constrain whichever kind they
+    // apply to" — `{"pattern": p}` admits any value, constraining only
+    // strings — which lowers to a union over all kinds. A node with no
+    // interpretable keywords at all is the `true` schema.
+    let (names, implicit): (Vec<&str>, bool) = match obj.get("type") {
+        Some(Value::Array(kinds)) => {
+            let mut names = Vec::with_capacity(kinds.len());
+            for (i, k) in kinds.iter().enumerate() {
+                names.push(k.as_str().ok_or_else(|| SchemaError::Parse {
+                    line: 0,
+                    column: 0,
+                    message: format!("type[{i}] must be a kind-name string"),
+                })?);
             }
-            _ => obj.get("type").and_then(Value::as_str).ok_or_else(|| {
-                SchemaError::UnsupportedType {
-                    ty: format!(
-                        "missing (keys: {})",
-                        obj.keys().cloned().collect::<Vec<_>>().join(",")
-                    ),
-                    path: path.to_string(),
-                }
-            })?,
-        };
+            if names.is_empty() {
+                return Err(SchemaError::Parse {
+                    line: 0,
+                    column: 0,
+                    message: "type must name at least one kind".into(),
+                });
+            }
+            (names, false)
+        }
+        Some(Value::String(s)) => (vec![s.as_str()], false),
+        None => {
+            let has_interpreted = obj.keys().any(|k| INTERPRETED_KEYS.contains(&k.as_str()));
+            if !has_interpreted {
+                return Ok(Schema::Any);
+            }
+            (ALL_KINDS.to_vec(), true)
+        }
+        Some(_) => {
+            return Err(SchemaError::UnsupportedType {
+                ty: "non-string type value".into(),
+                path: child_path(path, "type"),
+            })
+        }
+    };
+
+    // A single explicit kind takes the single-type dispatch below;
+    // multi-kind `type` arrays and typeless nodes route every keyword to
+    // whichever kind arm it constrains — `{"type":["object","string"],
+    // properties:…}` is `Object{…} | String`, `{"pattern":…}` typeless is
+    // `String{pattern} | <six unconstrained kinds>`.
+    if names.len() > 1 || implicit {
+        return routed_union(obj, path, depth, &cons, ctx, &names);
+    }
+    let ty = names[0];
 
     match ty {
         "object" => {
@@ -701,7 +690,7 @@ fn parse_node(
             parse_array(obj, path, depth, &cons, ctx)
         }
         "string" => {
-            if cons.array() || cons.object() || cons.bounds.any() {
+            if cons.array() || cons.object() || cons.bounds.any() || shape_keys(obj) {
                 return Err(cons.misplaced(path));
             }
             Ok(Schema::String {
@@ -711,7 +700,7 @@ fn parse_node(
             })
         }
         "integer" => {
-            if cons.string() || cons.array() || cons.object() {
+            if cons.string() || cons.array() || cons.object() || shape_keys(obj) {
                 return Err(cons.misplaced(path));
             }
             Ok(Schema::Integer {
@@ -719,7 +708,7 @@ fn parse_node(
             })
         }
         "number" => {
-            if cons.string() || cons.array() || cons.object() {
+            if cons.string() || cons.array() || cons.object() || shape_keys(obj) {
                 return Err(cons.misplaced(path));
             }
             Ok(Schema::Number {
@@ -727,7 +716,7 @@ fn parse_node(
             })
         }
         "boolean" | "null" => {
-            if cons.any() {
+            if cons.any() || shape_keys(obj) {
                 return Err(cons.misplaced(path));
             }
             Ok(if ty == "boolean" {
@@ -741,6 +730,159 @@ fn parse_node(
             path: path.to_string(),
         }),
     }
+}
+
+/// Every supported kind — the implicit kind set for a typeless node
+/// carrying interpretable keywords.
+const ALL_KINDS: &[&str] = &[
+    "object", "array", "string", "integer", "number", "boolean", "null",
+];
+
+/// Keywords that carry a mask-relevant constraint (vs. pure annotations).
+/// A typeless node with none of these is `Any`.
+const INTERPRETED_KEYS: &[&str] = &[
+    "type",
+    "enum",
+    "oneOf",
+    "anyOf",
+    "properties",
+    "required",
+    "items",
+    "additionalProperties",
+    "patternProperties",
+    "minItems",
+    "maxItems",
+    "uniqueItems",
+    "minLength",
+    "maxLength",
+    "pattern",
+    "minProperties",
+    "maxProperties",
+    "minimum",
+    "maximum",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "multipleOf",
+    "$ref",
+];
+
+/// Container shape keywords — `properties`/`required`/… — present on a
+/// scalar `type` is a schema-author bug the strict dialect rejects rather
+/// than silently drops.
+fn shape_keys(obj: &serde_json::Map<String, Value>) -> bool {
+    obj.keys().any(|k| {
+        matches!(
+            k.as_str(),
+            "properties" | "required" | "items" | "additionalProperties" | "patternProperties"
+        )
+    })
+}
+
+/// Unconstrained object arm — any object (`map.additional = Any`). Used
+/// for union members that declare `object`/`array` without shape keywords
+/// (unconstrained members admit the whole kind, unlike the dialect's
+/// closed default for an explicitly declared `{type:object}`).
+fn open_object() -> Schema {
+    Schema::Object {
+        properties: Vec::new(),
+        required: Vec::new(),
+        map: Some(ObjectMap {
+            patterns: Vec::new(),
+            additional: Some(Box::new(Schema::Any)),
+        }),
+        min_props: 0,
+        max_props: None,
+    }
+}
+
+fn open_array() -> Schema {
+    Schema::Array {
+        elem: Box::new(Schema::Any),
+        min_items: 0,
+        max_items: None,
+        unique: false,
+    }
+}
+
+/// Multi-kind `type` array or typeless node: every interpreted keyword
+/// routes to whichever kind arm it constrains; unconstrained kinds admit
+/// the whole kind. A keyword finding no compatible arm rejects — nothing
+/// is silently dropped.
+fn routed_union(
+    obj: &serde_json::Map<String, Value>,
+    path: &str,
+    depth: usize,
+    cons: &Cons,
+    ctx: &mut ParseCtx<'_>,
+    names: &[&str],
+) -> Result<Schema, SchemaError> {
+    if obj.contains_key("enum") {
+        return Err(SchemaError::UnsupportedKeyword {
+            keyword: "type-array combined with enum".into(),
+            path: child_path(path, "type"),
+        });
+    }
+    let obj_keys = obj.keys().any(|k| {
+        matches!(
+            k.as_str(),
+            "properties" | "required" | "additionalProperties" | "patternProperties"
+        )
+    });
+    let arr_keys = obj.contains_key("items");
+    let mut subs = Vec::with_capacity(names.len());
+    let (mut str_ok, mut num_ok, mut obj_ok, mut arr_ok) = (false, false, false, false);
+    for name in names {
+        let sub = match *name {
+            "object" => {
+                obj_ok = true;
+                if obj_keys || cons.object() {
+                    parse_object(obj, path, depth, cons, ctx)?
+                } else {
+                    open_object()
+                }
+            }
+            "array" => {
+                arr_ok = true;
+                if arr_keys || cons.array() {
+                    parse_array(obj, path, depth, cons, ctx)?
+                } else {
+                    open_array()
+                }
+            }
+            scalar => {
+                let mut sub = scalar_kind(scalar, path)?;
+                match &mut sub {
+                    Schema::String {
+                        min_len,
+                        max_len,
+                        pattern,
+                    } if cons.string() => {
+                        *min_len = cons.min_len.unwrap_or(0);
+                        *max_len = cons.max_len;
+                        *pattern = cons.pattern.clone();
+                        str_ok = true;
+                    }
+                    Schema::Integer { bounds } | Schema::Number { bounds } if cons.bounds.any() => {
+                        *bounds = cons.bounds;
+                        num_ok = true;
+                    }
+                    _ => {}
+                }
+                sub
+            }
+        };
+        subs.push(sub);
+    }
+    if (cons.string() && !str_ok)
+        || (cons.bounds.any() && !num_ok)
+        || (cons.array() && !arr_ok)
+        || (cons.object() && !obj_ok)
+        || (obj_keys && !obj_ok)
+        || (arr_keys && !arr_ok)
+    {
+        return Err(cons.misplaced(path));
+    }
+    Ok(Schema::Union(subs))
 }
 
 /// Scalar kind name inside a `type` array — `{"type":["string","integer"]}`.

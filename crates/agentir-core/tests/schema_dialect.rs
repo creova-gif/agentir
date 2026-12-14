@@ -49,13 +49,13 @@ fn nested_object_within_depth_bound() {
 #[test]
 fn depth_exceeded_is_explicit_error() {
     let mut src = r#"{"type":"string"}"#.to_string();
-    for _ in 0..9 {
+    for _ in 0..17 {
         src = format!(r#"{{"type":"object","properties":{{"n":{src}}}}}"#);
     }
     match err(&src) {
         SchemaError::DepthExceeded { depth, max, .. } => {
-            assert_eq!(max, 8);
-            assert!(depth > 8);
+            assert_eq!(max, 16);
+            assert!(depth > 16);
         }
         other => panic!("expected DepthExceeded, got {other}"),
     }
@@ -671,4 +671,94 @@ fn pattern_applies_in_type_arrays() {
         }
         other => panic!("expected union, got {other:?}"),
     }
+}
+
+#[test]
+fn typeless_pattern_routes_to_string_arm() {
+    // `{"pattern": p}` typeless = "if a string, matches p; other kinds
+    // unconstrained" — a 7-arm union with only the string arm carrying
+    // the constraint.
+    let node = compile_ok(r##"{"pattern":"^[Ee][Ss][567]$"}"##);
+    let Node::Union(alts) = node else {
+        panic!("expected union, got {node:?}")
+    };
+    assert_eq!(alts.len(), 7);
+    let mut seen_string = false;
+    for a in &*alts {
+        match a {
+            Node::String { pattern, .. } => {
+                assert!(pattern.is_some());
+                seen_string = true;
+            }
+            Node::Object { map, .. } => assert!(map.as_ref().unwrap().additional.is_some()),
+            Node::Array { elem, .. } => assert!(matches!(**elem, Node::Any)),
+            _ => {}
+        }
+    }
+    assert!(seen_string);
+}
+
+#[test]
+fn typeless_only_annotations_is_any() {
+    let node = compile_ok(r#"{"description":"anything","title":"t"}"#);
+    assert!(matches!(node, Node::Any));
+}
+
+#[test]
+fn type_array_routes_shape_to_container_arms() {
+    // package.json idiom: {"type":["object","string"], required, properties}
+    // = Object{name-required} | String.
+    let node = compile_ok(
+        r#"{"type":["object","string"],"required":["name"],
+            "properties":{"name":{"type":"string"}}}"#,
+    );
+    let Node::Union(alts) = node else {
+        panic!("expected union, got {node:?}")
+    };
+    assert_eq!(alts.len(), 2);
+    assert!(alts.iter().any(|a| matches!(
+        a,
+        Node::Object { fields, .. }
+            if fields.iter().any(|f| f.name == "name" && f.required)
+    )));
+    assert!(alts.iter().any(|a| matches!(a, Node::String { .. })));
+}
+
+#[test]
+fn type_array_container_keywords_without_arm_reject() {
+    // `properties` with no object arm — nothing may drop silently.
+    match err(r#"{"type":["string","integer"],"properties":{"a":{"type":"string"}}}"#) {
+        SchemaError::UnsupportedKeyword { .. } => {}
+        other => panic!("expected misplaced constraint error, got {other}"),
+    }
+    match err(r#"{"type":["string"],"items":{"type":"string"}}"#) {
+        SchemaError::UnsupportedKeyword { .. } | SchemaError::UnsupportedType { .. } => {}
+        other => panic!("expected reject, got {other}"),
+    }
+    match err(r#"{"type":"string","properties":{"a":{"type":"string"}}}"#) {
+        SchemaError::UnsupportedKeyword { .. } => {}
+        other => panic!("expected misplaced shape keywords on scalar, got {other}"),
+    }
+}
+
+#[test]
+fn typeless_numeric_bounds_apply_to_both_num_arms() {
+    let node = compile_ok(r#"{"minimum":5}"#);
+    let Node::Union(alts) = node else {
+        panic!("expected union, got {node:?}")
+    };
+    let bounded = alts
+        .iter()
+        .filter(|a| matches!(a, Node::Integer { .. } | Node::Number { .. }))
+        .count();
+    assert_eq!(bounded, 2);
+}
+
+#[test]
+fn enum_compat_check_covers_type_arrays() {
+    match err(r#"{"enum":["a",1],"type":["string"]}"#) {
+        SchemaError::InvalidEnum { .. } => {}
+        other => panic!("expected InvalidEnum, got {other}"),
+    }
+    compile_ok(r#"{"enum":["a","b"],"type":["string","null"]}"#);
 }

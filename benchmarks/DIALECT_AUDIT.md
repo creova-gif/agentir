@@ -5,11 +5,11 @@ Every node in three real schemas classified against the v0 whitelist
 (committed; re-runnable). Schemas fetched from schemastore.org — provenance
 URLs below; not committed (upstream licensing).
 
-| schema | nodes | v0 | +relax | +unions | +literals | +constraints | +`$ref` | +`pattern` | +maps (2026-12-13) | top remaining blockers |
+| schema | nodes | v0 | +relax | +unions | +literals | +constraints | +`$ref` | +`pattern` | +maps | +routing (2026-12-13) | top remaining blockers |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 332 | 44.5% | 48.2% | 54.5% | 58.4% | 59.6% | 84.3% | 85.5% | **91.9%** | `ref:external` 9, `type:[multi]+shape` 5, `cons:misplaced`, `unknown` |
-| `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 483 | 19.5% | 35.2% | 44.7% | 56.1% | 60.5% | 82.2% | 83.2% | **85.9%** | `ref:sibling` 41, `not` 9, `unknown`, `required:non-array` |
-| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 587 | 11.9% | 13.8% | 42.9% | 90.5% | 93.0% | 95.2% | 95.9% | **96.4%** | `cons:misplaced` 17 (pattern w/o `type`), `uniqueItems:composite` |
+| `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 332 | 44.5% | 48.2% | 54.5% | 58.4% | 59.6% | 84.3% | 85.5% | 91.9% | **94.9%** | `ref:external` 9, `unknown` ~8 |
+| `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 483 | 19.5% | 35.2% | 44.7% | 56.1% | 60.5% | 82.2% | 83.2% | 85.9% | **86.7%** | `ref:sibling` 41, `not` 9, `type:nonstandard` 4, `allOf` 3 |
+| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 587 | 11.9% | 13.8% | 42.9% | 90.5% | 93.0% | 95.2% | 95.9% | 96.4% | **99.3%** | `uniqueItems:composite`, `items:tuple`, `ref:sibling`, `unknown` |
 
 The "v0 + relax" column measures the parser relaxations shipped the same
 day as this audit: ignorable-annotation whitelist (`default`, `$comment`,
@@ -161,7 +161,22 @@ Cross-schema node counts (first-blocker attribution):
    `additionalProperties` stays *closed* even alongside
    `patternProperties` (stock JSON Schema: omitted AP = open) —
    preserves the dialect's uniform "unlisted = unpermitted" invariant.
-8. **`$ref` siblings (conjunction)** — `{"$ref":…, "oneOf":…}`/`"type"`
+8. ~~**Constraint/shape routing (typeless + `type` arrays)**~~
+   **SHIPPED 2026-12-13** — `{"pattern":…}` with no `type` (17 tsconfig
+   nodes) and `{"type":["object","string"], properties:…}` (5 pkg
+   nodes) now lower to unions where each interpreted keyword routes to
+   its compatible kind arm: typeless nodes become an implicit 7-kind
+   union (`{"pattern":p}` = `String{pattern} | 6 unconstrained kinds`),
+   shape keywords (`properties`/`required`/`items`/maps) attach to the
+   `object`/`array` arm. Unconstrained arms admit the whole kind (open
+   object/array — different from the closed default on an explicitly
+   declared `{type:object}`). Keywords finding no arm reject as
+   misplaced; scalar `type` + shape keywords now reject instead of
+   silently dropping (test-caught gap). Bonus fixes in the same pass:
+   `enum` + `type:[kinds]` member-kind compat check; `MAX_DEPTH` 8→16
+   (3 real ghwf nodes nest deeper legitimately; the compile budget is
+   the actual DoS cap); `object`/`array` arms allowed in `type` arrays.
+9. **`$ref` siblings (conjunction)** — `{"$ref":…, "oneOf":…}`/`"type"`
    compose the ref with a constraint; needs intersection semantics the
    mask can't express (~41 nodes, all in github-workflow). Adjacent:
    `ref:external` (multi-document resolution, ~9 nodes).
@@ -170,7 +185,7 @@ Cross-schema node counts (first-blocker attribution):
 
 - moat-G's "128k+ real-schema tables" reframes honestly: table compile
   at 151k vocab is already proven; dialect coverage was the ceiling and
-  is now 86–96% across the three fixtures. The remaining frontier is
+  is now 87–99% across the three fixtures. The remaining frontier is
   conjunction forms (`$ref` siblings ~41, `not`/`allOf` ~12), multi-
   document `ref:external` (~9), and composite `uniqueItems`/`items`
   tuples (each <5 nodes).

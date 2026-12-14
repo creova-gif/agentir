@@ -5,7 +5,7 @@ Walks every schema node in a document and classifies it:
   - `ok`: compilable by the v0 dialect (schema.rs whitelist)
   - blocked by the first unsupported construct encountered
 
-Produces the coverage table that defines the v1 dialect priority list —
+Produces the coverage table that defines the dialect priority list —
 real frequencies, not guesses.
 
 v0 whitelist (crates/agentir-core/src/schema.rs):
@@ -74,8 +74,8 @@ def resolve_pointer(doc, ptr):
 
 def first_blocker(node: dict, depth: int, doc) -> str | None:
     """First v0 violation on this node, or None."""
-    if depth > 8:
-        return "depth>8"
+    if depth > 16:
+        return "depth>16"
     extra = set(node) - SCHEMA_KEYS
     extra -= {k for k in extra if k.startswith("x-")}
     if extra:
@@ -125,7 +125,11 @@ def first_blocker(node: dict, depth: int, doc) -> str | None:
             fam.add("numeric")
         if unions:
             return "cons+union"
-        kinds = ty if isinstance(ty, list) else ([ty] if isinstance(ty, str) else [])
+        # typeless nodes lower to an implicit all-kind union — every
+        # family routes to its compatible arm, so cons never misplaces
+        kinds = (ty if isinstance(ty, list)
+                 else ([ty] if isinstance(ty, str)
+                       else sorted(SUPPORTED_TYPES)))
         ok = (
             ("string" not in fam or "string" in kinds or "enum" in node)
             and ("array" not in fam or "array" in kinds)
@@ -144,18 +148,32 @@ def first_blocker(node: dict, depth: int, doc) -> str | None:
                 if it in ("object", "array") or isinstance(it, list) and (
                     set(it) & {"object", "array"}):
                     return "uniqueItems:composite"
+    obj_shape = {"properties", "required", "additionalProperties",
+                 "patternProperties"} & set(node)
+    arr_shape = {"items"} & set(node)
     if isinstance(ty, list):
-        # `type` arrays lower to scalar-kind unions (string/integer only)
         if len(ty) == 1:
             ty = ty[0]
-        elif ({"enum", "properties", "items"} & set(node)):
-            return "type:[multi]+shape"
         elif not all(isinstance(k, str) for k in ty):
             return "type:nonstandard"
         else:
-            bad = next((k for k in ty if k not in SUPPORTED_TYPES - {"object", "array"}), None)
+            bad = next((k for k in ty if k not in SUPPORTED_TYPES), None)
             if bad is not None:
                 return f"type:{bad}"
+            # shape keywords route to their container arm; a keyword
+            # with no compatible arm is a schema-author bug
+            if "enum" in node:
+                return "type:[multi]+enum"
+            if obj_shape and "object" not in ty:
+                return "shape:misplaced"
+            if arr_shape and "array" not in ty:
+                return "shape:misplaced"
+            return None
+    # scalar single-kind node carrying container shape keywords —
+    # strict reject (author confusion), nothing drops silently
+    if ty is not None and (obj_shape or arr_shape):
+        if (obj_shape and ty != "object") or (arr_shape and ty != "array"):
+            return "shape:misplaced"
     if ty is not None and not isinstance(ty, str):
         return "type:nonstandard"
     if ty is not None and ty not in SUPPORTED_TYPES:
