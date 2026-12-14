@@ -70,6 +70,7 @@ pub const ALLOWED_KEYWORDS: &[&str] = &[
     "properties",
     "required",
     "items",
+    "additionalItems",
     "additionalProperties",
     "patternProperties",
     "minItems",
@@ -105,6 +106,7 @@ pub const ALLOWED_KEYWORDS: &[&str] = &[
     "tsType",
     "explainer",
     "reference",
+    "reference metadata",
     "refUrl",
     "allowTrailingCommas",
     "deprecationMessage",
@@ -172,6 +174,18 @@ pub enum Schema {
     /// `maxItems`/`uniqueItems` (`unique` is scalar-elements only).
     Array {
         elem: Box<Schema>,
+        min_items: u32,
+        max_items: Option<u32>,
+        unique: bool,
+    },
+    /// `{"type": "array", "items": [<schemas>]}` — positional tuple
+    /// elements. `rest` (`additionalItems`) admits elements past
+    /// `elems.len()`; absent = closed tuple (index ≥ len rejects —
+    /// the dialect's unlisted=unpermitted convention, stricter than
+    /// the spec where absent `additionalItems` is unconstrained).
+    Tuple {
+        elems: Vec<Schema>,
+        rest: Option<Box<Schema>>,
         min_items: u32,
         max_items: Option<u32>,
         unique: bool,
@@ -444,6 +458,15 @@ fn reject_nots(s: &Schema, path: &str) -> Result<(), SchemaError> {
             Ok(())
         }
         Schema::Array { elem, .. } => reject_nots(elem, &format!("{path}.items")),
+        Schema::Tuple { elems, rest, .. } => {
+            for (i, e) in elems.iter().enumerate() {
+                reject_nots(e, &format!("{path}.items[{i}]"))?;
+            }
+            if let Some(r) = rest {
+                reject_nots(r, &format!("{path}.additionalItems"))?;
+            }
+            Ok(())
+        }
         Schema::Union(arms) => {
             for (i, a) in arms.iter().enumerate() {
                 reject_nots(a, &format!("{path}[{i}]"))?;
@@ -998,7 +1021,7 @@ where
                 return Err(cons.misplaced(path));
             }
             // bare `{type:array}` = "array of anything" (spec-exact)
-            if obj.contains_key("items") {
+            if obj.contains_key("items") || obj.contains_key("additionalItems") {
                 parse_array(obj, path, depth, &cons, ctx)
             } else {
                 // `uniqueItems` on Any-elements can't dedupe composites
@@ -1080,6 +1103,7 @@ const INTERPRETED_KEYS: &[&str] = &[
     "properties",
     "required",
     "items",
+    "additionalItems",
     "additionalProperties",
     "patternProperties",
     "minItems",
@@ -1105,7 +1129,12 @@ fn shape_keys(obj: &serde_json::Map<String, Value>) -> bool {
     obj.keys().any(|k| {
         matches!(
             k.as_str(),
-            "properties" | "required" | "items" | "additionalProperties" | "patternProperties"
+            "properties"
+                | "required"
+                | "items"
+                | "additionalItems"
+                | "additionalProperties"
+                | "patternProperties"
         )
     })
 }
@@ -1163,7 +1192,7 @@ where
             "properties" | "required" | "additionalProperties" | "patternProperties"
         )
     });
-    let arr_keys = obj.contains_key("items");
+    let arr_keys = obj.contains_key("items") || obj.contains_key("additionalItems");
     let mut subs = Vec::with_capacity(names.len());
     let (mut str_ok, mut num_ok, mut obj_ok, mut arr_ok) = (false, false, false, false);
     for name in names {
@@ -1636,42 +1665,87 @@ where
 {
     // Absent `items` = unconstrained elements (spec semantics —
     // `{"type":"array","minItems":1}` is "non-empty array of anything").
-    let elem = match obj.get("items") {
-        None => Schema::Any,
-        Some(items) => {
-            if items.is_array() {
+    let min_items = cons.min_items.unwrap_or(0);
+    match obj.get("items") {
+        Some(Value::Array(elems)) => {
+            // tuple form — positional element schemas; `additionalItems`
+            // admits elements past the tuple (absent = closed).
+            let mut parsed = Vec::with_capacity(elems.len());
+            for (i, e) in elems.iter().enumerate() {
+                parsed.push(parse_node(
+                    e,
+                    &format!("{path}.items[{i}]"),
+                    depth + 1,
+                    ctx,
+                )?);
+            }
+            let rest = match obj.get("additionalItems") {
+                None => None,
+                Some(ai) => Some(Box::new(parse_node(
+                    ai,
+                    &child_path(path, "additionalItems"),
+                    depth + 1,
+                    ctx,
+                )?)),
+            };
+            if cons.unique
+                && (parsed.iter().any(|e| !uniqueable(e))
+                    || rest.as_deref().is_some_and(|r| !uniqueable(r)))
+            {
                 return Err(SchemaError::UnsupportedKeyword {
-                    keyword: "items (tuple form)".into(),
-                    path: child_path(path, "items"),
+                    keyword: "uniqueItems on composite elements".into(),
+                    path: child_path(path, "uniqueItems"),
                 });
             }
-            parse_node(items, &child_path(path, "items"), depth + 1, ctx)?
+            Ok(Schema::Tuple {
+                elems: parsed,
+                rest,
+                min_items,
+                max_items: cons.max_items,
+                unique: cons.unique,
+            })
         }
-    };
-    // `uniqueItems` on composite elements needs deep-equality tracking —
-    // the FSM only sees lexemes; scalar elements admit a repr-key set.
-    if cons.unique
-        && !matches!(
-            elem,
-            Schema::String { .. }
-                | Schema::Integer { .. }
-                | Schema::Number { .. }
-                | Schema::Boolean
-                | Schema::Null
-                | Schema::Enum(_)
-        )
-    {
-        return Err(SchemaError::UnsupportedKeyword {
-            keyword: "uniqueItems on composite elements".into(),
-            path: child_path(path, "uniqueItems"),
-        });
+        _ => {
+            let elem = match obj.get("items") {
+                None => Schema::Any,
+                Some(items) => parse_node(items, &child_path(path, "items"), depth + 1, ctx)?,
+            };
+            // `additionalItems` without tuple items is meaningless —
+            // reject rather than silently ignore a validation keyword.
+            if obj.contains_key("additionalItems") {
+                return Err(SchemaError::UnsupportedKeyword {
+                    keyword: "additionalItems requires tuple-form items".into(),
+                    path: child_path(path, "additionalItems"),
+                });
+            }
+            if cons.unique && !uniqueable(&elem) {
+                return Err(SchemaError::UnsupportedKeyword {
+                    keyword: "uniqueItems on composite elements".into(),
+                    path: child_path(path, "uniqueItems"),
+                });
+            }
+            Ok(Schema::Array {
+                elem: Box::new(elem),
+                min_items,
+                max_items: cons.max_items,
+                unique: cons.unique,
+            })
+        }
     }
-    Ok(Schema::Array {
-        elem: Box::new(elem),
-        min_items: cons.min_items.unwrap_or(0),
-        max_items: cons.max_items,
-        unique: cons.unique,
-    })
+}
+
+/// `uniqueItems` requires scalar-only elements — composite dedup needs
+/// deep-equality tracking the lexeme-level FSM can't express.
+fn uniqueable(s: &Schema) -> bool {
+    matches!(
+        s,
+        Schema::String { .. }
+            | Schema::Integer { .. }
+            | Schema::Number { .. }
+            | Schema::Boolean
+            | Schema::Null
+            | Schema::Enum(_)
+    )
 }
 
 // ─── Conjunction engine (`{$ref, siblings}` merging) ─────────────────
@@ -1973,7 +2047,9 @@ fn member_satisfies<R>(v: &EnumValue, s: &Schema, ctx: &ParseCtx<'_, R>, fuel: u
         },
         Schema::Boolean => matches!(v, EnumValue::Bool(_)),
         Schema::Null => matches!(v, EnumValue::Null),
-        Schema::Object { .. } | Schema::Array { .. } | Schema::Not(_) => false,
+        Schema::Object { .. } | Schema::Array { .. } | Schema::Tuple { .. } | Schema::Not(_) => {
+            false
+        }
     }
 }
 

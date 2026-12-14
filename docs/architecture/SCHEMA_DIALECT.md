@@ -15,7 +15,7 @@ generation count.
 | `type` | JSON produced | Supported constraints |
 |--------|---------------|------------------------|
 | `object` | `{...}` | `properties`, `required`, `minProperties`, `maxProperties`, `patternProperties`, `additionalProperties` (false/true/subschema) |
-| `array` | `[...]` | `items` (single subschema — tuple form unsupported; **absent `items` = unconstrained elements**, spec-exact "array of anything"), `minItems`, `maxItems`, `uniqueItems` (scalar elements) |
+| `array` | `[...]` | `items` (single subschema = homogeneous elements; **array form = positional tuple** with `additionalItems` for the tail — absent means closed, matching the object convention; **absent `items` = unconstrained elements**, spec-exact "array of anything"), `minItems`, `maxItems`, `uniqueItems` (scalar elements) |
 | `string` | `"..."` | `pattern` (Rust `regex` syntax — no look-around/backrefs), `minLength`, `maxLength` |
 | `integer` | `123` | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf` |
 | `number` | `1.5` | same as `integer` (integers are admitted where `number` is expected) |
@@ -132,7 +132,7 @@ and the `$defs`/`definitions` containers co-exist freely.
 ## Keywords
 
 **Interpreted:** `type`, `enum`, `const`, `oneOf`, `anyOf`,
-`allOf`, `not` (restricted), `properties`, `required`, `items`,
+`allOf`, `not` (restricted), `properties`, `required`, `items`, `additionalItems`,
 `additionalProperties`, `patternProperties`, `minItems`, `maxItems`,
 `uniqueItems`, `minLength`, `maxLength`, `pattern`, `minProperties`,
 `maxProperties`, `minimum`, `maximum`, `exclusiveMinimum`,
@@ -150,9 +150,9 @@ and any `x-*` vendor key.
 
 **Rejected (`UnsupportedKeyword`, path included):** `if`/`then`/`else`,
 `dependencies`/`dependent*` (conditional required — unexpressible),
-`contains`, tuple-form `items`, `type` object-form values, non-array
-`required`, `uniqueItems` on composite elements, `not` outside a
-conjunction, and any other unlisted keyword.
+`contains`, `type` object-form values, non-array `required`,
+`uniqueItems` on composite elements, `not` outside a conjunction,
+and any other unlisted keyword.
 
 ## Bounds
 

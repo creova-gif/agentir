@@ -9,7 +9,7 @@ URLs below; not committed (upstream licensing).
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 327 | 44.5% | 48.2% | 54.5% | 58.4% | 59.6% | 84.3% | 85.5% | 91.9% | **94.9%** | **100.0%** | — none |
 | `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 479 | 19.5% | 35.2% | 44.7% | 56.1% | 60.5% | 82.2% | 83.2% | 85.9% | **86.7%** | **99.8%** | `unknown:dependencies` 1 |
-| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 588 | 11.9% | 13.8% | 42.9% | 90.5% | 93.0% | 95.2% | 95.9% | 96.4% | **99.3%** | **99.5%** | `items:tuple`, `uniqueItems:composite`, `unknown` (1 each) |
+| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 588 | 11.9% | 13.8% | 42.9% | 90.5% | 93.0% | 95.2% | 95.9% | 96.4% | **99.3%** | **99.8%** | `uniqueItems:composite` 1 |
 
 The "v0 + relax" column measures the parser relaxations shipped the same
 day as this audit: ignorable-annotation whitelist (`default`, `$comment`,
@@ -110,12 +110,11 @@ blocked parent still count independently (the audit walks into them).
 - `dependencies`/`dependentRequired` — conditional required keys
   (ghwf `step` node): presence of one key changes which others are
   required — needs per-key mode switching the object FSM can't express.
-- `items` tuple form — positional element schemas need an indexed
-  element counter; the dialect's array is homogeneous-elements only.
 - `uniqueItems` on composite elements — deep-equality tracking on
   objects/arrays is unbounded-state.
 - `type` object-form values (`{"type": {...}}`), non-array `required` —
-  malformed/nonstandard constructs.
+  malformed/nonstandard constructs (none remain in the three fixtures
+  after routing + vendor whitelisting).
 - `not` outside a required-key conjunction — general negation is
   complement, unexpressible as a positive state machine.
 
@@ -247,22 +246,34 @@ Cross-schema node counts (first-blocker attribution):
     `compile_with_table_and`; CLI `--external <uri=path>` on
     `validate`/`compile` (repeatable). Cleared all 9 pkg nodes —
     package.json reaches **100%**.
-12. **Documented floor** — remaining blockers are unexpressible or
-    malformed by design (see table): `dependencies` (conditional
-    required, 1 ghwf), `items` tuple form (1 tsconfig), `uniqueItems`
-    on composite elements (1 tsconfig), one vendor metadata key
-    (1 tsconfig).
+12. ~~**`items` tuple form + vendor tail**~~ **SHIPPED 2026-12-13** —
+    positional element schemas: `items: [s0, s1, …]` lowers to
+    `Node::Tuple` — `ArrCtx` dispatches the element schema by pending
+    index (`elems` + `rest`), a closed tuple when `additionalItems` is
+    absent (strict-direction, matching the closed-object convention),
+    or an open typed tail when present. `additionalItems` without
+    tuple items rejects (a silently-dropped validation keyword);
+    `uniqueItems` on tuples requires all positions scalar.
+    `reference metadata` (tsconfig's `//` doc-def key) joined the
+    annotation whitelist. tsconfig 99.5 → **99.8%**.
+13. **Documented floor — campaign complete.** Exactly 2 nodes remain
+    across all three real schemas, both provably unexpressible in a
+    lexeme-level mask machine: `dependencies` (conditional required —
+    presence of one key changes which others are required; ghwf
+    `step`), `uniqueItems` on composite elements (deep-equality on
+    objects needs unbounded state; tsconfig `references`). Both fail
+    loudly with a path — never silently approximated.
 
 ## Implications
 
 - moat-G's "128k+ real-schema tables" reframes honestly: table compile
   at 151k vocab is already proven; dialect coverage was the ceiling and
-  is now **99.5–100%** across the three fixtures (pkg 100%, ghwf
-  99.8%, tsconfig 99.5%). The remaining five nodes are a documented
-  floor: `dependencies` (conditional required — unexpressible in a
-  positive state machine), tuple `items`, composite `uniqueItems`,
-  one vendor metadata key — each fails loudly with a path, never
-  silently approximates.
+  is now **99.8–100%** across the three fixtures (pkg 100%, ghwf
+  99.8%, tsconfig 99.8%). Exactly two nodes remain — a proven floor:
+  `dependencies` (conditional required — unexpressible in a positive
+  state machine) and composite `uniqueItems` (deep-equality needs
+  unbounded state). Each fails loudly with a path, never silently
+  approximates.
 - Importer path benefits identically — real OpenAI `tools` specs hit
   the same constructs (nested `anyOf` in parameter objects, `$ref` in
   shared definitions — now resolved).

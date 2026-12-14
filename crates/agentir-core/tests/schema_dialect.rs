@@ -266,9 +266,41 @@ fn boolean_subschemas_lower() {
 }
 
 #[test]
-fn tuple_items_rejected_single_schema_ok() {
-    assert!(compile_schema(r#"{"type":"array","items":[{"type":"string"}]}"#).is_err());
-    assert!(compile_schema(r#"{"type":"array","items":{"type":"integer"}}"#).is_ok());
+fn tuple_items_lower_positional() {
+    // `items` array form = positional schemas; absent `additionalItems`
+    // = closed tuple (index past the declared positions rejects).
+    let node = compile_ok(r#"{"type":"array","items":[{"type":"integer"},{"type":"string"}]}"#);
+    let Node::Tuple { elems, rest, .. } = node else {
+        panic!("expected tuple, got {node:?}")
+    };
+    assert_eq!(elems.len(), 2);
+    assert!(rest.is_none());
+
+    // `additionalItems` opens the tail
+    let node = compile_ok(
+        r#"{"type":"array","items":[{"type":"integer"}],
+            "additionalItems":{"type":"string"}}"#,
+    );
+    let Node::Tuple { elems, rest, .. } = node else {
+        panic!("expected tuple, got {node:?}")
+    };
+    assert_eq!(elems.len(), 1);
+    assert!(rest.is_some());
+
+    // additionalItems without tuple items rejects (meaningless, would
+    // silently drop a validation keyword)
+    assert!(compile_schema(
+        r#"{"type":"array","items":{"type":"integer"},
+            "additionalItems":{"type":"string"}}"#
+    )
+    .is_err());
+
+    // uniqueItems on a tuple with a composite element rejects
+    assert!(compile_schema(
+        r#"{"type":"array","items":[{"type":"object","properties":{}}],
+            "uniqueItems":true}"#
+    )
+    .is_err());
 }
 
 #[test]

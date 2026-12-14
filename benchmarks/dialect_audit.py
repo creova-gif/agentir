@@ -47,7 +47,7 @@ SCHEMA_KEYS = WHITELIST | CONS_KEYS | {
     "patternProperties", "dependentRequired", "contains",
     "format",
     # vendor annotations whitelisted in schema.rs
-    "tsType", "explainer", "reference", "refUrl",
+    "tsType", "explainer", "reference", "reference metadata", "refUrl",
     "allowTrailingCommas", "deprecationMessage", "url", "import",
     "directory", "allowScripts", "options", "value",
 }
@@ -251,8 +251,8 @@ def first_blocker(node: dict, depth: int, doc) -> str | None:
     ap = node.get("additionalProperties", False)
     if not (ap is False or ap is True or isinstance(ap, dict)):
         return "additionalProperties:type"
-    if "items" in node and isinstance(node["items"], list):
-        return "items:tuple"
+    # tuple-form `items` parses to positional Node::Tuple (absent
+    # `additionalItems` = closed tail — modeled OK at parse level)
     return None
 
 

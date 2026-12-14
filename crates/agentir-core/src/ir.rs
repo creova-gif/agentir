@@ -39,6 +39,16 @@ pub enum Node {
         max_items: Option<u32>,
         unique: bool,
     },
+    /// JSON array with positional element schemas (`items` tuple form).
+    /// `rest` admits elements past `elems.len()` (`additionalItems`);
+    /// `None` = closed tuple.
+    Tuple {
+        elems: Vec<Arc<Node>>,
+        rest: Option<Arc<Node>>,
+        min_items: u32,
+        max_items: Option<u32>,
+        unique: bool,
+    },
     /// JSON string, plus minLength/maxLength (chars) and an optional
     /// `pattern` (unanchored substring DFA — see `pattern.rs`).
     String {
@@ -168,6 +178,33 @@ impl Node {
                 }
                 Value::Object(m)
             }
+            Node::Tuple {
+                elems,
+                rest,
+                min_items,
+                max_items,
+                unique,
+            } => {
+                let mut m = Map::new();
+                m.insert("type".into(), json!("array"));
+                m.insert(
+                    "items".into(),
+                    Value::Array(elems.iter().map(|e| e.to_json_schema()).collect()),
+                );
+                if let Some(r) = rest {
+                    m.insert("additionalItems".into(), r.to_json_schema());
+                }
+                if *min_items > 0 {
+                    m.insert("minItems".into(), json!(min_items));
+                }
+                if let Some(mx) = max_items {
+                    m.insert("maxItems".into(), json!(mx));
+                }
+                if *unique {
+                    m.insert("uniqueItems".into(), json!(true));
+                }
+                Value::Object(m)
+            }
             Node::String {
                 min_len,
                 max_len,
@@ -271,6 +308,22 @@ pub fn lower(schema: &Schema, def_names: &[String]) -> Node {
             unique,
         } => Node::Array {
             elem: Arc::new(lower(elem, def_names)),
+            min_items: *min_items,
+            max_items: *max_items,
+            unique: *unique,
+        },
+        Schema::Tuple {
+            elems,
+            rest,
+            min_items,
+            max_items,
+            unique,
+        } => Node::Tuple {
+            elems: elems
+                .iter()
+                .map(|e| Arc::new(lower(e, def_names)))
+                .collect(),
+            rest: rest.as_ref().map(|r| Arc::new(lower(r, def_names))),
             min_items: *min_items,
             max_items: *max_items,
             unique: *unique,

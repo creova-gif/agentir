@@ -27,7 +27,7 @@ notes).
 - Python packaging: `mcp` is an optional extra (`agentir[mcp]`), not a
   hard dependency
 - Schema dialect expanded — real-schema coverage (schemastore):
-  package.json 100%, github-workflow 99.8%, tsconfig 99.5%
+  package.json 100%, github-workflow 99.8%, tsconfig 99.8%
   (`benchmarks/DIALECT_AUDIT.md`):
   - unions: `oneOf`/`anyOf`/`type` arrays (nullable idiom)
   - literal leaves: `boolean`/`null`/`number` types, float/bool/null
@@ -49,6 +49,9 @@ notes).
     required-only `not` mutual-exclusion over closed objects
   - `const` (single-member enum); typeless/type-array constraint routing
     to compatible union arms; absent `items` = unconstrained elements
+  - tuple `items` — positional element schemas via `Node::Tuple`
+    (index-dispatched elements; `additionalItems` opens the tail,
+    absent = closed)
   - external `$ref` via `parse_schema_doc_with` /
     `Artifact::compile_with` / `--external uri=path` on `validate` and
     `compile` — fetched documents intern into the same defs arena

@@ -617,6 +617,23 @@ fn ir_stats(node: &agentir_core::Node) -> (usize, usize, usize) {
             let (n, f, e) = ir_stats(elem);
             (n + 1, f, e)
         }
+        Node::Tuple { elems, rest, .. } => {
+            let mut n = 1;
+            let (mut f, mut e) = (0, 0);
+            for el in elems {
+                let (cn, cf, ce) = ir_stats(el);
+                n += cn;
+                f += cf;
+                e += ce;
+            }
+            if let Some(r) = rest {
+                let (cn, cf, ce) = ir_stats(r);
+                n += cn;
+                f += cf;
+                e += ce;
+            }
+            (n, f, e)
+        }
         Node::Enum(_) => (1, 0, 1),
         _ => (1, 0, 0),
     }
@@ -731,6 +748,27 @@ fn print_ir(node: &agentir_core::ir::Node, depth: usize) {
             }
             println!("{pad}array{cons}");
             print_ir(elem, depth + 1);
+        }
+        Node::Tuple {
+            elems,
+            rest,
+            min_items,
+            max_items,
+            unique,
+        } => {
+            let mut cons = prop_cons(*min_items, *max_items);
+            if *unique {
+                cons.push_str(" unique");
+            }
+            println!("{pad}tuple{cons}");
+            for (i, el) in elems.iter().enumerate() {
+                println!("{pad}  [{i}]");
+                print_ir(el, depth + 2);
+            }
+            if let Some(r) = rest {
+                println!("{pad}  * (additionalItems)");
+                print_ir(r, depth + 2);
+            }
         }
         Node::String {
             min_len,

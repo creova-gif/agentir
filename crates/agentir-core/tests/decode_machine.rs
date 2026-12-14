@@ -158,6 +158,30 @@ fn empty_and_populated_arrays() {
 }
 
 #[test]
+fn tuple_items_positional() {
+    let s = r#"{"type":"array","items":[{"type":"integer"},{"type":"string"}]}"#;
+    assert!(run(s, r#"[1,"a"]"#).is_ok());
+    // positional violation — element kinds are index-bound
+    assert!(run(s, r#"["a",1]"#).is_err());
+    assert!(run(s, r#"[1,2]"#).is_err());
+    // closed tuple — no elements past the declared positions
+    assert!(run(s, r#"[1,"a",2]"#).is_err());
+    // shorter than the tuple is fine (minItems governs that)
+    assert!(run(s, r#"[1]"#).is_ok());
+    assert!(run(s, r#"[]"#).is_ok());
+}
+
+#[test]
+fn tuple_items_additional_open_tail() {
+    let s = r#"{"type":"array","items":[{"type":"integer"}],
+        "additionalItems":{"type":"string"}}"#;
+    assert!(run(s, r#"[1,"a","b"]"#).is_ok());
+    // the tail is typed — integers past index 0 reject
+    assert!(run(s, r#"[1,"a",2]"#).is_err());
+    assert!(run(s, r#"[2]"#).is_ok());
+}
+
+#[test]
 fn trailing_commas_rejected() {
     assert!(run(USER, r#"{"name":"a","age":1,}"#).is_err());
     assert!(run(r#"{"type":"array","items":{"type":"integer"}}"#, "[1,2,]").is_err());

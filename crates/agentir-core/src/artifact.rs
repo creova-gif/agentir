@@ -176,6 +176,35 @@ fn node_to_json(n: &Node) -> Value {
             }
             m
         }
+        Node::Tuple {
+            elems,
+            rest,
+            min_items,
+            max_items,
+            unique,
+        } => {
+            let mut m = json!({
+                "kind": "tuple",
+                "elems": elems
+                    .iter()
+                    .map(|e| node_to_json(e))
+                    .collect::<Vec<_>>(),
+                "rest": rest
+                    .as_ref()
+                    .map(|r| node_to_json(r))
+                    .unwrap_or(Value::Bool(false)),
+            });
+            if *min_items > 0 {
+                m["min_items"] = json!(min_items);
+            }
+            if let Some(mx) = max_items {
+                m["max_items"] = json!(mx);
+            }
+            if *unique {
+                m["unique"] = json!(true);
+            }
+            m
+        }
         Node::String {
             min_len,
             max_len,
@@ -316,6 +345,26 @@ fn value_to_node(v: &Value, depth: usize) -> Result<Node, ArtifactError> {
             max_items: u32_field(obj, "max_items")?,
             unique: obj.get("unique").and_then(Value::as_bool).unwrap_or(false),
         }),
+        "tuple" => {
+            let elems = obj
+                .get("elems")
+                .and_then(Value::as_array)
+                .ok_or_else(|| bad("tuple node missing `elems`"))?
+                .iter()
+                .map(|e| value_to_node(e, depth + 1).map(std::sync::Arc::new))
+                .collect::<Result<Vec<_>, _>>()?;
+            let rest = match obj.get("rest") {
+                None | Some(Value::Bool(false)) | Some(Value::Null) => None,
+                Some(v) => Some(std::sync::Arc::new(value_to_node(v, depth + 1)?)),
+            };
+            Ok(Node::Tuple {
+                elems,
+                rest,
+                min_items: u32_field(obj, "min_items")?.unwrap_or(0),
+                max_items: u32_field(obj, "max_items")?,
+                unique: obj.get("unique").and_then(Value::as_bool).unwrap_or(false),
+            })
+        }
         "string" => Ok(Node::String {
             min_len: u32_field(obj, "min_len")?.unwrap_or(0),
             max_len: u32_field(obj, "max_len")?,
@@ -502,6 +551,15 @@ fn validate_ref_ids(n: &Node, len: u32) -> Result<(), ArtifactError> {
             Ok(())
         }
         Node::Array { elem, .. } => validate_ref_ids(elem, len),
+        Node::Tuple { elems, rest, .. } => {
+            for e in elems {
+                validate_ref_ids(e, len)?;
+            }
+            if let Some(r) = rest {
+                validate_ref_ids(r, len)?;
+            }
+            Ok(())
+        }
         Node::Union(alts) => alts.iter().try_for_each(|a| validate_ref_ids(a, len)),
         _ => Ok(()),
     }

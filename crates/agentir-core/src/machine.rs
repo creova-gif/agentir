@@ -176,7 +176,14 @@ impl ObjCtx {
 /// and is only populated when `unique` is set.
 #[derive(Debug, Clone)]
 struct ArrCtx {
-    elem: Arc<Node>,
+    /// Positional element schemas — `elems[0]` applies at index 0, etc.
+    /// Homogeneous `items: <schema>` arrays carry `[elem]` and rely on
+    /// `rest` for every index past 0.
+    elems: Vec<Arc<Node>>,
+    /// Schema for indices ≥ `elems.len()` (`additionalItems`); `None`
+    /// on a tuple means closed — the index can't advance past the
+    /// declared positions.
+    rest: Option<Arc<Node>>,
     count: u32,
     min_items: u32,
     max_items: Option<u32>,
@@ -187,7 +194,8 @@ struct ArrCtx {
 impl ArrCtx {
     fn new(elem: Arc<Node>, min_items: u32, max_items: Option<u32>, unique: bool) -> Self {
         Self {
-            elem,
+            elems: vec![elem.clone()],
+            rest: Some(elem),
             count: 0,
             min_items,
             max_items,
@@ -195,11 +203,37 @@ impl ArrCtx {
             used: HashSet::new(),
         }
     }
+    fn tuple(
+        elems: Vec<Arc<Node>>,
+        rest: Option<Arc<Node>>,
+        min_items: u32,
+        max_items: Option<u32>,
+        unique: bool,
+    ) -> Self {
+        Self {
+            elems,
+            rest,
+            count: 0,
+            min_items,
+            max_items,
+            unique,
+            used: HashSet::new(),
+        }
+    }
+    /// Element schema for the element about to be pushed (`count` is
+    /// the pending index — it increments on completion).
+    fn elem_at(&self, index: u32) -> Option<&Node> {
+        self.elems
+            .get(index as usize)
+            .map(|n| &**n)
+            .or(self.rest.as_deref())
+    }
     fn can_close(&self) -> bool {
         self.count >= self.min_items
     }
     fn can_take_more(&self) -> bool {
         self.max_items.is_none_or(|m| self.count < m)
+            && (self.rest.is_some() || (self.count as usize) < self.elems.len())
     }
 }
 
@@ -382,7 +416,7 @@ impl Machine {
         fn top<'a>(e: &'a Expect, defs: &'a [Node]) -> Option<(u32, Option<u32>)> {
             let node = match e {
                 Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => Some(node),
-                Expect::ArrValue { ctx, .. } => Some(&*ctx.elem),
+                Expect::ArrValue { ctx, .. } => ctx.elem_at(ctx.count),
                 Expect::Union { branches, .. } => {
                     return branches
                         .iter()
@@ -407,7 +441,7 @@ impl Machine {
         fn top<'a>(e: &'a Expect, defs: &'a [Node]) -> Option<Arc<crate::pattern::PatternDfa>> {
             let node = match e {
                 Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => Some(node),
-                Expect::ArrValue { ctx, .. } => Some(&*ctx.elem),
+                Expect::ArrValue { ctx, .. } => ctx.elem_at(ctx.count),
                 Expect::Union { branches, .. } => {
                     return branches
                         .iter()
@@ -467,7 +501,7 @@ impl Machine {
         fn top<'a>(e: &'a Expect, defs: &'a [Node]) -> Option<NumBounds> {
             let node = match e {
                 Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => Some(node),
-                Expect::ArrValue { ctx, .. } => Some(&*ctx.elem),
+                Expect::ArrValue { ctx, .. } => ctx.elem_at(ctx.count),
                 Expect::Union { branches, .. } => {
                     return branches
                         .iter()
@@ -559,7 +593,10 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme, defs: &[Node]) -> Result<
             },
         },
         Expect::ArrValue { ctx, kont, .. } => Expect::Value {
-            node: (*ctx.elem).clone(),
+            node: ctx
+                .elem_at(ctx.count)
+                .cloned()
+                .unwrap_or_else(|| Node::Enum(Arc::new(Vec::new()))),
             kont: Kont::ArrElem {
                 ctx,
                 kont: Box::new(kont),
@@ -796,6 +833,20 @@ fn feed_on_stack(stack: &mut Vec<Expect>, lx: &Lexeme, defs: &[Node]) -> Result<
                 });
                 Ok(false)
             }
+            Node::Tuple {
+                elems,
+                rest,
+                min_items,
+                max_items,
+                unique,
+            } => {
+                stack.push(Expect::ArrValue {
+                    ctx: ArrCtx::tuple(elems, rest, min_items, max_items, unique),
+                    kont,
+                    allow_close: true,
+                });
+                Ok(false)
+            }
             // `Node::Any` opens an unconstrained `Any[]`.
             Node::Any => {
                 stack.push(Expect::ArrValue {
@@ -1015,7 +1066,10 @@ fn expect_allowed(e: &Expect, defs: &[Node]) -> Vec<Allowed> {
             if *allow_close && ctx.can_close() {
                 out.push(Allowed::Punct("]"));
             }
-            let mut vals = value_allowed(resolve(defs, &ctx.elem), defs);
+            let mut vals = match ctx.elem_at(ctx.count) {
+                Some(e) => value_allowed(resolve(defs, e), defs),
+                None => vec![],
+            };
             if ctx.unique {
                 for a in vals.iter_mut() {
                     filter_used_candidates(a, &ctx.used);
@@ -1167,9 +1221,10 @@ fn expect_admits_string_prefix(e: &Expect, decoded: &[u8], defs: &[Node]) -> boo
         Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => {
             node_admits_string_prefix(resolve(defs, node), decoded, defs)
         }
-        Expect::ArrValue { ctx, .. } => {
-            node_admits_string_prefix(resolve(defs, &ctx.elem), decoded, defs)
-        }
+        Expect::ArrValue { ctx, .. } => match ctx.elem_at(ctx.count) {
+            Some(e) => node_admits_string_prefix(resolve(defs, e), decoded, defs),
+            None => false,
+        },
         Expect::ObjKeyOrEnd { ctx, .. } => ctx.admits_key_prefix(decoded),
         Expect::Union { branches, .. } => branches.iter().any(|b| {
             b.last()
@@ -1185,9 +1240,10 @@ fn expect_admits_int_prefix(e: &Expect, text: &str, defs: &[Node]) -> bool {
         Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => {
             node_admits_num_prefix(resolve(defs, node), text, defs)
         }
-        Expect::ArrValue { ctx, .. } => {
-            node_admits_num_prefix(resolve(defs, &ctx.elem), text, defs)
-        }
+        Expect::ArrValue { ctx, .. } => match ctx.elem_at(ctx.count) {
+            Some(e) => node_admits_num_prefix(resolve(defs, e), text, defs),
+            None => false,
+        },
         Expect::Union { branches, .. } => branches.iter().any(|b| {
             b.last()
                 .is_some_and(|t| expect_admits_int_prefix(t, text, defs))
@@ -1230,9 +1286,10 @@ fn expect_admits_lit_prefix(e: &Expect, text: &str, defs: &[Node]) -> bool {
     match e {
         Expect::Value { node, .. } => node_admits_lit_prefix(resolve(defs, node), text, defs),
         Expect::ObjValue { ty, .. } => node_admits_lit_prefix(resolve(defs, ty), text, defs),
-        Expect::ArrValue { ctx, .. } => {
-            node_admits_lit_prefix(resolve(defs, &ctx.elem), text, defs)
-        }
+        Expect::ArrValue { ctx, .. } => match ctx.elem_at(ctx.count) {
+            Some(e) => node_admits_lit_prefix(resolve(defs, e), text, defs),
+            None => false,
+        },
         Expect::Union { branches, .. } => branches.iter().any(|b| {
             b.last()
                 .is_some_and(|e| expect_admits_lit_prefix(e, text, defs))
@@ -1265,7 +1322,7 @@ fn node_admits_lit_prefix(node: &Node, text: &str, defs: &[Node]) -> bool {
 // ----- state fingerprinting (mask cache keys) -----
 
 use std::collections::hash_map::DefaultHasher;
-use std::hash::Hash;
+use std::hash::{Hash, Hasher};
 
 fn hash_node(h: &mut DefaultHasher, n: &Node) {
     match n {
@@ -1311,6 +1368,29 @@ fn hash_node(h: &mut DefaultHasher, n: &Node) {
         } => {
             1u8.hash(h);
             hash_node(h, elem);
+            min_items.hash(h);
+            max_items.hash(h);
+            unique.hash(h);
+        }
+        Node::Tuple {
+            elems,
+            rest,
+            min_items,
+            max_items,
+            unique,
+        } => {
+            9u8.hash(h);
+            elems.len().hash(h);
+            for e in elems {
+                hash_node(h, e);
+            }
+            match rest {
+                Some(r) => {
+                    1u8.hash(h);
+                    hash_node(h, r);
+                }
+                None => 0u8.hash(h),
+            }
             min_items.hash(h);
             max_items.hash(h);
             unique.hash(h);
@@ -1386,7 +1466,17 @@ fn hash_bounds(h: &mut DefaultHasher, b: &NumBounds) {
 }
 
 fn hash_arr_ctx(h: &mut DefaultHasher, ctx: &ArrCtx) {
-    hash_node(h, &ctx.elem);
+    ctx.elems.len().hash(h);
+    for e in &ctx.elems {
+        hash_node(h, e);
+    }
+    match &ctx.rest {
+        Some(r) => {
+            h.write_u8(1);
+            hash_node(h, r);
+        }
+        None => h.write_u8(0),
+    }
     ctx.count.hash(h);
     ctx.min_items.hash(h);
     ctx.max_items.hash(h);
@@ -1550,7 +1640,7 @@ fn value_allowed(node: &Node, defs: &[Node]) -> Vec<Allowed> {
             .map(|b| value_allowed(b, defs))
             .unwrap_or_default(),
         Node::Object { .. } => vec![Allowed::Punct("{")],
-        Node::Array { .. } => vec![Allowed::Punct("[")],
+        Node::Array { .. } | Node::Tuple { .. } => vec![Allowed::Punct("[")],
         Node::String { .. } => vec![Allowed::AnyString],
         Node::Integer { .. } => vec![Allowed::AnyInt],
         Node::Number { .. } => vec![Allowed::AnyNum],
