@@ -43,12 +43,14 @@
 
   <main>
     <section class="page-hero">
-      <p class="page-hero__eyebrow">Benchmarks · design preview</p>
+      <p class="page-hero__eyebrow">Benchmarks · committed runs</p>
       <h1 class="page-hero__title">Validity is measured, not promised.</h1>
       <p class="page-hero__lede">
-        Layout preview — figures below are placeholders. Published
-        numbers ship only alongside reproducible benchmark runs;
-        methodology and configs are committed to the repo.
+        Committed runs from <code>benchmarks/results/*.json</code> —
+        per-step constrained-decoding latency on Mistral-7B (32k) and
+        Qwen (151k) vocabs, release build, Apple Silicon. Masked steps
+        are ~28µs Python-binding-dominated; engine delta is larger
+        underneath.
       </p>
     </section>
 
@@ -56,52 +58,60 @@
       <div class="bench-table">
         <div class="bench-table__head" role="row">
           <span class="bench-table__cell bench-table__cell--run">Run</span>
-          <span class="bench-table__cell">Schema</span>
-          <span class="bench-table__cell">Model / backend</span>
-          <span class="bench-table__cell">Validity</span>
-          <span class="bench-table__cell">tok/s</span>
-          <span class="bench-table__cell">Overhead</span>
+          <span class="bench-table__cell">Engine · path</span>
+          <span class="bench-table__cell">Trajectory · vocab</span>
+          <span class="bench-table__cell">µs/step</span>
+          <span class="bench-table__cell">vs xgrammar</span>
+          <span class="bench-table__cell">Table hit</span>
         </div>
 
         <div class="bench-table__row" role="row">
-          <span class="bench-table__cell bench-table__cell--run">agentic-tool-call-v3</span>
-          <span class="bench-table__cell bench-table__cell--mono">nested · $ref</span>
-          <span class="bench-table__cell">llama-3.1-70b · vLLM</span>
-          <span class="bench-table__cell bench-table__cell--ok">100%</span>
-          <span class="bench-table__cell bench-table__cell--mono">41.2</span>
-          <span class="bench-table__cell bench-table__cell--ok">+1.8%</span>
+          <span class="bench-table__cell bench-table__cell--run">mistral32k_walk_table_v2</span>
+          <span class="bench-table__cell bench-table__cell--mono">agentir · table</span>
+          <span class="bench-table__cell">walk · 32k vocab</span>
+          <span class="bench-table__cell bench-table__cell--ok">29.3 µs</span>
+          <span class="bench-table__cell bench-table__cell--mono">0.89×</span>
+          <span class="bench-table__cell bench-table__cell--ok">100% hit</span>
         </div>
         <div class="bench-table__row" role="row">
-          <span class="bench-table__cell bench-table__cell--run">pydantic-order-v2</span>
-          <span class="bench-table__cell bench-table__cell--mono">flat · unions</span>
-          <span class="bench-table__cell">qwen2.5-72b · SGLang</span>
-          <span class="bench-table__cell bench-table__cell--ok">100%</span>
-          <span class="bench-table__cell bench-table__cell--mono">38.7</span>
-          <span class="bench-table__cell bench-table__cell--ok">+2.1%</span>
+          <span class="bench-table__cell bench-table__cell--run">mask_compare_mistral32k_greedy_r5</span>
+          <span class="bench-table__cell bench-table__cell--mono">agentir · table</span>
+          <span class="bench-table__cell">greedy · 32k vocab</span>
+          <span class="bench-table__cell bench-table__cell--ok">37.3 µs</span>
+          <span class="bench-table__cell bench-table__cell--mono">1.07×</span>
+          <span class="bench-table__cell bench-table__cell--ok">100% hit</span>
         </div>
         <div class="bench-table__row" role="row">
-          <span class="bench-table__cell bench-table__cell--run">json-schema-catalog</span>
-          <span class="bench-table__cell bench-table__cell--mono">catalog · 40 schemas</span>
-          <span class="bench-table__cell">llama-3.1-8b · vLLM</span>
-          <span class="bench-table__cell bench-table__cell--ok">99.97%</span>
-          <span class="bench-table__cell bench-table__cell--mono">88.4</span>
-          <span class="bench-table__cell bench-table__cell--ok">+1.2%</span>
+          <span class="bench-table__cell bench-table__cell--run">qwen151k_walk_table_v2</span>
+          <span class="bench-table__cell bench-table__cell--mono">agentir · table</span>
+          <span class="bench-table__cell">walk · 151k vocab</span>
+          <span class="bench-table__cell bench-table__cell--ok">180.1 µs</span>
+          <span class="bench-table__cell bench-table__cell--mono">0.53×</span>
+          <span class="bench-table__cell bench-table__cell--ok">100% hit</span>
         </div>
         <div class="bench-table__row bench-table__row--baseline" role="row">
-          <span class="bench-table__cell bench-table__cell--run">unconstrained baseline</span>
-          <span class="bench-table__cell bench-table__cell--mono">same prompts</span>
-          <span class="bench-table__cell">llama-3.1-70b · vLLM</span>
-          <span class="bench-table__cell bench-table__cell--err">61.3%</span>
-          <span class="bench-table__cell bench-table__cell--mono">42.0</span>
+          <span class="bench-table__cell bench-table__cell--run">xgrammar baseline</span>
+          <span class="bench-table__cell bench-table__cell--mono">xgrammar 0.2.9</span>
+          <span class="bench-table__cell">same runs, per engine</span>
+          <span class="bench-table__cell">33.0 / 35.0 / 341.5 µs</span>
+          <span class="bench-table__cell bench-table__cell--mono">1.00×</span>
           <span class="bench-table__cell">—</span>
         </div>
         <div class="bench-table__row" role="row">
-          <span class="bench-table__cell bench-table__cell--run">retry-loop baseline</span>
-          <span class="bench-table__cell bench-table__cell--mono">same prompts</span>
-          <span class="bench-table__cell">llama-3.1-70b · vLLM</span>
-          <span class="bench-table__cell bench-table__cell--warn">94.1%</span>
-          <span class="bench-table__cell bench-table__cell--mono">12.8</span>
-          <span class="bench-table__cell bench-table__cell--err">+228%</span>
+          <span class="bench-table__cell bench-table__cell--run">mistral32k_live_r1</span>
+          <span class="bench-table__cell bench-table__cell--mono">agentir · live compute</span>
+          <span class="bench-table__cell">walk · 32k vocab</span>
+          <span class="bench-table__cell bench-table__cell--warn">52.5 µs p50</span>
+          <span class="bench-table__cell bench-table__cell--mono">no table</span>
+          <span class="bench-table__cell bench-table__cell--err">fallback</span>
+        </div>
+        <div class="bench-table__row" role="row">
+          <span class="bench-table__cell bench-table__cell--run">qwen151k_live_r1</span>
+          <span class="bench-table__cell bench-table__cell--mono">agentir · live compute</span>
+          <span class="bench-table__cell">walk · 151k vocab</span>
+          <span class="bench-table__cell bench-table__cell--warn">126.3 µs p50</span>
+          <span class="bench-table__cell bench-table__cell--mono">no table</span>
+          <span class="bench-table__cell bench-table__cell--err">fallback</span>
         </div>
       </div>
 
@@ -109,12 +119,12 @@
         <div class="meta-card">
           <p class="meta-card__label">Hardware</p>
           <p class="meta-card__title">Target harness — finalized with each release's benchmark suite</p>
-          <p class="meta-card__text">Batch size 1, temp 0.7, 512 max tokens</p>
+          <p class="meta-card__text">Apple Silicon, release build, 512 steps × repeats</p>
         </div>
         <div class="meta-card">
           <p class="meta-card__label">Reproduce</p>
-          <p class="meta-card__title meta-card__title--mono">agentir bench run --suite release-2025.11</p>
-          <p class="meta-card__text">Configs and raw logs committed to the repo</p>
+          <p class="meta-card__title meta-card__title--mono">python3 benchmarks/mask_compare.py --schema examples/tool_call.schema.json --tokenizer &lt;tokenizer.json&gt; --policy greedy</p>
+          <p class="meta-card__text">Raw JSON per run committed to benchmarks/results/</p>
         </div>
         <div class="meta-card">
           <p class="meta-card__label">Honesty note</p>
