@@ -56,7 +56,32 @@ cargo build --release
     --tokenizer qwen25-tokenizer.json \
     --mask-table-budget 2000 \
     -o out.air
+
+# Inspect / explain an artifact; validate a schema against the dialect
+./target/release/agentir inspect out.air
+./target/release/agentir explain out.air
+./target/release/agentir validate schema.json \
+    --external eslintrc.json=./eslintrc.json   # resolver for external $ref
 ```
+
+### AW-IR workflows
+
+`.awir` documents compile a tool-call graph into schema-bearing
+artifacts with a conformance-evidence trail:
+
+```bash
+./target/release/agentir awir validate invoice-audit.awir
+./target/release/agentir awir run invoice-audit.awir \
+    --tokenizer qwen25-tokenizer.json \
+    --endpoint http://localhost:8000/v1   # OpenAI-compatible serving
+    # (local vLLM/SGLang: --api-key-env '' --response-format json_schema)
+./target/release/agentir awir export-evidence invoice-audit.awir --out trail.jsonl
+./target/release/agentir awir import openai-tools.json --out flow.awir
+./target/release/agentir awir export flow.awir --to openai-tools --out tools.json
+```
+
+See [`docs/architecture/AW_IR.md`](docs/architecture/AW_IR.md) for the
+workflow-document spec and evidence-trail format.
 
 ### Python
 
