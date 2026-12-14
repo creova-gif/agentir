@@ -26,6 +26,27 @@ notes).
 
 - Python packaging: `mcp` is an optional extra (`agentir[mcp]`), not a
   hard dependency
+- Schema dialect expanded — real-schema coverage (schemastore):
+  tsconfig 96.4%, package.json 91.9%, github-workflow 85.9%
+  (`benchmarks/DIALECT_AUDIT.md`):
+  - unions: `oneOf`/`anyOf`/`type` arrays (nullable idiom)
+  - literal leaves: `boolean`/`null`/`number` types, float/bool/null
+    `enum` members
+  - constraint family: `minItems`/`maxItems`/`uniqueItems`,
+    `minLength`/`maxLength`, `minProperties`/`maxProperties`,
+    `minimum`/`maximum`/`exclusive*`/`multipleOf` — bound-aware mask
+    pruning
+  - local `$ref` (`#/…`) via cycle-safe defs arena —
+    `parse_schema_doc`/`compile_schema_doc`; recursive schemas decode
+    with budget-bounded tables + live-compute fallback
+  - `pattern` — regex-constrained strings via dense DFA (prefix-viable
+    masking)
+  - maps: `additionalProperties` `false`/`true`/subschema +
+    `patternProperties` (disjointness enforced at parse)
+- Marketing site completed — all footer nav pages (about, blog,
+  contact, enterprise, privacy, terms); brand/ guidelines site
+- Repo completeness: PR template with moat checklist,
+  docs/strategy moat register + roadmap/evaluation/research registers
 
 ## [0.1.0] — 2025-12
 
