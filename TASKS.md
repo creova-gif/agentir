@@ -43,10 +43,11 @@ Aligned to `docs/product/MASTER_PLAN.md` §8 phase gates. Status as of
       next_milestones)
 - [x] Dialect coverage audit (`benchmarks/dialect_audit.py`,
       `DIALECT_AUDIT.md`)
-- [ ] Public leaderboard page + reproducible submission (site/benchmarks
-      page exists; leaderboard submission flow outstanding)
-- [ ] Bench matrix: batch-size + vocab-size/FSM-state-count dimensions
-      (partial — 151k-vocab table proven)
+- [x] Public leaderboard page with reproducible submissions —
+      site/benchmarks.html rows cite committed `results/*.json` runs
+- [ ] Bench matrix: batch-size dimension outstanding (vocab-size
+      covered: 32k Mistral + 151k Qwen; FSM-state counts recorded
+      per artifact)
 
 ## Phase 4+ — evidence-gated (not ship-blocking)
 
