@@ -35,8 +35,8 @@ pub use machine::{Allowed, Lexeme, Machine};
 pub use mask::{Mask, MaskProvider, Vocab};
 pub use pattern::PatternDfa;
 pub use schema::{
-    parse_schema, parse_schema_doc, EnumValue, NumBounds, Schema, SchemaDoc, ALLOWED_KEYWORDS,
-    MAX_DEPTH,
+    parse_schema, parse_schema_doc, parse_schema_doc_with, EnumValue, NumBounds, Schema, SchemaDoc,
+    ALLOWED_KEYWORDS, MAX_DEPTH,
 };
 pub use table::{compile_table, table_index, MaskTable, TableEntry};
 pub use tokenizer::HfVocab;
@@ -54,6 +54,16 @@ pub fn compile_schema(source: &str) -> Result<Node, SchemaError> {
 /// root IR plus the defs arena `Node::Ref { id }` indexes into.
 pub fn compile_schema_doc(source: &str) -> Result<(Node, Vec<Node>), SchemaError> {
     let doc = parse_schema_doc(source)?;
+    Ok(crate::ir::lower_doc(&doc))
+}
+
+/// Compile with an external-ref resolver — `{"$ref": "eslintrc.json"}`
+/// consults `resolver` for the document body.
+pub fn compile_schema_doc_with<R: FnMut(&str) -> Result<serde_json::Value, SchemaError>>(
+    source: &str,
+    resolver: &mut R,
+) -> Result<(Node, Vec<Node>), SchemaError> {
+    let doc = crate::schema::parse_schema_doc_with(source, resolver)?;
     Ok(crate::ir::lower_doc(&doc))
 }
 

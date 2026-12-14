@@ -62,8 +62,11 @@ pub const MAX_DEPTH: usize = 16;
 pub const ALLOWED_KEYWORDS: &[&str] = &[
     "type",
     "enum",
+    "const",
     "oneOf",
     "anyOf",
+    "allOf",
+    "not",
     "properties",
     "required",
     "items",
@@ -97,6 +100,21 @@ pub const ALLOWED_KEYWORDS: &[&str] = &[
     "markdownEnumDescriptions",
     "doNotSuggest",
     "allowComments",
+    // vendor annotations observed in the wild (schemastore) — hints
+    // with no validation semantics, whitelisted like `x-*`
+    "tsType",
+    "explainer",
+    "reference",
+    "refUrl",
+    "allowTrailingCommas",
+    "deprecationMessage",
+    "allowComments",
+    "url",
+    "import",
+    "directory",
+    "allowScripts",
+    "options",
+    "value",
     "$ref",
     "$defs",
     "definitions",
@@ -189,6 +207,11 @@ pub enum Schema {
     /// The arena makes recursion expressible: a def's body may contain
     /// `Ref` back to itself or its ancestors.
     Ref(u32),
+    /// `{"not": <schema>}` — parse-only: `not` never lowers to a node;
+    /// it exists only to be consumed by `conjoin` (closed-object
+    /// ∩ `not{required: [ks]}` = union of objects each forbidding one
+    /// key). A `Not` surviving to lowering is a compile error.
+    Not(Box<Schema>),
     /// The `true` schema — any JSON value. Written explicitly as
     /// `true` in subschema position, and used internally for
     /// `additionalProperties: true`.
@@ -343,14 +366,49 @@ pub fn parse_schema_doc(source: &str) -> Result<SchemaDoc, SchemaError> {
             got: json_kind(&value).to_string(),
         });
     }
+    parse_schema_doc_with(source, &mut |_| {
+        Err(SchemaError::UnsupportedKeyword {
+            keyword: "external $ref (no resolver supplied)".into(),
+            path: "$".into(),
+        })
+    })
+}
+
+/// Parse a full schema document with an external-ref resolver —
+/// `{"$ref": "eslintrc.json"}` / `{"$ref": "https://…/x.json#/y"}`
+/// consult `resolver` for the document body; each external doc parses
+/// into the same arena with URI-qualified pointers.
+pub fn parse_schema_doc_with<R: FnMut(&str) -> Result<Value, SchemaError>>(
+    source: &str,
+    resolver: &mut R,
+) -> Result<SchemaDoc, SchemaError> {
+    let value: Value = serde_json::from_str(source).map_err(|e| SchemaError::Parse {
+        line: e.line(),
+        column: e.column(),
+        message: e.to_string(),
+    })?;
+    if !value.is_object() {
+        return Err(SchemaError::NotAnObject {
+            got: json_kind(&value).to_string(),
+        });
+    }
+    let mut interned = HashMap::new();
+    let mut defs_table: Vec<(String, Option<Schema>)> = Vec::new();
     let mut ctx = ParseCtx {
         root: &value,
-        interned: HashMap::new(),
-        defs: Vec::new(),
+        doc_base: "",
+        interned: &mut interned,
+        defs: &mut defs_table,
+        externals: Some(resolver),
     };
     let root = parse_node(&value, "$", 0, &mut ctx)?;
-    let defs = ctx
-        .defs
+    for (name, schema) in ctx.defs.iter() {
+        if let Some(s) = schema {
+            reject_nots(s, name)?;
+        }
+    }
+    reject_nots(&root, "$")?;
+    let defs = defs_table
         .into_iter()
         .map(|(name, schema)| SchemaDef {
             name,
@@ -360,17 +418,64 @@ pub fn parse_schema_doc(source: &str) -> Result<SchemaDoc, SchemaError> {
     Ok(SchemaDoc { root, defs })
 }
 
+/// `Schema::Not` is parse-only — consumed inside `conjoin`; any
+/// surviving node means `not` appeared outside an expressible
+/// conjunction and must reject before lowering.
+fn reject_nots(s: &Schema, path: &str) -> Result<(), SchemaError> {
+    match s {
+        Schema::Not(_) => Err(SchemaError::UnsupportedKeyword {
+            keyword: "not (only expressible inside conjunction)".into(),
+            path: path.into(),
+        }),
+        Schema::Object {
+            properties, map, ..
+        } => {
+            for (n, sub) in properties {
+                reject_nots(sub, &format!("{path}.{n}"))?;
+            }
+            if let Some(m) = map {
+                for (i, (_, sub)) in m.patterns.iter().enumerate() {
+                    reject_nots(sub, &format!("{path}.patternProperties[{i}]"))?;
+                }
+                if let Some(a) = &m.additional {
+                    reject_nots(a, &format!("{path}.additionalProperties"))?;
+                }
+            }
+            Ok(())
+        }
+        Schema::Array { elem, .. } => reject_nots(elem, &format!("{path}.items")),
+        Schema::Union(arms) => {
+            for (i, a) in arms.iter().enumerate() {
+                reject_nots(a, &format!("{path}[{i}]"))?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// `$ref` interning state for one document parse. `interned` maps a
 /// JSON pointer to its arena id — registered *before* the body parses,
 /// so a ref back to a still-parsing def resolves to its id immediately
 /// (that's what makes cycles terminate).
-struct ParseCtx<'a> {
+struct ParseCtx<'a, R> {
+    /// Root `Value` of the document THIS ctx parses — the main doc or
+    /// an external doc mid-resolution. Local `#/x` pointers resolve
+    /// against it.
     root: &'a Value,
-    interned: HashMap<String, u32>,
-    defs: Vec<(String, Option<Schema>)>,
+    /// Prefix qualifying arena keys for this doc's pointers — `""` for
+    /// the main doc, the URI for externals (`doc#/x` can't collide
+    /// with `#/x`).
+    doc_base: &'a str,
+    interned: &'a mut HashMap<String, u32>,
+    defs: &'a mut Vec<(String, Option<Schema>)>,
+    externals: Option<&'a mut R>,
 }
 
-impl<'a> ParseCtx<'a> {
+impl<'a, R> ParseCtx<'a, R>
+where
+    R: FnMut(&str) -> Result<Value, SchemaError>,
+{
     /// Resolve a local `#/a/b` pointer against the document root.
     /// `~0`/`~1` unescaping applied per RFC 6901.
     fn resolve_pointer(&self, ptr: &str) -> Result<&'a Value, SchemaError> {
@@ -399,9 +504,22 @@ impl<'a> ParseCtx<'a> {
     /// Intern a `$ref` pointer → arena id, parsing the target body
     /// once. Registration precedes body parsing so cyclic refs
     /// terminate (`defs[id]` filled after the body returns).
+    /// Non-`#` pointers route to the external resolver.
     fn intern(&mut self, ptr: &str, path: &str) -> Result<u32, SchemaError> {
-        if let Some(id) = self.interned.get(ptr) {
+        let key = if self.doc_base.is_empty() {
+            ptr.to_string()
+        } else {
+            format!("{}{}", self.doc_base, ptr)
+        };
+        if let Some(id) = self.interned.get(&key) {
             return Ok(*id);
+        }
+        let (doc, frag) = match ptr.split_once('#') {
+            Some((d, f)) => (d, format!("#{f}")),
+            None => (ptr, "#".to_string()),
+        };
+        if !doc.is_empty() {
+            return self.intern_external(doc, &frag, path);
         }
         let target = self.resolve_pointer(ptr)?;
         if !target.is_object() {
@@ -411,13 +529,46 @@ impl<'a> ParseCtx<'a> {
             });
         }
         let id = self.defs.len() as u32;
-        self.interned.insert(ptr.to_string(), id);
-        self.defs.push((ptr.to_string(), None));
+        self.interned.insert(key.clone(), id);
+        self.defs.push((key, None));
         // Refs inside a def body are resolved at *use* depth 0 —
         // the arena makes pointer indirection, not text nesting.
         let body = parse_node(target, ptr, 0, self)?;
         self.defs[id as usize].1 = Some(body);
         Ok(id)
+    }
+
+    /// Resolve an external ref `doc#frag`: the resolver supplies the
+    /// document; a sub-context parses `frag` inside it with `doc` as
+    /// the arena-key base, sharing the same defs/interned tables.
+    fn intern_external(&mut self, doc: &str, frag: &str, path: &str) -> Result<u32, SchemaError> {
+        // already interned under the external doc's base — skip the
+        // resolver round-trip (may be a file read or network fetch)
+        if let Some(id) = self.interned.get(&format!("{doc}{frag}")) {
+            return Ok(*id);
+        }
+        let resolver =
+            self.externals
+                .as_deref_mut()
+                .ok_or_else(|| SchemaError::UnsupportedKeyword {
+                    keyword: format!("external $ref `{doc}` (no resolver supplied)"),
+                    path: path.into(),
+                })?;
+        let doc_value = resolver(doc)?;
+        if !doc_value.is_object() {
+            return Err(SchemaError::UnsupportedKeyword {
+                keyword: format!("external $ref `{doc}` is not a schema document"),
+                path: path.into(),
+            });
+        }
+        let mut sub = ParseCtx {
+            root: &doc_value,
+            doc_base: doc,
+            interned: self.interned,
+            defs: self.defs,
+            externals: self.externals.as_deref_mut(),
+        };
+        sub.intern(frag, path)
     }
 }
 
@@ -436,12 +587,15 @@ fn child_path(parent: &str, key: &str) -> String {
     format!("{parent}.{key}")
 }
 
-fn parse_node(
+fn parse_node<R>(
     value: &Value,
     path: &str,
     depth: usize,
-    ctx: &mut ParseCtx<'_>,
-) -> Result<Schema, SchemaError> {
+    ctx: &mut ParseCtx<'_, R>,
+) -> Result<Schema, SchemaError>
+where
+    R: FnMut(&str) -> Result<Value, SchemaError>,
+{
     // Boolean subschemas (draft-6+): `true` accepts any value —
     // `additionalProperties: true` and `items: true` land here.
     // `false` (nothing accepts) can't lower — no empty-set node.
@@ -516,22 +670,46 @@ fn parse_node(
     // `enum` may co-declare `type` when redundant — every member's JSON
     // kind must agree with the declared type (real schemas write
     // {"type":"string","enum":[...]} routinely). `properties`/`items`
-    // remain mutually exclusive.
-    if obj.contains_key("enum") {
-        if obj.contains_key("properties")
-            || obj.contains_key("items")
-            || obj.contains_key("oneOf")
-            || obj.contains_key("anyOf")
-        {
+    // remain mutually exclusive. `const` is a single-member enum —
+    // when both appear, `const` must be a member.
+    // A union keyword takes precedence — `enum`/`const` conjoins with
+    // the union in the union dispatch below (members filter through
+    // the arms via `member_satisfies`).
+    if (obj.contains_key("enum") || obj.contains_key("const"))
+        && !(obj.contains_key("oneOf") || obj.contains_key("anyOf"))
+    {
+        if obj.contains_key("properties") || obj.contains_key("items") {
             return Err(SchemaError::InvalidEnum {
                 path: path.to_string(),
-                reason: "enum cannot be combined with properties/items/unions in v0".into(),
+                reason: "enum/const cannot be combined with properties/items".into(),
             });
         }
         if cons.array() || cons.object() {
             return Err(cons.misplaced(path));
         }
-        let schema = parse_enum(obj.get("enum").unwrap(), path)?;
+        let enum_src = match (obj.get("enum"), obj.get("const")) {
+            (Some(e), None) => e.clone(),
+            (None, Some(c)) => Value::Array(vec![c.clone()]),
+            (Some(e), Some(c)) => {
+                // both declared — const must be a member of enum
+                let ok = e.as_array().is_some_and(|ms| ms.iter().any(|m| m == c));
+                if !ok {
+                    return Err(SchemaError::InvalidEnum {
+                        path: child_path(path, "const"),
+                        reason: "const is not a member of the declared enum".into(),
+                    });
+                }
+                e.clone()
+            }
+            _ => {
+                return Err(SchemaError::Parse {
+                    line: 0,
+                    column: 0,
+                    message: "unreachable enum/const dispatch".into(),
+                })
+            }
+        };
+        let schema = parse_enum(&enum_src, path)?;
         let Schema::Enum(members) = schema else {
             unreachable!()
         };
@@ -597,21 +775,104 @@ fn parse_node(
         return Ok(schema);
     }
 
-    // `oneOf`/`anyOf` — union alternatives. Mutually exclusive with
-    // `enum`/`properties`/`items` (a node is one shape); a co-declared
-    // scalar `type` is tolerated as a consistent annotation (the
-    // alternatives carry their own kinds — the union is a subset).
+    // `allOf` — conjunction of arms, folded through `conjoin`. The
+    // merge engine is bounded: arms that can't intersect (distinct
+    // patterns, unresolvable `not`, etc.) reject honestly.
+    if let Some(all_of) = obj.get("allOf") {
+        let arr = all_of.as_array().ok_or_else(|| SchemaError::Parse {
+            line: 0,
+            column: 0,
+            message: "allOf must be a non-empty array of subschemas".into(),
+        })?;
+        if arr.is_empty() {
+            return Err(SchemaError::Parse {
+                line: 0,
+                column: 0,
+                message: "allOf must be a non-empty array of subschemas".into(),
+            });
+        }
+        // node's own keys conjoin too — `{"allOf":…, "type":…}` =
+        // sibling-shape ∩ fold(arms), same as `$ref` siblings.
+        let mut sib_map = serde_json::Map::new();
+        for (k, v) in obj {
+            if k != "allOf" {
+                sib_map.insert(k.clone(), v.clone());
+            }
+        }
+        let mut it = arr.iter().enumerate();
+        let (i0, first) = it.next().unwrap_or((0, &Value::Null));
+        let mut acc = parse_node(
+            first,
+            &child_path(path, &format!("allOf[{i0}]")),
+            depth + 1,
+            ctx,
+        )?;
+        for (i, arm) in it {
+            let arm = parse_node(
+                arm,
+                &child_path(path, &format!("allOf[{i}]")),
+                depth + 1,
+                ctx,
+            )?;
+            acc = conjoin(&acc, &arm, ctx, path)?;
+        }
+        if !sib_map.is_empty() {
+            let sib = parse_node(&Value::Object(sib_map), path, depth, ctx)?;
+            acc = conjoin(&acc, &sib, ctx, path)?;
+        }
+        return Ok(acc);
+    }
+
+    // `not` — parse-only `Schema::Not`; expressible only inside a
+    // conjunction (`allOf` arm, or `$ref`/shape conjoin). A `Not`
+    // reaching any other position fails to lower.
+    if let Some(inner) = obj.get("not") {
+        // node's own siblings conjoin: `{"not": X, "type": …}` =
+        // shape ∩ Not(X).
+        let mut sib_map = serde_json::Map::new();
+        for (k, v) in obj {
+            if k != "not" {
+                sib_map.insert(k.clone(), v.clone());
+            }
+        }
+        // The supported `not` target — `{type:object, required:[ks]}`
+        // — is a *spec* object (open, keys required); the dialect's
+        // closed-default would make required∉properties a parse error
+        // before conjoin sees it. Synthesize the marker directly when
+        // the form matches; anything else parses normally and
+        // `conjoin_not` rejects it later.
+        let inner_schema = match not_required_only(inner) {
+            Some(required) => Schema::Object {
+                properties: Vec::new(),
+                required,
+                map: Some(ObjectMap {
+                    patterns: Vec::new(),
+                    additional: Some(Box::new(Schema::Any)),
+                }),
+                min_props: 0,
+                max_props: None,
+            },
+            None => parse_node(inner, &child_path(path, "not"), depth + 1, ctx)?,
+        };
+        let not = Schema::Not(Box::new(inner_schema));
+        if sib_map.is_empty() {
+            return Ok(not);
+        }
+        let sib = parse_node(&Value::Object(sib_map), path, depth, ctx)?;
+        return conjoin(&sib, &not, ctx, path);
+    }
+
+    // `oneOf`/`anyOf` — union alternatives. A co-declared
+    // `enum`/`properties`/`items`/`type`/constraints node conjoins
+    // the union with its sibling shape (`{properties:…, oneOf:…}` =
+    // Object ∩ Union — distributes per arm).
     for key in ["oneOf", "anyOf"] {
         if let Some(alts) = obj.get(key) {
-            if obj.contains_key("enum")
-                || obj.contains_key("properties")
-                || obj.contains_key("items")
-                || cons.any()
-                || (key == "oneOf" && obj.contains_key("anyOf"))
+            if (key == "oneOf" && obj.contains_key("anyOf"))
                 || (key == "anyOf" && obj.contains_key("oneOf"))
             {
                 return Err(SchemaError::UnsupportedKeyword {
-                    keyword: format!("{key} combined with enum/properties/items/other-union"),
+                    keyword: format!("{key} combined with other-union"),
                     path: child_path(path, key),
                 });
             }
@@ -636,7 +897,18 @@ fn parse_node(
                     ctx,
                 )?);
             }
-            return Ok(Schema::Union(subs));
+            let union = Schema::Union(subs);
+            let mut sib_map = serde_json::Map::new();
+            for (k, v) in obj {
+                if k != key {
+                    sib_map.insert(k.clone(), v.clone());
+                }
+            }
+            if sib_map.is_empty() {
+                return Ok(union);
+            }
+            let sib = parse_node(&Value::Object(sib_map), path, depth, ctx)?;
+            return conjoin(&sib, &union, ctx, path);
         }
     }
 
@@ -695,13 +967,59 @@ fn parse_node(
             if cons.string() || cons.array() || cons.bounds.any() {
                 return Err(cons.misplaced(path));
             }
-            parse_object(obj, path, depth, &cons, ctx)
+            // bare `{type:object}` (no shape keywords) is "any object" —
+            // matching `routed_union`'s unconstrained object arm. The
+            // closed-object default applies only to shapes that carry
+            // their own `properties`/map keywords.
+            let has_shape = obj.keys().any(|k| {
+                matches!(
+                    k.as_str(),
+                    "properties" | "required" | "additionalProperties" | "patternProperties"
+                )
+            });
+            if has_shape {
+                parse_object(obj, path, depth, &cons, ctx)
+            } else {
+                let mut o = open_object();
+                if let Schema::Object {
+                    min_props,
+                    max_props,
+                    ..
+                } = &mut o
+                {
+                    *min_props = cons.min_props.unwrap_or(0);
+                    *max_props = cons.max_props;
+                }
+                Ok(o)
+            }
         }
         "array" => {
             if cons.string() || cons.object() || cons.bounds.any() {
                 return Err(cons.misplaced(path));
             }
-            parse_array(obj, path, depth, &cons, ctx)
+            // bare `{type:array}` = "array of anything" (spec-exact)
+            if obj.contains_key("items") {
+                parse_array(obj, path, depth, &cons, ctx)
+            } else {
+                // `uniqueItems` on Any-elements can't dedupe composites
+                if cons.unique {
+                    return Err(SchemaError::UnsupportedKeyword {
+                        keyword: "uniqueItems on composite elements".into(),
+                        path: child_path(path, "uniqueItems"),
+                    });
+                }
+                let mut a = open_array();
+                if let Schema::Array {
+                    min_items,
+                    max_items,
+                    ..
+                } = &mut a
+                {
+                    *min_items = cons.min_items.unwrap_or(0);
+                    *max_items = cons.max_items;
+                }
+                Ok(a)
+            }
         }
         "string" => {
             if cons.array() || cons.object() || cons.bounds.any() || shape_keys(obj) {
@@ -822,14 +1140,17 @@ fn open_array() -> Schema {
 /// routes to whichever kind arm it constrains; unconstrained kinds admit
 /// the whole kind. A keyword finding no compatible arm rejects — nothing
 /// is silently dropped.
-fn routed_union(
+fn routed_union<R>(
     obj: &serde_json::Map<String, Value>,
     path: &str,
     depth: usize,
     cons: &Cons,
-    ctx: &mut ParseCtx<'_>,
+    ctx: &mut ParseCtx<'_, R>,
     names: &[&str],
-) -> Result<Schema, SchemaError> {
+) -> Result<Schema, SchemaError>
+where
+    R: FnMut(&str) -> Result<Value, SchemaError>,
+{
     if obj.contains_key("enum") {
         return Err(SchemaError::UnsupportedKeyword {
             keyword: "type-array combined with enum".into(),
@@ -1164,13 +1485,16 @@ fn parse_enum(value: &Value, path: &str) -> Result<Schema, SchemaError> {
     Ok(Schema::Enum(values))
 }
 
-fn parse_object(
+fn parse_object<R>(
     obj: &serde_json::Map<String, Value>,
     path: &str,
     depth: usize,
     cons: &Cons,
-    ctx: &mut ParseCtx<'_>,
-) -> Result<Schema, SchemaError> {
+    ctx: &mut ParseCtx<'_, R>,
+) -> Result<Schema, SchemaError>
+where
+    R: FnMut(&str) -> Result<Value, SchemaError>,
+{
     // patternProperties — key regexes → value schemas. Pairwise
     // disjointness is required: a key matching two entries would need
     // value-level conjunction the mask can't express, so overlap
@@ -1300,13 +1624,16 @@ fn parse_object(
     })
 }
 
-fn parse_array(
+fn parse_array<R>(
     obj: &serde_json::Map<String, Value>,
     path: &str,
     depth: usize,
     cons: &Cons,
-    ctx: &mut ParseCtx<'_>,
-) -> Result<Schema, SchemaError> {
+    ctx: &mut ParseCtx<'_, R>,
+) -> Result<Schema, SchemaError>
+where
+    R: FnMut(&str) -> Result<Value, SchemaError>,
+{
     // Absent `items` = unconstrained elements (spec semantics —
     // `{"type":"array","minItems":1}` is "non-empty array of anything").
     let elem = match obj.get("items") {
@@ -1367,21 +1694,30 @@ fn conjunction_err(path: &str, why: &str) -> SchemaError {
 /// Mergeable: `Any` absorbs, `Ref` resolves through the defs arena,
 /// unions distribute (unsatisfiable arms drop), enums intersect/filter,
 /// same-kind leaves merge constraints. Everything else rejects.
-fn conjoin(a: &Schema, b: &Schema, ctx: &ParseCtx<'_>, path: &str) -> Result<Schema, SchemaError> {
+fn conjoin<R>(
+    a: &Schema,
+    b: &Schema,
+    ctx: &ParseCtx<'_, R>,
+    path: &str,
+) -> Result<Schema, SchemaError> {
     conjoin_inner(a, b, ctx, path, CONJOIN_FUEL)
 }
 
-fn resolve_def<'a>(ctx: &'a ParseCtx<'_>, id: u32, path: &str) -> Result<&'a Schema, SchemaError> {
+fn resolve_def<'a, R>(
+    ctx: &'a ParseCtx<'a, R>,
+    id: u32,
+    path: &str,
+) -> Result<&'a Schema, SchemaError> {
     ctx.defs
         .get(id as usize)
         .and_then(|d| d.1.as_ref())
         .ok_or_else(|| conjunction_err(path, "cyclic $ref in conjunction"))
 }
 
-fn conjoin_inner(
+fn conjoin_inner<R>(
     a: &Schema,
     b: &Schema,
-    ctx: &ParseCtx<'_>,
+    ctx: &ParseCtx<'_, R>,
     path: &str,
     fuel: u8,
 ) -> Result<Schema, SchemaError> {
@@ -1401,8 +1737,16 @@ fn conjoin_inner(
             for arm in arms.iter() {
                 for arm2 in other.iter() {
                     if let Ok(c) = conjoin_inner(arm, arm2, ctx, path, fuel - 1) {
-                        if !out.contains(&c) {
-                            out.push(c);
+                        match c {
+                            Schema::Union(cs) => {
+                                for c in cs {
+                                    if !out.contains(&c) {
+                                        out.push(c);
+                                    }
+                                }
+                            }
+                            c if !out.contains(&c) => out.push(c),
+                            _ => {}
                         }
                     }
                 }
@@ -1422,8 +1766,16 @@ fn conjoin_inner(
             let mut out = Vec::with_capacity(arms.len());
             for arm in arms.iter() {
                 if let Ok(c) = conjoin_inner(arm, b, ctx, path, fuel - 1) {
-                    if !out.contains(&c) {
-                        out.push(c);
+                    match c {
+                        Schema::Union(cs) => {
+                            for c in cs {
+                                if !out.contains(&c) {
+                                    out.push(c);
+                                }
+                            }
+                        }
+                        c if !out.contains(&c) => out.push(c),
+                        _ => {}
                     }
                 }
             }
@@ -1442,8 +1794,16 @@ fn conjoin_inner(
             let mut out = Vec::with_capacity(arms.len());
             for arm in arms.iter() {
                 if let Ok(c) = conjoin_inner(a, arm, ctx, path, fuel - 1) {
-                    if !out.contains(&c) {
-                        out.push(c);
+                    match c {
+                        Schema::Union(cs) => {
+                            for c in cs {
+                                if !out.contains(&c) {
+                                    out.push(c);
+                                }
+                            }
+                        }
+                        c if !out.contains(&c) => out.push(c),
+                        _ => {}
                     }
                 }
             }
@@ -1460,6 +1820,12 @@ fn conjoin_inner(
         }
         (Schema::Enum(members), _) => filter_enum(members, b, ctx, path, fuel),
         (_, Schema::Enum(members)) => filter_enum(members, a, ctx, path, fuel),
+        // `Not{required-only object} ∩ closed object` — "not all of
+        // [ks] present" = union over each k of the object with k
+        // forbidden (github-workflow's branches/branches-ignore
+        // mutual-exclusion idiom). Other `not` shapes reject.
+        (Schema::Not(inner), _) => conjoin_not(inner, b, ctx, path, fuel),
+        (_, Schema::Not(inner)) => conjoin_not(inner, a, ctx, path, fuel),
         (
             Schema::String {
                 min_len: l1,
@@ -1536,7 +1902,7 @@ fn conjoin_inner(
                 unique: *u1 || *u2,
             })
         }
-        (Schema::Object { .. }, Schema::Object { .. }) => conjoin_objects(a, b, path),
+        (Schema::Object { .. }, Schema::Object { .. }) => conjoin_objects(a, b, ctx, path, fuel),
         _ => Err(conjunction_err(path, "kind mismatch")),
     }
 }
@@ -1549,10 +1915,10 @@ fn opt_min(a: Option<u32>, b: Option<u32>) -> Option<u32> {
 }
 
 /// Enum members surviving `member_satisfies` against `s`.
-fn filter_enum(
+fn filter_enum<R>(
     members: &[EnumValue],
     s: &Schema,
-    ctx: &ParseCtx<'_>,
+    ctx: &ParseCtx<'_, R>,
     path: &str,
     fuel: u8,
 ) -> Result<Schema, SchemaError> {
@@ -1570,7 +1936,7 @@ fn filter_enum(
 
 /// Does literal `v` satisfy schema `s`? (Scalar members only — enum
 /// members can't be objects/arrays, so composite schemas reject.)
-fn member_satisfies(v: &EnumValue, s: &Schema, ctx: &ParseCtx<'_>, fuel: u8) -> bool {
+fn member_satisfies<R>(v: &EnumValue, s: &Schema, ctx: &ParseCtx<'_, R>, fuel: u8) -> bool {
     if fuel == 0 {
         return false;
     }
@@ -1607,7 +1973,7 @@ fn member_satisfies(v: &EnumValue, s: &Schema, ctx: &ParseCtx<'_>, fuel: u8) -> 
         },
         Schema::Boolean => matches!(v, EnumValue::Bool(_)),
         Schema::Null => matches!(v, EnumValue::Null),
-        Schema::Object { .. } | Schema::Array { .. } => false,
+        Schema::Object { .. } | Schema::Array { .. } | Schema::Not(_) => false,
     }
 }
 
@@ -1696,15 +2062,280 @@ fn is_open_object(s: &Schema) -> bool {
 /// Restricted `Object ∩ Object`: an open side absorbs, identical sides
 /// collapse — everything deeper (shared-field subschema intersections,
 /// map/field-name conjunction) is honest-Err for now.
-fn conjoin_objects(a: &Schema, b: &Schema, path: &str) -> Result<Schema, SchemaError> {
-    if is_open_object(a) {
-        Ok(b.clone())
-    } else if is_open_object(b) || a == b {
-        Ok(a.clone())
-    } else {
-        Err(conjunction_err(
-            path,
-            "two constrained objects can't intersect yet",
-        ))
+/// Raw-JSON check for the supported `not` target:
+/// `{type:"object"?, required:[<strings>+], <annotations only>}`.
+/// Synthesized rather than `parse_node`'d because the dialect's
+/// closed-default would reject required∉properties outright — and the
+/// complement semantics we implement need only the key list.
+fn not_required_only(v: &Value) -> Option<Vec<String>> {
+    let obj = v.as_object()?;
+    let required = obj.get("required")?.as_array()?;
+    let ty_ok = obj.get("type").is_none_or(|t| t.as_str() == Some("object"));
+    let rest_ok = obj
+        .keys()
+        .all(|k| matches!(k.as_str(), "required" | "type") || ignorable_key(k));
+    if !ty_ok || !rest_ok || required.is_empty() {
+        return None;
     }
+    required
+        .iter()
+        .map(|v| v.as_str().map(str::to_string))
+        .collect()
+}
+
+/// `not{<inner>} ∩ s`. Supported inner shape: a required-only object
+/// (`{type:object, required:[ks]}`) intersected with a CLOSED object —
+/// "not all of `ks` present" = union over each k of `s` with k
+/// forbidden. Any key `s` already can't carry makes the whole `not`
+/// vacuous → `s` passes unchanged.
+fn conjoin_not<R>(
+    inner: &Schema,
+    s: &Schema,
+    ctx: &ParseCtx<'_, R>,
+    path: &str,
+    fuel: u8,
+) -> Result<Schema, SchemaError> {
+    if fuel == 0 {
+        return Err(conjunction_err(path, "ref-resolution depth"));
+    }
+    // resolve refs on the not-target
+    if let Schema::Ref(id) = inner {
+        return conjoin_not(resolve_def(ctx, *id, path)?, s, ctx, path, fuel - 1);
+    }
+    let Schema::Object {
+        properties,
+        required,
+        map,
+        ..
+    } = inner
+    else {
+        return Err(conjunction_err(
+            path,
+            "`not` needs a required-only object target",
+        ));
+    };
+    let _ = map;
+    if !properties.is_empty() || required.is_empty() {
+        return Err(conjunction_err(
+            path,
+            "`not` supports only {type:object, required:[…]} targets",
+        ));
+    }
+    let Schema::Object {
+        properties: sp,
+        required: sr,
+        map: sm,
+        min_props,
+        max_props,
+    } = s
+    else {
+        // `Not{required-obj} ∩ non-object` — non-objects trivially
+        // satisfy "not all keys present" → pass through.
+        return Ok(s.clone());
+    };
+    if !map_is_closed(sm) {
+        return Err(conjunction_err(
+            path,
+            "`not` over an open/mapped object can't negate keys",
+        ));
+    }
+    let mut arms = Vec::with_capacity(required.len());
+    for k in required {
+        if !sp.iter().any(|(n, _)| n == k) {
+            // s already can't carry k — "k absent" is always true.
+            return Ok(s.clone());
+        }
+        if sr.contains(k) {
+            // s always carries k — the "k absent" arm is empty.
+            continue;
+        }
+        arms.push(Schema::Object {
+            properties: sp.iter().filter(|(n, _)| n != k).cloned().collect(),
+            required: sr.clone(),
+            map: sm.clone(),
+            min_props: *min_props,
+            max_props: *max_props,
+        });
+    }
+    if arms.is_empty() {
+        Err(conjunction_err(path, "`not` excludes every key s requires"))
+    } else if arms.len() == 1 {
+        match arms.pop() {
+            Some(c) => Ok(c),
+            None => Err(conjunction_err(path, "empty intersection")),
+        }
+    } else {
+        Ok(Schema::Union(arms))
+    }
+}
+
+/// Object map admits no key beyond `properties` — the `map: None` case
+/// (keyword absent) and `{patterns: [], additional: None}` both count.
+fn map_is_closed(map: &Option<ObjectMap>) -> bool {
+    match map {
+        None => true,
+        Some(m) => m.patterns.is_empty() && m.additional.is_none(),
+    }
+}
+
+/// The schema a key routes to on one object side: named `properties`
+/// first, then first matching `patternProperties`, then `additional`.
+fn key_route<'s>(
+    properties: &'s [(String, Schema)],
+    map: &'s Option<ObjectMap>,
+    key: &str,
+) -> Option<&'s Schema> {
+    if let Some((_, s)) = properties.iter().find(|(n, _)| n == key) {
+        return Some(s);
+    }
+    let m = map.as_ref()?;
+    for (dfa, s) in &m.patterns {
+        if dfa.matches(key) {
+            return Some(s);
+        }
+    }
+    m.additional.as_deref()
+}
+
+/// `Object ∩ Object` — key-level intersection. A key survives iff both
+/// sides admit it; its value schema conjoins both sides' routes. Named
+/// keys fold through the other side's map routing; un-named-key
+/// admission merges patterns (one side patternless, or equal sources)
+/// and additional (both open) — anything deeper rejects honestly.
+fn conjoin_objects<R>(
+    a: &Schema,
+    b: &Schema,
+    ctx: &ParseCtx<'_, R>,
+    path: &str,
+    fuel: u8,
+) -> Result<Schema, SchemaError> {
+    if fuel == 0 {
+        return Err(conjunction_err(path, "ref-resolution depth"));
+    }
+    if is_open_object(a) {
+        return Ok(b.clone());
+    }
+    if is_open_object(b) {
+        return Ok(a.clone());
+    }
+    let (
+        Schema::Object {
+            properties: pa,
+            required: ra,
+            map: ma,
+            min_props: mna,
+            max_props: mxa,
+        },
+        Schema::Object {
+            properties: pb,
+            required: rb,
+            map: mb,
+            min_props: mnb,
+            max_props: mxb,
+        },
+    ) = (a, b)
+    else {
+        return Err(conjunction_err(path, "object ∩ non-object"));
+    };
+
+    // named-key intersection: every name admitted on both sides.
+    let mut names: Vec<&str> = Vec::new();
+    for (n, _) in pa.iter().chain(pb.iter()) {
+        if !names.contains(&n.as_str()) {
+            names.push(n);
+        }
+    }
+    let mut properties: Vec<(String, Schema)> = Vec::new();
+    for k in names {
+        // one side not admitting a key drops it from the intersection
+        if let (Some(sa), Some(sb)) = (key_route(pa, ma, k), key_route(pb, mb, k)) {
+            let c = conjoin_inner(sa, sb, ctx, path, fuel - 1)?;
+            properties.push((k.to_string(), c));
+        }
+    }
+
+    // un-named-key admission: patterns merge only when a side has none
+    // (the other side's patterns fold through its `additional`), or
+    // both sides share identical pattern source lists.
+    let (pat_a, pat_b) = (
+        ma.as_ref().map(|m| &m.patterns[..]).unwrap_or(&[]),
+        mb.as_ref().map(|m| &m.patterns[..]).unwrap_or(&[]),
+    );
+    let (add_a, add_b) = (
+        ma.as_ref().and_then(|m| m.additional.as_deref()),
+        mb.as_ref().and_then(|m| m.additional.as_deref()),
+    );
+    let mut patterns: Vec<(Arc<crate::pattern::PatternDfa>, Schema)> = Vec::new();
+    if !pat_a.is_empty() && !pat_b.is_empty() {
+        let same_sources = pat_a.len() == pat_b.len()
+            && pat_a
+                .iter()
+                .zip(pat_b.iter())
+                .all(|((x, _), (y, _))| x.source() == y.source());
+        if !same_sources {
+            return Err(conjunction_err(
+                path,
+                "patternProperties ∩ patternProperties needs identical source lists",
+            ));
+        }
+        for ((dfa, sa), (_, sb)) in pat_a.iter().zip(pat_b.iter()) {
+            patterns.push((dfa.clone(), conjoin_inner(sa, sb, ctx, path, fuel - 1)?));
+        }
+    } else {
+        let (pat, other_add) = if !pat_a.is_empty() {
+            (pat_a, add_b)
+        } else {
+            (pat_b, add_a)
+        };
+        if let Some(oa) = other_add {
+            for (dfa, s) in pat {
+                patterns.push((dfa.clone(), conjoin_inner(s, oa, ctx, path, fuel - 1)?));
+            }
+        }
+    }
+    let additional = match (add_a, add_b) {
+        (Some(x), Some(y)) => Some(Box::new(conjoin_inner(x, y, ctx, path, fuel - 1)?)),
+        _ => None,
+    };
+
+    // required: union of both sides; every required name must still be
+    // admissible (named prop, pattern match, or open additional).
+    let mut required: Vec<String> = ra.clone();
+    for k in rb {
+        if !required.contains(k) {
+            required.push(k.clone());
+        }
+    }
+    for k in &required {
+        let admitted = properties.iter().any(|(n, _)| n == k)
+            || patterns.iter().any(|(d, _)| d.matches(k))
+            || additional.is_some();
+        if !admitted {
+            return Err(conjunction_err(
+                path,
+                &format!("required key `{k}` is unadmissible in the intersection"),
+            ));
+        }
+    }
+
+    let (min_props, max_props) = ((*mna).max(*mnb), opt_min(*mxa, *mxb));
+    if let Some(hi) = max_props {
+        if min_props > hi {
+            return Err(conjunction_err(path, "contradictory property bounds"));
+        }
+    }
+    Ok(Schema::Object {
+        properties,
+        required,
+        map: if patterns.is_empty() && additional.is_none() {
+            None
+        } else {
+            Some(ObjectMap {
+                patterns,
+                additional,
+            })
+        },
+        min_props,
+        max_props,
+    })
 }

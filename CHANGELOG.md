@@ -27,7 +27,7 @@ notes).
 - Python packaging: `mcp` is an optional extra (`agentir[mcp]`), not a
   hard dependency
 - Schema dialect expanded — real-schema coverage (schemastore):
-  tsconfig 96.4%, package.json 91.9%, github-workflow 85.9%
+  package.json 100%, github-workflow 99.8%, tsconfig 99.5%
   (`benchmarks/DIALECT_AUDIT.md`):
   - unions: `oneOf`/`anyOf`/`type` arrays (nullable idiom)
   - literal leaves: `boolean`/`null`/`number` types, float/bool/null
@@ -43,6 +43,15 @@ notes).
     masking)
   - maps: `additionalProperties` `false`/`true`/subschema +
     `patternProperties` (disjointness enforced at parse)
+  - conjunction: `$ref` siblings + `allOf` fold through a bounded
+    `conjoin` engine (union distribution, enum filtering, leaf merges);
+    union nodes carry shape/constraint/`enum` siblings per-arm;
+    required-only `not` mutual-exclusion over closed objects
+  - `const` (single-member enum); typeless/type-array constraint routing
+    to compatible union arms; absent `items` = unconstrained elements
+  - external `$ref` via `parse_schema_doc_with` /
+    `Artifact::compile_with` / `--external uri=path` on `validate` and
+    `compile` — fetched documents intern into the same defs arena
 - Marketing site completed — all footer nav pages (about, blog,
   contact, enterprise, privacy, terms); brand/ guidelines site
 - Repo completeness: PR template with moat checklist,

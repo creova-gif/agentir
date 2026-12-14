@@ -57,6 +57,9 @@ enum Command {
         /// --tokenizer). 0 = live-compute only (default).
         #[arg(long, default_value_t = 0)]
         mask_table_budget: usize,
+        /// External schema resolver — `uri=path` (repeatable).
+        #[arg(long, value_parser = parse_external)]
+        external: Vec<(String, String)>,
     },
     /// Validate a schema against the v0 dialect without emitting an artifact.
     /// Exit 0 = valid, 1 = invalid, 2 = unreadable.
@@ -66,6 +69,10 @@ enum Command {
         /// Emit machine-readable JSON
         #[arg(long)]
         json: bool,
+        /// External schema resolver — `uri=path` supplies the document
+        /// body for `{"$ref": "<uri>"}` (repeatable).
+        #[arg(long, value_parser = parse_external)]
+        external: Vec<(String, String)>,
     },
     /// Inspect a compiled .air artifact: dialect, tokenizer binding,
     /// mask-table coverage, and the grammar IR tree.
@@ -273,13 +280,19 @@ fn main() {
             output,
             tokenizer,
             mask_table_budget,
+            external,
         }) => compile(
             &schema,
             output.as_deref(),
             tokenizer.as_deref(),
             mask_table_budget,
+            external,
         ),
-        Some(Command::Validate { schema, json }) => validate(&schema, json),
+        Some(Command::Validate {
+            schema,
+            json,
+            external,
+        }) => validate(&schema, json, external),
         Some(Command::Inspect { artifact }) => inspect(&artifact),
         Some(Command::Explain {
             artifact,
@@ -375,13 +388,28 @@ fn doctor(tokenizer: Option<&str>, artifact: Option<&str>) {
     }
 }
 
-fn compile(schema: &str, output: Option<&str>, tokenizer: Option<&str>, mask_table_budget: usize) {
+fn compile(
+    schema: &str,
+    output: Option<&str>,
+    tokenizer: Option<&str>,
+    mask_table_budget: usize,
+    external: Vec<(String, String)>,
+) {
     let src = match std::fs::read_to_string(schema) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("agentir compile: cannot read {schema}: {e}");
             std::process::exit(2);
         }
+    };
+    let docs = external_docs(&external);
+    let mut resolver = |uri: &str| {
+        docs.get(uri)
+            .cloned()
+            .ok_or_else(|| agentir_core::SchemaError::UnsupportedKeyword {
+                keyword: format!("external $ref `{uri}` — pass --external {uri}=<path>"),
+                path: "$".into(),
+            })
     };
     let artifact = match (tokenizer, mask_table_budget) {
         (Some(tok_path), budget) if budget > 0 => {
@@ -392,7 +420,12 @@ fn compile(schema: &str, output: Option<&str>, tokenizer: Option<&str>, mask_tab
                     std::process::exit(2);
                 }
             };
-            match agentir_core::Artifact::compile_with_table(&src, &vocab, budget) {
+            match agentir_core::Artifact::compile_with_table_and(
+                &src,
+                &vocab,
+                budget,
+                &mut resolver,
+            ) {
                 Ok((a, t)) => {
                     eprintln!(
                         "agentir compile: mask table — {} states, {} frontier, {} exact-escape skipped, coverage {:.1}%, budget_exceeded={}",
@@ -418,13 +451,13 @@ fn compile(schema: &str, output: Option<&str>, tokenizer: Option<&str>, mask_tab
                     std::process::exit(2);
                 }
             };
-            agentir_core::Artifact::compile_for_vocab(&src, &vocab)
+            agentir_core::Artifact::compile_for_vocab_with(&src, &vocab, &mut resolver)
         }
         (None, budget) if budget > 0 => {
             eprintln!("agentir compile: --mask-table-budget requires --tokenizer");
             std::process::exit(2);
         }
-        (None, _) => agentir_core::Artifact::compile(&src),
+        (None, _) => agentir_core::Artifact::compile_with(&src, &mut resolver),
     };
     let artifact = match artifact {
         Ok(a) => a,
@@ -459,7 +492,40 @@ fn compile(schema: &str, output: Option<&str>, tokenizer: Option<&str>, mask_tab
     }
 }
 
-fn validate(schema: &str, json_out: bool) {
+/// `--external uri=path` — maps a `$ref` document URI to a local file.
+fn parse_external(s: &str) -> Result<(String, String), String> {
+    let (uri, path) = s
+        .split_once('=')
+        .ok_or_else(|| "expected uri=path".to_string())?;
+    if uri.is_empty() || path.is_empty() {
+        return Err("expected non-empty uri and path".to_string());
+    }
+    Ok((uri.to_string(), path.to_string()))
+}
+
+/// Load `uri=path` pairs into a resolver map of parsed JSON docs.
+fn external_docs(
+    external: &[(String, String)],
+) -> std::collections::HashMap<String, serde_json::Value> {
+    let mut out = std::collections::HashMap::new();
+    for (uri, path) in external {
+        match std::fs::read_to_string(path)
+            .map_err(|e| e.to_string())
+            .and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string()))
+        {
+            Ok(v) => {
+                out.insert(uri.clone(), v);
+            }
+            Err(e) => {
+                eprintln!("agentir: cannot load --external {uri}={path}: {e}");
+                std::process::exit(2);
+            }
+        }
+    }
+    out
+}
+
+fn validate(schema: &str, json_out: bool, external: Vec<(String, String)>) {
     let src = match std::fs::read_to_string(schema) {
         Ok(s) => s,
         Err(e) => {
@@ -467,7 +533,16 @@ fn validate(schema: &str, json_out: bool) {
             std::process::exit(2);
         }
     };
-    match agentir_core::compile_schema_doc(&src) {
+    let docs = external_docs(&external);
+    let mut resolver = |uri: &str| {
+        docs.get(uri)
+            .cloned()
+            .ok_or_else(|| agentir_core::SchemaError::UnsupportedKeyword {
+                keyword: format!("external $ref `{uri}` — pass --external {uri}=<path>"),
+                path: "$".into(),
+            })
+    };
+    match agentir_core::compile_schema_doc_with(&src, &mut resolver) {
         Ok((node, defs)) => {
             let (mut nodes, mut fields, mut enums) = ir_stats(&node);
             for d in &defs {

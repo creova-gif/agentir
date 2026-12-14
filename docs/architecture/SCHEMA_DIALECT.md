@@ -40,13 +40,20 @@ kinds may mix with kind names.
 
 ### Constraints
 
-- Constraint keywords apply only on compatible kinds; misplacement is a
-  `MisplacedConstraint` error.
+- Constraint keywords apply only on compatible kinds; a constraint on a
+  *wrong-typed* scalar node (e.g. `minLength` with `type: "integer"`) is
+  a `MisplacedConstraint` error.
+- **Typeless / type-array nodes route constraints to compatible kind
+  arms.** `{"pattern": "..."}` with no `type` lowers to a union where the
+  string arm is constrained and other kinds are unconstrained —
+  spec-exact ("other kinds unconstrained"). `type: ["object","string"]`
+  routes `properties`/`required` to the object arm and `minLength` to the
+  string arm. A kind arm with no applicable constraint stays open.
 - Constraints may co-declare with `enum` and filter its members (members
   violating a bound are dropped; an all-filtered enum is an error).
-- Constraint keywords are **not** supported on union nodes
-  (`oneOf`/`anyOf`/type-arrays) — conjunction over alternatives is
-  unexpressible and rejects honestly.
+- Constraint and shape siblings **conjoin onto union nodes**
+  (`oneOf`/`anyOf`) via the same bounded merge as `$ref` siblings — each
+  arm intersects the sibling; unsatisfiable arms drop.
 - `uniqueItems` dedupes scalar element values (numbers compare by value:
   `1` ≡ `1.0`).
 
@@ -55,17 +62,21 @@ kinds may mix with kind names.
 `{"enum": [...]}` — non-empty array of literals: strings, integers,
 numbers, booleans, or `null`. Rejects: empty array, objects/arrays as
 members, non-array form. May co-declare a compatible `type` (redundant,
-not a constraint) and compatible constraint keywords (which filter
-members). Float members match by numeric value — `enum: [1.5]` admits
-`1.50`.
+not a constraint), compatible constraint keywords (which filter
+members), and union keywords (members are filtered per-arm through the
+conjoin engine). Float members match by numeric value — `enum: [1.5]`
+admits `1.50`.
+
+`const` is supported as the degenerate single-member `enum`. `const` +
+`enum` co-existing requires the const value to be a member.
 
 ## Unions
 
 `oneOf` / `anyOf` — each alternative a subschema; lowers to a
 nondeterministic union. `oneOf`'s exclusivity is unenforced (treated as
-`anyOf`, a conformant superset). Unions are exclusive with
-`enum`/`properties`/`items`/other union keywords and with constraint
-keywords on the same node.
+`anyOf`, a conformant superset). Shape/constraint/`enum` siblings on a
+union node conjoin per-arm (see Constraints). `oneOf` + `anyOf` on the
+same node still rejects — two independent union axes are unexpressible.
 
 ## `$ref`
 
@@ -89,31 +100,59 @@ only, open objects absorb into typed objects). Unmergeable
 intersections — two constrained objects, distinct patterns, cross-kind
 — reject honestly.
 
-Rejected: external refs (`http://…`, `file://…`, other documents),
-dangling pointers, pointers to non-schema targets, and pure-ref
-cycles. Annotation siblings
+**External `$ref` (`doc.json`, `doc.json#/ptr`, URIs)** resolves
+through the caller's resolver callback — `parse_schema_doc_with`,
+`Artifact::compile_with`, or CLI `--external <uri=path>` (repeatable).
+The fetched document parses into the same defs arena; nested pointers
+into it (`doc.json#/$defs/x`) work identically to local refs. Without a
+resolver, external refs reject with an actionable error. Relative-URI
+base resolution beyond exact key match is out of scope — pass every URI
+the schema uses.
+
+Rejected: dangling pointers, pointers to non-schema targets, and
+pure-ref cycles. Annotation siblings
 (`title`, `description`, `default`, `examples`, `deprecated`, `format`,
-`readOnly`, `writeOnly`, markdown annotations, `x-*`) and the
-`$defs`/`definitions` containers co-exist freely.
+`readOnly`, `writeOnly`, markdown annotations, vendor keys below, `x-*`)
+and the `$defs`/`definitions` containers co-exist freely.
+
+## Conjunction — `allOf` / `not` / `const`
+
+- **`allOf: [arms]`** folds through the `conjoin` engine — the arms'
+  intersection. Field-wise object merges, union distribution, enum
+  filtering, and leaf merges work identically to `$ref` siblings;
+  unmergeable arms reject honestly.
+- **`not` — required-only mutual exclusion** is expressible:
+  `{"not": {"type":"object","required":["a","b"]}}` conjoined onto a
+  closed object lowers to the union of closed objects each missing one
+  required key ("a absent OR b absent"). `not` in any other position or
+  shape (outside a conjunction, non-required inner form) rejects —
+  general negation is unexpressible as a state machine.
+- **`const`** — see `enum`.
 
 ## Keywords
 
-**Interpreted:** `type`, `enum`, `oneOf`, `anyOf`, `properties`,
-`required`, `items`, `additionalProperties`, `patternProperties`,
-`minItems`, `maxItems`, `uniqueItems`, `minLength`, `maxLength`,
-`pattern`, `minProperties`, `maxProperties`, `minimum`, `maximum`,
-`exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `$ref`, `$defs`,
-`definitions`.
+**Interpreted:** `type`, `enum`, `const`, `oneOf`, `anyOf`,
+`allOf`, `not` (restricted), `properties`, `required`, `items`,
+`additionalProperties`, `patternProperties`, `minItems`, `maxItems`,
+`uniqueItems`, `minLength`, `maxLength`, `pattern`, `minProperties`,
+`maxProperties`, `minimum`, `maximum`, `exclusiveMinimum`,
+`exclusiveMaximum`, `multipleOf`, `$ref` (local + resolver-supplied
+external), `$defs`, `definitions`.
 
 **Annotations (whitelisted, ignored by compilation):** `title`,
 `description`, `default`, `$comment`, `$id`, `$schema`, `examples`,
 `deprecated`, `format`, `readOnly`, `writeOnly`, `markdownDescription`,
-`markdownEnumDescriptions`, `doNotSuggest`, `allowComments`, and any
-`x-*` vendor key.
+`markdownEnumDescriptions`, `doNotSuggest`, `allowComments`,
+`deprecationMessage`, and vendor keys observed on schemastore
+(`tsType`, `explainer`, `reference`, `refUrl`, `url`, `import`,
+`directory`, `options`, `value`, `allowTrailingCommas`, `allowScripts`),
+and any `x-*` vendor key.
 
-**Rejected (`UnsupportedKeyword`, path included):** `allOf`, `not`,
-`if`/`then`/`else`, `dependent*`, `contains`, tuple `items`, external
-`$ref`, and any other unlisted keyword.
+**Rejected (`UnsupportedKeyword`, path included):** `if`/`then`/`else`,
+`dependencies`/`dependent*` (conditional required — unexpressible),
+`contains`, tuple-form `items`, `type` object-form values, non-array
+`required`, `uniqueItems` on composite elements, `not` outside a
+conjunction, and any other unlisted keyword.
 
 ## Bounds
 

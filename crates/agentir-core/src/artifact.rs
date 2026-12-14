@@ -511,7 +511,22 @@ impl Artifact {
     /// Compile a schema document into an unbound artifact (portable IR).
     /// `$ref` documents lower to `Node::Ref` + the defs arena.
     pub fn compile(schema_src: &str) -> Result<Self, SchemaError> {
-        let doc = crate::schema::parse_schema_doc(schema_src)?;
+        Self::compile_with(schema_src, &mut |_| {
+            Err(SchemaError::UnsupportedKeyword {
+                keyword: "external $ref (no resolver supplied)".into(),
+                path: "$".into(),
+            })
+        })
+    }
+
+    /// Compile with an external-ref resolver — the resolver maps a
+    /// document URI (`eslintrc.json`, `https://…/x.json`) to its
+    /// JSON body; external defs intern into the same arena.
+    pub fn compile_with<R: FnMut(&str) -> Result<serde_json::Value, SchemaError>>(
+        schema_src: &str,
+        resolver: &mut R,
+    ) -> Result<Self, SchemaError> {
+        let doc = crate::schema::parse_schema_doc_with(schema_src, resolver)?;
         let (ir, defs) = crate::ir::lower_doc(&doc);
         Ok(Self {
             ir,
@@ -524,7 +539,21 @@ impl Artifact {
 
     /// Compile and bind to a specific vocabulary.
     pub fn compile_for_vocab(schema_src: &str, vocab: &dyn Vocab) -> Result<Self, SchemaError> {
-        let mut a = Self::compile(schema_src)?;
+        Self::compile_for_vocab_with(schema_src, vocab, &mut |_| {
+            Err(SchemaError::UnsupportedKeyword {
+                keyword: "external $ref (no resolver supplied)".into(),
+                path: "$".into(),
+            })
+        })
+    }
+
+    /// Vocabulary-bound compile with an external-ref resolver.
+    pub fn compile_for_vocab_with<R: FnMut(&str) -> Result<serde_json::Value, SchemaError>>(
+        schema_src: &str,
+        vocab: &dyn Vocab,
+        resolver: &mut R,
+    ) -> Result<Self, SchemaError> {
+        let mut a = Self::compile_with(schema_src, resolver)?;
         a.bind_vocab(vocab);
         Ok(a)
     }
@@ -538,7 +567,22 @@ impl Artifact {
         vocab: &dyn Vocab,
         budget: usize,
     ) -> Result<(Self, MaskTable), SchemaError> {
-        let mut a = Self::compile(schema_src)?;
+        Self::compile_with_table_and(schema_src, vocab, budget, &mut |_| {
+            Err(SchemaError::UnsupportedKeyword {
+                keyword: "external $ref (no resolver supplied)".into(),
+                path: "$".into(),
+            })
+        })
+    }
+
+    /// Table-bound compile with an external-ref resolver.
+    pub fn compile_with_table_and<R: FnMut(&str) -> Result<serde_json::Value, SchemaError>>(
+        schema_src: &str,
+        vocab: &dyn Vocab,
+        budget: usize,
+        resolver: &mut R,
+    ) -> Result<(Self, MaskTable), SchemaError> {
+        let mut a = Self::compile_with(schema_src, resolver)?;
         a.bind_vocab(vocab);
         let table = compile_table(&a.ir, &a.defs, vocab, budget)?;
         a.mask_table = Some(table.clone());

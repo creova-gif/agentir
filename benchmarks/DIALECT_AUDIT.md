@@ -7,9 +7,9 @@ URLs below; not committed (upstream licensing).
 
 | schema | nodes | v0 | +relax | +unions | +literals | +constraints | +`$ref` | +`pattern` | +maps | +routing (2026-12-13) | +conjoin (2026-12-13) | top remaining blockers |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 332 | 44.5% | 48.2% | 54.5% | 58.4% | 59.6% | 84.3% | 85.5% | 91.9% | **94.9%** | **94.9%** | `ref:external` 9, `unknown` ~8 |
-| `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 483 | 19.5% | 35.2% | 44.7% | 56.1% | 60.5% | 82.2% | 83.2% | 85.9% | **86.7%** | **95.2%** | `not` 9, `type:nonstandard` 4, `allOf` 3, misc ~7 |
-| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 587 | 11.9% | 13.8% | 42.9% | 90.5% | 93.0% | 95.2% | 95.9% | 96.4% | **99.3%** | **99.5%** | `items:tuple`, `uniqueItems:composite`, `unknown` (1 each) |
+| `package.json` ([schemastore](https://json.schemastore.org/package.json)) | 327 | 44.5% | 48.2% | 54.5% | 58.4% | 59.6% | 84.3% | 85.5% | 91.9% | **94.9%** | **100.0%** | — none |
+| `github-workflow` ([schemastore](https://json.schemastore.org/github-workflow.json)) | 479 | 19.5% | 35.2% | 44.7% | 56.1% | 60.5% | 82.2% | 83.2% | 85.9% | **86.7%** | **99.8%** | `unknown:dependencies` 1 |
+| `tsconfig` ([schemastore](https://json.schemastore.org/tsconfig.json)) | 588 | 11.9% | 13.8% | 42.9% | 90.5% | 93.0% | 95.2% | 95.9% | 96.4% | **99.3%** | **99.5%** | `items:tuple`, `uniqueItems:composite`, `unknown` (1 each) |
 
 The "v0 + relax" column measures the parser relaxations shipped the same
 day as this audit: ignorable-annotation whitelist (`default`, `$comment`,
@@ -90,8 +90,34 @@ candidates, and the canonical fingerprint quotients on a bounded tuple
 (remaining field suffixes + per-pattern DFA states + additional-open)
 so cache correctness holds where the raw key text is unbounded.
 
+The "conjoin" column adds the bounded-intersection engine plus the
+final dialect batch: `$ref`-sibling conjunction, `allOf` folding,
+required-only `not` mutual-exclusion, union+shape sibling conjoin,
+`const` (single-member enum), the vendor-annotation whitelist, absent
+`items` → unconstrained elements, and **external `$ref`** via
+`parse_schema_doc_with`/`Artifact::compile_with`/CLI `--external
+uri=path` (fetched documents intern into the same defs arena; the
+audit models a supplied resolver). Node counts shifted (327/479/588)
+because the walker now classifies `properties`/`definitions` map
+*values* only — containers are no longer miscounted as schema nodes.
+package.json reaches 100%: its last blocker was `ref:external`.
+
 Each node reports its first blocker only — sub-schema blockers under a
 blocked parent still count independently (the audit walks into them).
+
+## Documented floor (genuinely unexpressible in a mask machine)
+
+- `dependencies`/`dependentRequired` — conditional required keys
+  (ghwf `step` node): presence of one key changes which others are
+  required — needs per-key mode switching the object FSM can't express.
+- `items` tuple form — positional element schemas need an indexed
+  element counter; the dialect's array is homogeneous-elements only.
+- `uniqueItems` on composite elements — deep-equality tracking on
+  objects/arrays is unbounded-state.
+- `type` object-form values (`{"type": {...}}`), non-array `required` —
+  malformed/nonstandard constructs.
+- `not` outside a required-key conjunction — general negation is
+  complement, unexpressible as a positive state machine.
 
 ## v1 dialect priority list (frequency-weighted across the three)
 
@@ -194,23 +220,49 @@ Cross-schema node counts (first-blocker attribution):
    def. Still honest-Err: two *constrained* objects intersecting
    (shared-field conjunction needs deeper merging), distinct patterns
    on `String∩String`, cross-kind intersections.
-10. **Remaining frontier** — `not` (9 ghwf, complement — genuinely
-    unexpressible), `allOf` (3 ghwf — same conjunction engine, blocked
-    only where arms are two constrained objects), `type:nonstandard`
-    (4 ghwf — `type` declared as an object literal `{"const":…}`),
-    `ref:external` (9 pkg — multi-doc resolution), `uniqueItems` on
-    composite elements (1 tsconfig), `items` tuples (1 tsconfig),
-    assorted vendor/`unknown` keys (~8 pkg, ~3 ghwf, 1 tsconfig).
+10. ~~**Conjunction batch — `allOf`/`not`/`const`/union-siblings**~~
+    **SHIPPED 2026-12-13** — `allOf` folds arms through `conjoin`;
+    `Schema::Not` is a parse-only node consumed inside `conjoin` —
+    `{not:{type:object,required:[a,b]}}` on a closed object rewrites to
+    the union of closed objects each missing one required key ("a
+    absent OR b absent"); `reject_nots` walks root+defs post-parse so
+    `not` surviving outside a conjunction rejects honestly. Union nodes
+    carrying shape/constraint/`enum` siblings distribute via conjoin
+    (cleared `oneOf+shape`); `allOf`+`not` real nodes compile (ghwf
+    pull_request node → 7 IR nodes). `const` interprets as a
+    single-member enum (`const`+`enum` requires membership); the
+    vendor-annotation whitelist covers `tsType`/`explainer`/
+    `deprecationMessage`/etc. Still honest-Err: general `not` outside
+    a required-key conjunction, disjoint *closed* objects intersecting
+    (required key unadmissible → unsatisfiable), `dependencies`
+    (conditional required — the remaining ghwf node).
+11. ~~**`ref:external` resolver**~~ **SHIPPED 2026-12-13** —
+    multi-document refs: `ParseCtx` carries a resolver callback;
+    `intern` splits `ptr` on `#` into (doc, frag) — non-empty doc
+    resolves through the callback and parses into the *same* defs
+    arena under qualified pointers (`doc.json` and `doc.json#/ptr`
+    both work; nested refs inside the external doc resolve against
+    it). Public API: `parse_schema_doc_with`,
+    `Artifact::compile_with` / `compile_for_vocab_with` /
+    `compile_with_table_and`; CLI `--external <uri=path>` on
+    `validate`/`compile` (repeatable). Cleared all 9 pkg nodes —
+    package.json reaches **100%**.
+12. **Documented floor** — remaining blockers are unexpressible or
+    malformed by design (see table): `dependencies` (conditional
+    required, 1 ghwf), `items` tuple form (1 tsconfig), `uniqueItems`
+    on composite elements (1 tsconfig), one vendor metadata key
+    (1 tsconfig).
 
 ## Implications
 
 - moat-G's "128k+ real-schema tables" reframes honestly: table compile
   at 151k vocab is already proven; dialect coverage was the ceiling and
-  is now 94.9–99.5% across the three fixtures. The remaining
-  frontier is `not` (~9, complement — unexpressible by design),
-  `allOf` (~3, needs deeper object∩object), `ref:external` (~9,
-  multi-document), and singleton misc (`items:tuple`,
-  `uniqueItems:composite`, nonstandard `type`, vendor keys).
+  is now **99.5–100%** across the three fixtures (pkg 100%, ghwf
+  99.8%, tsconfig 99.5%). The remaining five nodes are a documented
+  floor: `dependencies` (conditional required — unexpressible in a
+  positive state machine), tuple `items`, composite `uniqueItems`,
+  one vendor metadata key — each fails loudly with a path, never
+  silently approximates.
 - Importer path benefits identically — real OpenAI `tools` specs hit
   the same constructs (nested `anyOf` in parameter objects, `$ref` in
   shared definitions — now resolved).

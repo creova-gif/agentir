@@ -63,9 +63,9 @@ fn depth_exceeded_is_explicit_error() {
 
 #[test]
 fn unsupported_keyword_names_path() {
-    match err(r#"{"type":"object","properties":{"x":{"allOf":[]}}}"#) {
+    match err(r#"{"type":"object","properties":{"x":{"dependentRequired":{}}}}"#) {
         SchemaError::UnsupportedKeyword { keyword, path } => {
-            assert_eq!(keyword, "allOf");
+            assert_eq!(keyword, "dependentRequired");
             assert!(path.contains("properties.x"), "path was {path}");
         }
         other => panic!("expected UnsupportedKeyword, got {other}"),
@@ -100,11 +100,10 @@ fn literal_leaf_types_accepted() {
 
 #[test]
 fn ref_and_combinators_rejected() {
-    for kw in [
-        r##""$ref":"#/$defs/x""##,
-        r#""allOf":[{"type":"string"}]"#,
-        r#""not":{}"#,
-    ] {
+    // `allOf`/`not` conjoin — string ∩ integer and `not{Any}` both
+    // reject honestly; a dangling `$ref` fails to intern.
+    err(r##"{"type":"string","$ref":"#/$defs/x"}"##);
+    for kw in [r#""allOf":[{"type":"integer"}]"#, r#""not":{}"#] {
         let src = format!(r#"{{"type":"string",{kw}}}"#);
         assert!(
             matches!(err(&src), SchemaError::UnsupportedKeyword { .. }),
@@ -128,15 +127,19 @@ fn oneof_anyof_lower_to_union() {
 
 #[test]
 fn union_combinations_rejected() {
-    // A union node cannot co-declare enum/properties/items or a second
-    // union keyword — one shape per node.
-    for src in [
-        r#"{"oneOf":[{"type":"string"},{"type":"integer"}],"enum":["a"]}"#,
-        r#"{"oneOf":[{"type":"string"},{"type":"integer"}],"properties":{}}"#,
-        r#"{"oneOf":[{"type":"string"},{"type":"integer"}],"anyOf":[{"type":"string"},{"type":"integer"}]}"#,
-    ] {
-        err(src);
-    }
+    // Union + sibling keywords conjoin (the sibling intersects the
+    // union): `{oneOf, enum}` filters members through the arms,
+    // `{oneOf, properties}` distributes the shape arm.
+    assert!(matches!(
+        compile_ok(r#"{"oneOf":[{"type":"string"},{"type":"integer"}],"enum":["a"]}"#),
+        Node::Enum(_)
+    ));
+    assert!(matches!(
+        compile_ok(r#"{"oneOf":[{"type":"string"},{"type":"integer"}],"properties":{}}"#),
+        Node::Union(_)
+    ));
+    // Two union keywords on one node still reject — ambiguous authoring.
+    err(r#"{"oneOf":[{"type":"string"}],"anyOf":[{"type":"string"}]}"#);
     // Non-array and empty alternatives are parse errors.
     err(r#"{"oneOf":{"type":"string"}}"#);
     err(r#"{"anyOf":[]}"#);
@@ -174,16 +177,25 @@ fn required_must_reference_declared_property() {
 
 #[test]
 fn additional_properties_map_lowering() {
-    // `false` and absent both lower to a closed object.
-    for src in [
-        r#"{"type":"object","additionalProperties":false}"#,
-        r#"{"type":"object"}"#,
-    ] {
-        let Node::Object { map, .. } = compile_ok(src) else {
-            panic!("expected object")
-        };
-        assert!(map.is_none());
-    }
+    // `additionalProperties:false` (and any shape-declared object
+    // without an explicit additional) lowers to a closed object.
+    // Bare `{type:object}` is spec-exact "any object" — an open map.
+    let Node::Object { map, .. } = compile_ok(r#"{"type":"object","additionalProperties":false}"#)
+    else {
+        panic!("expected object")
+    };
+    assert!(map.is_none());
+    let Node::Object { map, .. } = compile_ok(r#"{"type":"object"}"#) else {
+        panic!("expected object")
+    };
+    assert!(matches!(
+        map.expect("bare type:object opens").additional,
+        Some(Node::Any)
+    ));
+    let Node::Object { map, .. } = compile_ok(r#"{"type":"object","properties":{}}"#) else {
+        panic!("expected object")
+    };
+    assert!(map.is_none());
     // `true` lowers to an open map over `Any`; a schema lowers to
     // its node.
     let Node::Object { map, .. } = compile_ok(r#"{"type":"object","additionalProperties":true}"#)
@@ -429,11 +441,12 @@ fn constraint_misplacement_rejected() {
         r#"{"type":"boolean","minimum":0}"#,
         r#"{"type":"null","minLength":0}"#,
         r#"{"type":"integer","maxLength":2}"#,
-        // union + sibling constraint = conjunction, unexpressible
-        r#"{"anyOf":[{"type":"number"},{"type":"null"}],"minimum":0}"#,
     ] {
         err(bad);
     }
+    // union + sibling constraint conjoins: bounds apply to the
+    // compatible arms ({number|null, minimum:0} = int|num ≥0 | null)
+    compile_ok(r#"{"anyOf":[{"type":"number"},{"type":"null"}],"minimum":0}"#);
     // type-array: constraint applies to the compatible member
     compile_ok(r#"{"type":["number","null"],"minimum":0}"#);
     compile_ok(r#"{"type":["string","null"],"maxLength":5}"#);
@@ -520,6 +533,66 @@ fn ref_external_rejected() {
             "external ref must reject: {src}"
         );
     }
+}
+
+#[test]
+fn ref_external_resolves_via_resolver() {
+    // whole-document external ref + fragment ref into the same doc —
+    // the fetched doc interns into the shared defs arena.
+    let src = r##"{"type":"object","properties":{
+        "cfg":{"$ref":"eslintrc.json"},
+        "rule":{"$ref":"eslintrc.json#/$defs/rule"}}}"##;
+    let ext = serde_json::json!({
+        "type": "object",
+        "properties": {"root": {"type": "boolean"}},
+        "$defs": {"rule": {"type": "string"}}
+    });
+    let doc = agentir_core::parse_schema_doc_with(src, &mut |uri: &str| {
+        if uri == "eslintrc.json" {
+            Ok(ext.clone())
+        } else {
+            Err(agentir_core::SchemaError::UnsupportedKeyword {
+                keyword: format!("unknown doc {uri}"),
+                path: "$".into(),
+            })
+        }
+    })
+    .unwrap();
+    assert_eq!(doc.defs.len(), 2);
+    assert!(doc.defs.iter().any(|d| d.name == "eslintrc.json#"));
+    assert!(doc
+        .defs
+        .iter()
+        .any(|d| d.name == "eslintrc.json#/$defs/rule"));
+}
+
+#[test]
+fn ref_external_fragment_into_doc() {
+    let doc = agentir_core::parse_schema_doc_with(
+        r##"{"$ref":"shared.json#/definitions/x"}"##,
+        &mut |_| {
+            Ok(serde_json::json!({
+                "definitions": {"x": {"type": "integer"}}
+            }))
+        },
+    )
+    .unwrap();
+    assert_eq!(doc.defs.len(), 1);
+    assert!(matches!(
+        doc.defs[0].schema,
+        agentir_core::Schema::Integer { .. }
+    ));
+}
+
+#[test]
+fn ref_external_resolver_error_surfaces() {
+    let r = agentir_core::parse_schema_doc_with(r##"{"$ref":"missing.json"}"##, &mut |_| {
+        Err(agentir_core::SchemaError::UnsupportedKeyword {
+            keyword: "no such doc".into(),
+            path: "$".into(),
+        })
+    });
+    assert!(r.is_err());
 }
 
 #[test]
@@ -809,4 +882,156 @@ fn enum_compat_check_covers_type_arrays() {
         other => panic!("expected InvalidEnum, got {other}"),
     }
     compile_ok(r#"{"enum":["a","b"],"type":["string","null"]}"#);
+}
+
+// ----- conjunction: allOf / not / union+shape / const -----
+
+#[test]
+fn const_lowers_to_single_member_enum() {
+    assert!(matches!(compile_ok(r#"{"const":"bun"}"#), Node::Enum(_)));
+    // const inside a oneOf arm (github-workflow input-type idiom)
+    let node =
+        compile_ok(r#"{"oneOf":[{"const":"string"},{"const":"boolean"},{"const":"number"}]}"#);
+    let Node::Union(alts) = node else {
+        panic!("expected union")
+    };
+    assert_eq!(alts.len(), 3);
+    // both declared — const must be an enum member
+    compile_ok(r#"{"enum":["a","b"],"const":"a"}"#);
+    assert!(matches!(
+        err(r#"{"enum":["a","b"],"const":"c"}"#),
+        SchemaError::InvalidEnum { .. }
+    ));
+}
+
+#[test]
+fn bare_type_object_is_open() {
+    // `{type:object}` with no shape keys = "any object" (spec-exact).
+    let Node::Object { map, .. } = compile_ok(r#"{"type":"object"}"#) else {
+        panic!("expected object")
+    };
+    assert!(map.is_some_and(|m| matches!(m.additional, Some(Node::Any))));
+    // with only cardinality bounds: open object, bounded.
+    let Node::Object {
+        min_props,
+        max_props,
+        ..
+    } = compile_ok(r#"{"type":"object","minProperties":1,"maxProperties":3}"#)
+    else {
+        panic!("expected object")
+    };
+    assert_eq!((min_props, max_props), (1, Some(3)));
+}
+
+#[test]
+fn allof_merges_object_fields() {
+    // open objects: {a} ∩ {b} = {a,b} — keys admitted by both sides.
+    let node = compile_ok(
+        r#"{"allOf":[
+            {"type":"object","properties":{"a":{"type":"string"}},
+             "required":["a"],"additionalProperties":true},
+            {"type":"object","properties":{"b":{"type":"integer"}},
+             "required":["b"],"additionalProperties":true}
+        ]}"#,
+    );
+    let Node::Object { fields, .. } = node else {
+        panic!("expected object, got {node:?}")
+    };
+    assert_eq!(fields.len(), 2);
+    assert!(fields.iter().all(|f| f.required));
+    // closed∩closed with disjoint keys intersects to nothing —
+    // honest rejection, not silent field union.
+    err(r#"{"allOf":[
+        {"type":"object","properties":{"a":{"type":"string"}},"required":["a"]},
+        {"type":"object","properties":{"b":{"type":"integer"}},"required":["b"]}
+    ]}"#);
+}
+
+#[test]
+fn allof_shared_field_conjoins() {
+    // {a: string} ∩ {a: string-with-pattern} — same-name fields merge.
+    let node = compile_ok(
+        r#"{"allOf":[
+            {"type":"object","properties":{"a":{"type":"string","minLength":2}}},
+            {"type":"object","properties":{"a":{"type":"string","maxLength":5}}}
+        ]}"#,
+    );
+    let Node::Object { fields, .. } = node else {
+        panic!("expected object")
+    };
+    assert_eq!(fields.len(), 1);
+    let Node::String { .. } = &fields[0].ty else {
+        panic!("expected string field")
+    };
+}
+
+#[test]
+fn not_mutual_exclusion_over_closed_object() {
+    // github-workflow idiom: `{allOf: [obj, not{required:[a,b]}]}` =
+    // "a absent OR b absent" — union of closed objects each
+    // forbidding one key.
+    let node = compile_ok(
+        r#"{"allOf":[
+            {"type":"object",
+             "properties":{"branches":{"type":"string"},
+                           "branches-ignore":{"type":"string"}},
+             "additionalProperties":false},
+            {"not":{"type":"object","required":["branches","branches-ignore"]}}
+        ]}"#,
+    );
+    let Node::Union(alts) = node else {
+        panic!("expected union of minus-key objects, got {node:?}")
+    };
+    assert_eq!(alts.len(), 2);
+    for alt in alts.iter() {
+        let Node::Object { fields, .. } = alt else {
+            panic!("expected object arm")
+        };
+        assert_eq!(fields.len(), 1);
+    }
+}
+
+#[test]
+fn not_outside_conjunction_rejects() {
+    // bare `{not:…}` can't lower — only inside allOf/$ref conjunction.
+    assert!(matches!(
+        err(r#"{"not":{"type":"object","required":["a"]}}"#),
+        SchemaError::UnsupportedKeyword { .. }
+    ));
+    // `not` inside a property position rejects too.
+    err(r#"{"type":"object","properties":{"x":{"not":{"type":"string"}}}}"#);
+    // unsupported not-targets inside allOf reject honestly.
+    err(r#"{"allOf":[{"type":"object"},{"not":{"type":"string"}}]}"#);
+}
+
+#[test]
+fn union_with_shape_sibling_conjoins() {
+    // `{type:object, oneOf:[uses-obj, run-obj]}` = object ∩ union —
+    // distributes to the two object arms.
+    let node = compile_ok(
+        r#"{"type":"object","oneOf":[
+            {"type":"object","properties":{"uses":true},"required":["uses"],
+             "additionalProperties":false},
+            {"type":"object","properties":{"run":true},"required":["run"],
+             "additionalProperties":false}
+        ]}"#,
+    );
+    let Node::Union(alts) = node else {
+        panic!("expected union, got {node:?}")
+    };
+    assert_eq!(alts.len(), 2);
+}
+
+#[test]
+fn allof_sibling_keys_conjoin() {
+    // `{"allOf":[…], "type":object}` — node-level siblings intersect
+    // with the folded arms.
+    let node = compile_ok(
+        r#"{"type":"object",
+            "allOf":[{"type":"object","properties":{"a":{"type":"string"}}}]}"#,
+    );
+    let Node::Object { fields, .. } = node else {
+        panic!("expected object, got {node:?}")
+    };
+    assert_eq!(fields.len(), 1);
 }

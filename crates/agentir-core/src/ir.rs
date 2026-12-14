@@ -323,6 +323,13 @@ pub fn lower(schema: &Schema, def_names: &[String]) -> Node {
                 .unwrap_or_default()
                 .into(),
         },
+        // `not` is consumed by `conjoin` at parse; `reject_nots` keeps
+        // it from reaching here. Fails closed (empty enum admits
+        // nothing) if that invariant is ever violated.
+        Schema::Not(_) => {
+            debug_assert!(false, "Schema::Not reached lower");
+            Node::Enum(Arc::new(Vec::new()))
+        }
         Schema::Any => Node::Any,
     }
 }

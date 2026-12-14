@@ -43,9 +43,13 @@ CONS_KEYS = {"minItems", "maxItems", "uniqueItems", "minLength",
              "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
              "multipleOf"}
 SCHEMA_KEYS = WHITELIST | CONS_KEYS | {
-    "$ref", "$defs", "definitions", "allOf", "not",
+    "$ref", "$defs", "definitions", "allOf", "not", "const",
     "patternProperties", "dependentRequired", "contains",
     "format",
+    # vendor annotations whitelisted in schema.rs
+    "tsType", "explainer", "reference", "refUrl",
+    "allowTrailingCommas", "deprecationMessage", "url", "import",
+    "directory", "allowScripts", "options", "value",
 }
 SUPPORTED_TYPES = {"object", "array", "string", "integer", "number", "boolean", "null"}
 
@@ -84,6 +88,10 @@ def first_blocker(node: dict, depth: int, doc) -> str | None:
     """First v0 violation on this node, or None."""
     if depth > 16:
         return "depth>16"
+    # const normalizes to a single-member enum (both present = member
+    # check, modeled here as ok — the Rust path validates it)
+    if "const" in node and "enum" not in node:
+        node = {**node, "enum": [node["const"]]}
     extra = set(node) - SCHEMA_KEYS
     extra -= {k for k in extra if k.startswith("x-")}
     if extra:
@@ -92,8 +100,6 @@ def first_blocker(node: dict, depth: int, doc) -> str | None:
         ptr = node["$ref"]
         if not isinstance(ptr, str):
             return "ref:nonstring"
-        if not ptr.startswith("#"):
-            return "ref:external"
         # annotations co-exist; validation-bearing siblings conjoin —
         # only unknown keywords still block
         bad = next((k for k in node
@@ -102,20 +108,23 @@ def first_blocker(node: dict, depth: int, doc) -> str | None:
                     and not k.startswith("x-")), None)
         if bad is not None:
             return f"ref:sibling:{bad}"
-        target = resolve_pointer(doc, ptr)
-        if target is None:
-            return "ref:dangling"
-        if not isinstance(target, dict):
-            return "ref:non-schema"
+        if ptr.startswith("#"):
+            target = resolve_pointer(doc, ptr)
+            if target is None:
+                return "ref:dangling"
+            if not isinstance(target, dict):
+                return "ref:non-schema"
+        # else: external URI — resolves through parse_schema_doc_with's
+        # resolver callback / CLI --external uri=path (audit models the
+        # resolver as supplied)
     unions = [k for k in ("oneOf", "anyOf") if k in node]
     if len(unions) > 1:
         return "oneOf+anyOf"
-    if unions and ({"enum", "properties", "items"} & set(node)):
-        return f"{unions[0]}+shape"
-    for k in ("allOf", "not"):
-        if k in node:
-            return k
-    for k in ("dependentRequired",):
+    # union+shape / union+cons / allOf / not — all conjoin through the
+    # merge engine now (arms distribute, enums filter, required-only
+    # `not` targets negate keys over closed objects). Statically
+    # modeled as OK; conjoinability is decided at compile.
+    for k in ("dependentRequired", "dependencies"):
         if k in node:
             return k
     ty = node.get("type")
@@ -247,6 +256,13 @@ def first_blocker(node: dict, depth: int, doc) -> str | None:
     return None
 
 
+# Map-valued keywords: the dict itself is a name→schema container, not a
+# schema node — only its entry values classify. (A properties map like
+# {"url": {...}, "type": {...}} otherwise misclassifies as a node whose
+# `type` is an object → false `type:nonstandard`.)
+MAP_KEYS = {"properties", "patternProperties", "$defs", "definitions"}
+
+
 def walk(node, depth: int, stats: Counter, examples: dict, doc):
     """Recurse a JSON value; classify schema-node dicts."""
     if isinstance(node, dict):
@@ -257,8 +273,13 @@ def walk(node, depth: int, stats: Counter, examples: dict, doc):
             stats[key] += 1
             if b and b.split(":")[0] not in examples:
                 examples[b.split(":")[0]] = str(node)[:160]
-        for v in node.values():
-            walk(v, depth + (1 if is_schema else 0), stats, examples, doc)
+        deeper = depth + (1 if is_schema else 0)
+        for k, v in node.items():
+            if is_schema and isinstance(v, dict) and k in MAP_KEYS:
+                for entry in v.values():
+                    walk(entry, deeper, stats, examples, doc)
+            else:
+                walk(v, deeper, stats, examples, doc)
     elif isinstance(node, list):
         for v in node:
             walk(v, depth, stats, examples, doc)
