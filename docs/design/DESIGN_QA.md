@@ -48,8 +48,11 @@ usability testing — the latter requires real users.
 
 - [ ] Dark-theme contrast audit.
 - [ ] Mask debugger keyboard grid navigation.
-- [ ] Hi-fi mockups for spec-board screens (auth, artifacts, settings,
-      billing, enterprise, marketing subpages) — currently spec-level.
+- [ ] Hi-fi mockups for remaining spec-board screens (signup/forgot-password,
+      verify-email/mfa, org/invite, benchmark run detail, enterprise admin) —
+      HTML mockups shipped for login, onboarding, playground, debugger,
+      artifacts, artifact, benchmarks, settings, billing (`ui/`), and
+      enterprise/about/blog/contact/privacy/terms (`site/`).
 - [ ] Responsive artboards for tablet/mobile (behavior specced on
       `RS-*` board, not drawn).
 - [ ] Usability test scheduled for J1 with ≥3 target users (not yet done —

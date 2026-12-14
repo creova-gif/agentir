@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>About — AgentIR</title>
+  <meta name="description" content="AgentIR is built by Sorvex Labs — grammar-constrained inference, compiled. Why we think structured output needs a compiler, not a prompt.">
+  <link rel="icon" type="image/svg+xml" href="assets/logo-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/tokens.css">
+  <link rel="stylesheet" href="assets/site.css">
+  <link rel="stylesheet" href="assets/pages.css">
+</head>
+<body>
+  <header class="nav nav--sub">
+    <a class="nav__brand" href="/" aria-label="AgentIR home">
+      <svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true">
+        <rect x="1" y="1" width="7" height="7" rx="1.5" fill="#12151A"/>
+        <rect x="10" y="1" width="7" height="7" rx="1.5" fill="#E8930C"/>
+        <rect x="19" y="1" width="6" height="7" rx="1.5" fill="#C6CBD1"/>
+        <rect x="1" y="10" width="7" height="7" rx="1.5" fill="#C6CBD1"/>
+        <rect x="10" y="10" width="7" height="7" rx="1.5" fill="#12151A"/>
+        <rect x="19" y="10" width="6" height="7" rx="1.5" fill="#4B525B"/>
+        <rect x="1" y="19" width="7" height="6" rx="1.5" fill="#E8930C"/>
+        <rect x="10" y="19" width="7" height="6" rx="1.5" fill="#C6CBD1"/>
+        <rect x="19" y="19" width="6" height="6" rx="1.5" fill="#12151A"/>
+      </svg>
+      <span class="nav__wordmark">AgentIR</span>
+    </a>
+    <nav class="nav__links" aria-label="Primary">
+      <a href="product.html">Product</a>
+      <a href="how-it-works.html">How it works</a>
+      <a href="benchmarks.html">Benchmarks</a>
+      <a href="docs.html">Docs</a>
+      <a href="pricing.html">Pricing</a>
+      <a href="enterprise.html">Enterprise</a>
+    </nav>
+    <div class="nav__actions">
+      <a class="nav__signin" href="https://github.com/creova-gif/agentir">Sign in</a>
+      <a class="btn btn--primary btn--nav" href="https://github.com/creova-gif/agentir">Start free</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-hero">
+      <p class="page-hero__eyebrow">About</p>
+      <h1 class="page-hero__title">Structured output is a compilation problem.</h1>
+      <p class="page-hero__lede">
+        AgentIR is built by Sorvex Labs. We believe the gap between what a
+        model <em>can</em> say and what your application <em>needs</em> it to say
+        should be closed by the runtime — not by hoping the prompt holds.
+      </p>
+    </section>
+
+    <div class="prose">
+      <h2>Why we exist</h2>
+      <p>
+        Every agent workflow eventually hits the same wall: the model returns
+        JSON that is almost right. A missing field, a trailing comma, a string
+        where an enum belongs. Teams patch it with retries, validators, and
+        "please respond in valid JSON" — and pay for every failed attempt in
+        latency, tokens, and trust.
+      </p>
+      <p>
+        Grammar-constrained decoding solves this at the sampler: at each token
+        step, a finite-state mask forbids anything that cannot lead to a valid
+        output. The result is structurally valid output <strong>by
+        construction</strong> — not by luck, not by repair.
+      </p>
+      <p>
+        AgentIR is the compiler that turns your schemas into those masks: fast
+        enough for line-rate serving, portable across vLLM and SGLang,
+        inspectable enough to debug when it matters.
+      </p>
+
+      <h2>What we optimize for</h2>
+      <ul>
+        <li><strong>Validity as a guarantee.</strong> If the mask admits it, it parses. If it doesn't, the model never sees it.</li>
+        <li><strong>Evidence, not vibes.</strong> Every benchmark ships with a run ID, environment manifest, and reproduction command.</li>
+        <li><strong>Speed that doesn't tax you.</strong> Masks are compiled once, cached, and served at line rate.</li>
+        <li><strong>Interoperability.</strong> JSON Schema, Pydantic, OpenAPI — one artifact format underneath.</li>
+      </ul>
+
+      <h2>How we work</h2>
+      <p>
+        The project is public and the core is open. The compiler, FSM engine,
+        and runtime plugins live in this repository; the hosted console,
+        enterprise controls, and managed inference are the commercial layer.
+        Numbers on this site are reproducible — see
+        <a href="benchmarks.html">benchmarks</a> for methodology.
+      </p>
+      <blockquote>
+        "A compiler you can audit beats a black box you have to trust."
+      </blockquote>
+    </div>
+
+    <section class="cta-panel">
+      <h2 class="cta-panel__title">Read the engineering notes.</h2>
+      <div class="cta-panel__actions">
+        <a class="btn btn--primary btn--lg" href="blog.html">Visit the blog</a>
+        <a class="btn btn--ghost-dark" href="docs.html">Documentation</a>
+      </div>
+      <div class="mini-lattice" id="mini-lattice" aria-hidden="true"></div>
+      <p class="cta-panel__caption">about — sorvex labs</p>
+    </section>
+  </main>
+
+  <footer class="footer footer--light">
+    <p class="footer__copy">© 2025 AgentIR — grammar-constrained inference, compiled.</p>
+    <nav class="footer__links" aria-label="Footer">
+      <a href="docs.html">Docs</a>
+      <a href="benchmarks.html">Benchmarks</a>
+      <a href="https://github.com/creova-gif/agentir">GitHub</a>
+      <a href="security.html">Security</a>
+      <a href="pricing.html">Pricing</a>
+      <a href="enterprise.html">Enterprise</a>
+    </nav>
+  </footer>
+
+  <script src="assets/site.js" defer></script>
+</body>
+</html>

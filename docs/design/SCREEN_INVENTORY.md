@@ -13,29 +13,32 @@ implemented. Update this file whenever a screen ships or changes.
 | /benchmarks | Benchmark table + methodology cards (design-preview figures) | built — `site/benchmarks.html` |
 | /docs | Docs portal — sidebar, pipeline, code samples | built — `site/docs.html` |
 | /pricing | Pricing — Community/Hosted/Enterprise (preview tiers) | built — `site/pricing.html` |
-| /enterprise | VPC, SSO, SLA, audit | paper (spec board) |
+| /enterprise | VPC, SSO, SLA, audit | built — `site/enterprise.html` |
 | /security | Trust page — data-flow diagram, controls grid | built — `site/security.html` |
-| /blog, /about, /contact | Standard | spec |
-| legal: /privacy, /terms | Standard | spec |
+| /about | Company/misson page — why, principles, working style | built — `site/about.html` |
+| /blog | Post index — dated entries, tags | built — `site/blog.html` |
+| /contact | Contact — channel directory + form | built — `site/contact.html` |
+| legal: /privacy, /terms | Privacy policy, terms of service | built — `site/privacy.html`, `site/terms.html` |
+| /brand/* | Brand kit boards — logo system, color/type, applications | built — `brand/` (HTML boards, Paper p-3-0 is visual source) |
 
 ## Console (console.agentir.dev)
 
 | Route | Screen | Status |
 |---|---|---|
-| /login | Sign In — SSO + email/password, workspace selector | paper |
-| /signup /forgot-password | Auth | paper (spec board) |
-| /verify-email, /mfa | Auth completion | paper (spec board) |
-| /org/new, /invite/:token | Org creation, invites | paper (spec board) |
-| /console/playground | Side-by-side constrained/unconstrained decode | paper |
-| /console/debugger/:artifact | Token→FSM→mask inspector | paper |
-| /console/artifacts | Library table w/ lifecycle states | paper (spec board) |
-| /console/artifacts/:id | Detail: transitions, vocab, run history | paper (spec board) |
-| /console/benchmarks | Leaderboard + my runs | paper (spec board) |
-| /console/benchmarks/:run | Run detail, env manifest, replay | paper (spec board) |
-| /console/settings | Workspace Settings — endpoints, org.yaml, members | paper |
-| /console/billing | Usage & Billing — plan card, quotas, invoices | paper |
-| /console/onboarding | 3-step setup — provider, endpoint, first artifact | paper |
-| /console/settings/audit, /security, /deployment | Enterprise admin | paper (spec board) |
+| /login | Sign In — SSO + email/password, workspace selector | built — `ui/login.html` |
+| /signup /forgot-password | Auth | spec — not built (login covers primary path) |
+| /verify-email, /mfa | Auth completion | spec — not built |
+| /org/new, /invite/:token | Org creation, invites | spec — not built |
+| /console/playground | Side-by-side constrained/unconstrained decode | built — `ui/playground.html` |
+| /console/debugger/:artifact | Token→FSM→mask inspector | built — `ui/debugger.html` |
+| /console/artifacts | Library table w/ lifecycle states | built — `ui/artifacts.html` |
+| /console/artifacts/:id | Detail: transitions, vocab, run history | built — `ui/artifact.html` |
+| /console/benchmarks | Leaderboard + my runs | built — `ui/benchmarks.html` |
+| /console/benchmarks/:run | Run detail, env manifest, replay | spec — not built |
+| /console/settings | Workspace Settings — endpoints, org.yaml, members | built — `ui/settings.html` |
+| /console/billing | Usage & Billing — plan card, quotas, invoices | built — `ui/billing.html` (mirrors Paper `1CM-0`) |
+| /console/onboarding | 3-step setup — provider, endpoint, first artifact | built — `ui/onboarding.html` |
+| /console/settings/audit, /security, /deployment | Enterprise admin | spec — not built |
 
 ## CLI (designed surface)
 

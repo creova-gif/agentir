@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Contact — AgentIR</title>
+  <meta name="description" content="Talk to the AgentIR team — sales, enterprise deployment, support, and press.">
+  <link rel="icon" type="image/svg+xml" href="assets/logo-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/tokens.css">
+  <link rel="stylesheet" href="assets/site.css">
+  <link rel="stylesheet" href="assets/pages.css">
+</head>
+<body>
+  <header class="nav nav--sub">
+    <a class="nav__brand" href="/" aria-label="AgentIR home">
+      <svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true">
+        <rect x="1" y="1" width="7" height="7" rx="1.5" fill="#12151A"/>
+        <rect x="10" y="1" width="7" height="7" rx="1.5" fill="#E8930C"/>
+        <rect x="19" y="1" width="6" height="7" rx="1.5" fill="#C6CBD1"/>
+        <rect x="1" y="10" width="7" height="7" rx="1.5" fill="#C6CBD1"/>
+        <rect x="10" y="10" width="7" height="7" rx="1.5" fill="#12151A"/>
+        <rect x="19" y="10" width="6" height="7" rx="1.5" fill="#4B525B"/>
+        <rect x="1" y="19" width="7" height="6" rx="1.5" fill="#E8930C"/>
+        <rect x="10" y="19" width="7" height="6" rx="1.5" fill="#C6CBD1"/>
+        <rect x="19" y="19" width="6" height="6" rx="1.5" fill="#12151A"/>
+      </svg>
+      <span class="nav__wordmark">AgentIR</span>
+    </a>
+    <nav class="nav__links" aria-label="Primary">
+      <a href="product.html">Product</a>
+      <a href="how-it-works.html">How it works</a>
+      <a href="benchmarks.html">Benchmarks</a>
+      <a href="docs.html">Docs</a>
+      <a href="pricing.html">Pricing</a>
+      <a href="enterprise.html">Enterprise</a>
+    </nav>
+    <div class="nav__actions">
+      <a class="nav__signin" href="https://github.com/creova-gif/agentir">Sign in</a>
+      <a class="btn btn--primary btn--nav" href="#contact-form">Contact</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-hero">
+      <p class="page-hero__eyebrow">Contact</p>
+      <h1 class="page-hero__title">Talk to a human.</h1>
+      <p class="page-hero__lede">
+        Sales, enterprise deployment, support, or press — pick the lane and
+        we'll route it. We answer within one business day.
+      </p>
+    </section>
+
+    <div class="split">
+      <div>
+        <p class="split__label">Channels</p>
+        <h2 class="split__title">The right inbox for the job.</h2>
+        <p class="split__text">Different problems need different people. Here's where each one lands.</p>
+        <div class="prose" style="padding:0;margin-top:20px">
+          <h3>Sales &amp; enterprise</h3>
+          <p><a href="mailto:sales@agentir.dev">sales@agentir.dev</a> — VPC deploys, SSO, SLA, procurement.</p>
+          <h3>Support</h3>
+          <p><a href="mailto:support@agentir.dev">support@agentir.dev</a> — existing customers, bug reports, compiler issues.</p>
+          <h3>Security</h3>
+          <p><a href="mailto:security@agentir.dev">security@agentir.dev</a> — responsible disclosure. See <a href="security.html">security</a>.</p>
+          <h3>Press &amp; everything else</h3>
+          <p><a href="mailto:hello@agentir.dev">hello@agentir.dev</a> — media, partnerships, careers.</p>
+        </div>
+      </div>
+
+      <div id="contact-form">
+        <p class="split__label">Form</p>
+        <h2 class="split__title" style="font-size:var(--text-2xl)">Send a message.</h2>
+        <form class="form" style="margin-top:20px" action="mailto:hello@agentir.dev" method="post" enctype="text/plain">
+          <div class="field">
+            <label class="field__label" for="cf-name">Name</label>
+            <input class="input" id="cf-name" name="name" type="text" autocomplete="name" required>
+          </div>
+          <div class="field">
+            <label class="field__label" for="cf-email">Work email</label>
+            <input class="input" id="cf-email" name="email" type="email" autocomplete="email" required>
+          </div>
+          <div class="field">
+            <label class="field__label" for="cf-topic">Topic</label>
+            <select class="select" id="cf-topic" name="topic">
+              <option>Sales / enterprise</option>
+              <option>Support</option>
+              <option>Security disclosure</option>
+              <option>Press / partnerships</option>
+              <option>Other</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field__label" for="cf-msg">Message</label>
+            <textarea class="textarea" id="cf-msg" name="message" required placeholder="Stack, scale, timeline — anything that helps us route this."></textarea>
+          </div>
+          <button class="btn btn--primary" type="submit">Send message</button>
+          <p class="field__hint">By submitting you agree to our <a href="privacy.html">privacy policy</a>.</p>
+        </form>
+      </div>
+    </div>
+
+    <section class="cta-panel">
+      <h2 class="cta-panel__title">Prefer to self-serve?</h2>
+      <div class="cta-panel__actions">
+        <a class="btn btn--primary btn--lg" href="https://github.com/creova-gif/agentir">GitHub</a>
+        <a class="btn btn--ghost-dark" href="docs.html">Documentation</a>
+      </div>
+      <div class="mini-lattice" id="mini-lattice" aria-hidden="true"></div>
+      <p class="cta-panel__caption">contact — we reply within one business day</p>
+    </section>
+  </main>
+
+  <footer class="footer footer--light">
+    <p class="footer__copy">© 2025 AgentIR — grammar-constrained inference, compiled.</p>
+    <nav class="footer__links" aria-label="Footer">
+      <a href="docs.html">Docs</a>
+      <a href="benchmarks.html">Benchmarks</a>
+      <a href="https://github.com/creova-gif/agentir">GitHub</a>
+      <a href="security.html">Security</a>
+      <a href="pricing.html">Pricing</a>
+      <a href="enterprise.html">Enterprise</a>
+    </nav>
+  </footer>
+
+  <script src="assets/site.js" defer></script>
+</body>
+</html>

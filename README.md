@@ -1,5 +1,7 @@
 # AgentIR
 
+<img src="docs/design/assets/logo-mark.svg" width="48" align="right" alt="AgentIR mask-lattice mark"/>
+
 **Grammar-constrained inference compiler for agent workflows.**
 
 AgentIR compiles a JSON schema into a finite-state decode machine plus a
