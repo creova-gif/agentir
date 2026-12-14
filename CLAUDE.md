@@ -21,7 +21,8 @@ design governance). This file adds Claude-specific notes.
 ## Repo layout
 
 - `crates/` — Rust core (compiler, FSM, .air artifacts)
-- `plugins/` — runtime integrations (vLLM/SGLang)
 - `docs/` — product spec, moat plan, architecture, design system
 - `gstack/` — vendored gstack tooling (see its own CLAUDE.md)
+- `plugins/` — gitignored local Cursor-plugin cache, not project source
+  (runtime integrations for vLLM/SGLang are Phase-4 work, not yet landed)
 - `PROJECT_SPEC.md`, `TASKS.md` — product source of truth
