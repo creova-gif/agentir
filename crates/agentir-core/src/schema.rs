@@ -1,23 +1,31 @@
 //! v0 schema dialect — the named supported fragment (plan §9, §17.7).
 //!
 //! Whitelist (anything else → `UnsupportedKeyword` with JSON path):
-//!   type            — "object" | "array" | "string" | "integer"
-//!   enum            — non-empty array of string/integer literals
+//!   type            — any scalar kind | "object" | "array" | array of kinds
+//!   enum            — non-empty array of string/int/float/bool/null literals
+//!   oneOf, anyOf    — unions (oneOf exclusivity unenforced = anyOf)
 //!   properties      — object of property-name → subschema
 //!   required        — array of property names (subset of `properties`)
 //!   items           — single subschema (tuple form unsupported)
-//!   additionalProperties — absent or `false` only
-//!   description, title — annotations, ignored by compilation
+//!   additionalProperties — `false` (default-closed) | `true` (→ Node::Any) | subschema
+//!   patternProperties — disjoint regex → subschema; may not collide with named fields
+//!   minItems/maxItems/uniqueItems, minLength/maxLength, pattern,
+//!   minProperties/maxProperties, minimum/maximum/exclusive*/multipleOf —
+//!   per-kind constraint families; constraints filter `enum` members and
+//!   reject on union nodes (conjunction unexpressible)
+//!   $ref/$defs/definitions — local `#/…` pointers through the defs arena
+//!   description, title, default, $comment, $id, $schema, examples,
+//!   deprecated, format, readOnly/writeOnly, markdown*, allowComments,
+//!   and any `x-` vendor key — annotations, ignored by compilation
+//!
 //!   `enum` may co-declare `type` when every member's JSON kind matches
 //!   ({"type":"string","enum":[...]} — the `type` is redundant, not a
-//!   constraint). Ignorable annotations (default, $comment, format, etc,
-//!   and any `x-` vendor key) are whitelisted and dropped — they carry no
-//!   mask-relevant constraint. See benchmarks/DIALECT_AUDIT.md for the
-//!   real-schema frequencies that motivate this.
+//!   constraint). See benchmarks/DIALECT_AUDIT.md for the real-schema
+//!   frequencies that motivate this.
 //!
 //! `oneOf`/`anyOf` lower to nondeterministic unions (oneOf's exclusivity
 //! is unenforced — treated as anyOf, a conformant superset); `type` arrays
-//! of supported scalar kinds lower the same way. Unions are exclusive
+//! of supported kinds lower the same way. Unions are exclusive
 //! with enum/properties/items/other-union keywords on the same node.
 //!
 //! `$ref` resolves local JSON pointers (`#/...`) against the document
@@ -28,8 +36,13 @@
 //! single-node contract and rejects `$ref` outright — ref-bearing
 //! documents must go through `parse_schema_doc`.
 //!
-//! Explicitly unsupported in v0: allOf/not, tuple items,
-//! additionalProperties: true|schema, external $ref.
+//! `additionalProperties` absent ⇒ closed object — an intentional
+//! deviation from stock JSON Schema keeping the uniform invariant
+//! "unlisted = unpermitted". Open maps spell it explicitly
+//! (`additionalProperties: true` or a subschema).
+//!
+//! Explicitly unsupported: allOf/not/if-then-else, tuple items,
+//! external $ref, validation-bearing $ref siblings.
 //!
 //! Bounds: nesting depth <= 8; these caps are the DoS surface controls
 //! (compile-budget enforcement lands with the FSM lowerer).
