@@ -107,6 +107,7 @@ moats:
       - "Executor::failure_evidence + AwError::Masked: violating replay → status=violated, error_kind=masked, failed_at=gen, partial events preserved (e2e + 3 unit tests, 2026-12-10)"
       - "Retention policy shipped: `awir compact` folds old records into agentir-exec-compaction/0.1 tombstone (count+status tallies+time bounds); tombstones merge on repeat compaction — nothing silently deleted (unit test + e2e 8→4 records, 2026-12-10)"
       - "Portability path shipped: `awir export-evidence` dumps meta.executions to JSONL stamped with workflow_id+doc_fingerprint — evidence leaves the doc for external audit stores (e2e verified incl. tombstone export, 2026-12-10)"
+      - "Serving path e2e-verified: `awir run --model` against a mock OpenAI-compatible /chat/completions endpoint — response_format json_schema contract sent, output re-encoded and per-token mask-verified, evidence appended on success; schema-violating provider output rejected MASKED (crates/agentir-cli/tests/awir_serving.rs, 2026-12-14)"
     research_dependencies: []
     code_locations:
       - crates/agentir-core/src/awexec.rs (RunResult::evidence, Executor::failure_evidence)

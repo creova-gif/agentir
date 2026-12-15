@@ -51,7 +51,11 @@ Aligned to `docs/product/MASTER_PLAN.md` §8 phase gates. Status as of
 
 ## Phase 4+ — evidence-gated (not ship-blocking)
 
-- [ ] vLLM/SGLang serving-path integration (drop-in on one real runtime)
+- [ ] vLLM/SGLang serving-path integration (drop-in on one real runtime).
+      Client contract e2e-verified against a mock OpenAI-compatible
+      endpoint (request shape + per-token mask verification + evidence,
+      `crates/agentir-cli/tests/awir_serving.rs`); a real vLLM/SGLang
+      deployment is outstanding — needs a served model environment
 - [ ] `agentir-mcp` verified inside a real MCP client end-to-end
 - [ ] Mask "explain" debugger on >=3 schema cases
 - [ ] Design-partner evidence trail (Phase 6 gate)
