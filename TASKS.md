@@ -56,7 +56,11 @@ Aligned to `docs/product/MASTER_PLAN.md` §8 phase gates. Status as of
       endpoint (request shape + per-token mask verification + evidence,
       `crates/agentir-cli/tests/awir_serving.rs`); a real vLLM/SGLang
       deployment is outstanding — needs a served model environment
-- [ ] `agentir-mcp` verified inside a real MCP client end-to-end
+- [ ] `agentir-mcp` verified inside a real MCP client end-to-end.
+      Protocol level verified: `scripts/mcp_e2e.py` drives
+      initialize→tools/list→tools/call over real stdio JSON-RPC with
+      live results (PASS 2026-12-14); in-client check needs Claude
+      Desktop or Cursor
 - [x] Mask "explain" debugger on >=3 schema cases — `explain --prefix`
       positions the cursor; per-token verdicts name the divergence
       (divergence lexeme, violated constraint, outstanding required keys,

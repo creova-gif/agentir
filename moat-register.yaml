@@ -201,14 +201,15 @@ moats:
     evidence:
       - "MCP server verified over real stdio JSON-RPC (prior session)"
       - "docs/MCP.md: per-client config (Claude Desktop, Cursor, generic) + honest verification status; initialize+tools/list re-verified 2026-12-10 (4 tools)"
+      - "committed re-run script: scripts/mcp_e2e.py drives the full stdio protocol — initialize→tools/list→tools/call with live validate-schema results incl. dialect-error propagation (2026-12-14, PASS)"
     research_dependencies: [LangGraph/CrewAI/AutoGen importers]
-    code_locations: [python/agentir/mcp_server.py, docs/MCP.md]
+    code_locations: [python/agentir/mcp_server.py, docs/MCP.md, scripts/mcp_e2e.py]
     ip_implications: none
     commercial_value: distribution; hosted registry later
     evaluation_methodology: external MCP client adoption count
     benchmark_baseline: n/a
     acceptance_threshold: "M3: >=1 external client verified end-to-end"
-    latest_verified_result: "stdio handshake + tools/list live; client config docs committed; in-client verification still pending (stated honestly in docs/MCP.md)"
+    latest_verified_result: "stdio handshake + tools/list + tools/call live with dialect errors (scripts/mcp_e2e.py PASS 2026-12-14); client config docs committed; in-client verification still pending (stated honestly in docs/MCP.md)"
     remaining_risks: [marketplace premature — do not build before demand]
     next_milestone: verify agentir-mcp inside ≥1 real MCP client (Claude Desktop or Cursor) end-to-end
 
