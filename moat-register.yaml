@@ -38,6 +38,8 @@ moats:
       - "REAL PROVIDER: qwen3.5 via Ollama /v1 + response_format=json_schema — 30 tokens emitted, all mask-verified, finish() accepted, evidence record appended (2026-12-10)"
       - "DECODE-TIME CONSTRAINT on real model: AgentIRLogitsProcessor in HF generate() on Qwen2.5-0.5B-Instruct — constrained output schema-conforming, finish() OK (benchmarks/decode_time.py, 2026-12-10). Runtime-side hook = same seam as vLLM/SGLang logits processors. Follow-up: admits_string_prefix pruning shipped same day — wrong keys can never start; verified live on the adversarial run (correct keys emitted)"
       - "PrefixConflict at load + StalePrefix across shared-cache runs (unit tests)"
+      - "serving path in-tree e2e: `awir run --model` vs TcpListener mock /chat/completions — request contract (response_format json_schema) captured on the wire, per-token mask verification, evidence appended, schema-violating output rejected MASKED (crates/agentir-cli/tests/awir_serving.rs, 2026-12-14)"
+      - "mask debugger shipped: `agentir explain --prefix` positions the cursor mid-document; per-token verdicts name the divergence (rejected lexeme + violated constraint, outstanding required keys, key-routing policy) — 3 schema cases e2e (crates/agentir-cli/tests/explain_debug.rs, 2026-12-14)"
     research_dependencies: [KV-prefix reuse across turns, speculative decoding interplay]
     code_locations: ["crates/agentir-core/src/{schema,machine,table,mask,artifact,awir,awexec}.rs"]
     ip_implications: AW-IR format + artifact chain potentially patentable; review before public spec freeze

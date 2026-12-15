@@ -59,7 +59,9 @@ cargo build --release
 
 # Inspect / explain an artifact; validate a schema against the dialect
 ./target/release/agentir inspect out.air
-./target/release/agentir explain out.air
+./target/release/agentir explain out.air --tokenizer tok.json --token 42
+./target/release/agentir explain out.air --tokenizer tok.json \
+    --prefix '{"name":' --token 7            # per-position allow/block + reason
 ./target/release/agentir validate schema.json \
     --external eslintrc.json=./eslintrc.json   # resolver for external $ref
 ```

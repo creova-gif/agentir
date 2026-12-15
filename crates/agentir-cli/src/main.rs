@@ -87,6 +87,10 @@ enum Command {
         /// Token index to explain
         #[arg(long)]
         token: Option<usize>,
+        /// Partial document text to feed first — explains the mask at
+        /// that position instead of at document start
+        #[arg(long)]
+        prefix: Option<String>,
         /// tokenizer.json the artifact is served against
         #[arg(long)]
         tokenizer: Option<String>,
@@ -297,8 +301,9 @@ fn main() {
         Some(Command::Explain {
             artifact,
             token,
+            prefix,
             tokenizer,
-        }) => explain(&artifact, token, tokenizer.as_deref()),
+        }) => explain(&artifact, token, prefix.as_deref(), tokenizer.as_deref()),
         Some(Command::Awir { cmd }) => match cmd {
             AwirCmd::Validate { file, json } => awir_validate(&file, json),
             AwirCmd::Run {
@@ -910,7 +915,12 @@ fn bench(schema: &str, tokenizer: &str, steps: usize, json_out: bool) {
     );
 }
 
-fn explain(artifact_path: &str, token: Option<usize>, tokenizer: Option<&str>) {
+fn explain(
+    artifact_path: &str,
+    token: Option<usize>,
+    prefix: Option<&str>,
+    tokenizer: Option<&str>,
+) {
     let artifact = match agentir_core::Artifact::load(artifact_path) {
         Ok(a) => a,
         Err(e) => {
@@ -948,24 +958,38 @@ fn explain(artifact_path: &str, token: Option<usize>, tokenizer: Option<&str>) {
             std::process::exit(1);
         }
     };
+    let at = match prefix {
+        Some(text) => {
+            if let Err(e) = provider.feed_text(text) {
+                eprintln!("agentir explain: --prefix is not a viable document prefix: {e}");
+                std::process::exit(1);
+            }
+            format!("after prefix {:?}", text)
+        }
+        None => "document start".to_string(),
+    };
+    for line in provider.describe_position() {
+        println!("position: {line}");
+    }
     match token {
         None => {
-            // Start-state explanation: allowed count and a sample of ids.
-            // Per-position reasons land with the mask debugger (Phase 4).
             let mask = provider.mask();
             let sample: Vec<usize> = mask.iter_allowed().take(20).collect();
-            println!("state: start (document root)");
             println!("vocab: {} tokens", mask.len());
-            println!("allowed at start: {} tokens", mask.iter_allowed().count());
-            println!("sample allowed ids: {:?}", sample);
+            println!("allowed at {at}: {} tokens", mask.iter_allowed().count());
+            println!("sample allowed ids: {sample:?}");
         }
         Some(id) => {
-            let allowed = provider.mask().iter_allowed().any(|i| i == id);
+            let e = provider.explain_id(id);
             println!(
-                "token {id}: {} at document start",
-                if allowed { "ALLOWED" } else { "BLOCKED" }
+                "token {id}{}: {} at {at}",
+                e.text
+                    .as_deref()
+                    .map(|t| format!(" ({t:?})"))
+                    .unwrap_or_default(),
+                if e.allowed { "ALLOWED" } else { "BLOCKED" }
             );
-            println!("note: per-position reasons land with the mask debugger (Phase 4)");
+            println!("reason: {}", e.reason);
         }
     }
 }

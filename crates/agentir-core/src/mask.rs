@@ -250,6 +250,50 @@ impl MaskProvider {
         self.feed_text(&text)
     }
 
+    /// Debug surface (`agentir explain`): the machine's current
+    /// expectation(s) as human-readable lines.
+    pub fn describe_position(&self) -> Vec<String> {
+        self.machine.describe()
+    }
+
+    /// Debug surface (`agentir explain --token`): why a token's decoded
+    /// text is or isn't viable at the current position.
+    pub fn explain_id(&self, id: usize) -> TokenExplanation {
+        let text = self.vocab.text(id).map(|s| s.to_string());
+        match &text {
+            None => TokenExplanation {
+                id,
+                text,
+                allowed: false,
+                reason: "token decodes to nothing or a special/control token — permanently masked"
+                    .to_string(),
+            },
+            Some(t) if self.machine.is_complete() && self.lexer.pending() == Pending::None => {
+                TokenExplanation {
+                    id,
+                    text: Some(t.clone()),
+                    allowed: false,
+                    reason: "document already complete — any further token is trailing data"
+                        .to_string(),
+                }
+            }
+            Some(t) => match explain_sim(&self.machine, &self.lexer, t) {
+                Ok(()) => TokenExplanation {
+                    id,
+                    text: Some(t.clone()),
+                    allowed: true,
+                    reason: "text advances the document toward a valid completion".to_string(),
+                },
+                Err(reason) => TokenExplanation {
+                    id,
+                    text: Some(t.clone()),
+                    allowed: false,
+                    reason,
+                },
+            },
+        }
+    }
+
     /// Allowed-token mask at the current position (cached per state).
     /// Lookup order: session cache → precomputed table → live compute.
     pub fn mask(&mut self) -> &Mask {
@@ -328,6 +372,85 @@ pub(crate) fn advance(machine: &Machine, lexer: &Lexer, text: &str) -> Option<(M
 /// Would feeding `text` keep the document viable?
 fn simulate(machine: &Machine, lexer: &Lexer, text: &str) -> bool {
     advance(machine, lexer, text).is_some()
+}
+
+/// Debug verdict for `MaskProvider::explain_id` — why a token is or
+/// isn't admitted at the current position.
+#[derive(Debug)]
+pub struct TokenExplanation {
+    /// Token index into the bound vocabulary.
+    pub id: usize,
+    /// Decoded text (`None` for special/undecodable tokens).
+    pub text: Option<String>,
+    /// `mask().allowed(id)` equivalent.
+    pub allowed: bool,
+    /// Human-readable divergence point or admission summary.
+    pub reason: String,
+}
+
+/// `advance` with diagnostics: returns the first divergence reason.
+fn explain_sim(machine: &Machine, lexer: &Lexer, text: &str) -> Result<(), String> {
+    let mut lx = lexer.clone();
+    let mut m = machine.clone();
+    match lx.feed(text.as_bytes()) {
+        Err(e) => return Err(format!("text does not lex as JSON from this position: {e}")),
+        Ok(lexemes) => {
+            for (i, l) in lexemes.iter().enumerate() {
+                if let Err(e) = m.feed(l) {
+                    return Err(format!("rejected at lexeme {i} ({l:?}) — {e}"));
+                }
+            }
+        }
+    }
+    if !pending_ok(&m, &lx) {
+        return Err(pending_reason(&m, &lx));
+    }
+    Ok(())
+}
+
+/// Name the constraint a buffered partial lexeme fails.
+fn pending_reason(m: &Machine, lx: &Lexer) -> String {
+    match lx.pending() {
+        Pending::Str => {
+            let prefix = lx
+                .decoded_str_prefix()
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
+                .unwrap_or_default();
+            let mut why = Vec::new();
+            if let Some(p) = m.str_pattern() {
+                why.push(format!("pattern /{}/", p.source()));
+            }
+            if let Some((min, max)) = m.str_bounds() {
+                if let Some(max) = max {
+                    why.push(format!("len<={max}"));
+                }
+                if min > 0 {
+                    why.push(format!("len>={min}"));
+                }
+            }
+            if why.is_empty() {
+                format!(
+                    "partial string \"{prefix}\" dead-ends — no admitted key/enum candidate can complete it"
+                )
+            } else {
+                format!(
+                    "partial string \"{prefix}\" cannot satisfy {}",
+                    why.join(" + ")
+                )
+            }
+        }
+        Pending::Int(text) => {
+            let bounds = m
+                .num_bounds()
+                .map(|b| format!(" under numeric bounds {b:?}"))
+                .unwrap_or_default();
+            format!("partial number \"{text}\" cannot complete{bounds}")
+        }
+        Pending::Lit(text) => {
+            format!("partial literal \"{text}\" matches no admitted literal (true/false/null)")
+        }
+        Pending::None => "no admitted continuation".to_string(),
+    }
 }
 
 /// Is the buffered partial lexeme compatible with what the machine

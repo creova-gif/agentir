@@ -57,7 +57,11 @@ Aligned to `docs/product/MASTER_PLAN.md` §8 phase gates. Status as of
       `crates/agentir-cli/tests/awir_serving.rs`); a real vLLM/SGLang
       deployment is outstanding — needs a served model environment
 - [ ] `agentir-mcp` verified inside a real MCP client end-to-end
-- [ ] Mask "explain" debugger on >=3 schema cases
+- [x] Mask "explain" debugger on >=3 schema cases — `explain --prefix`
+      positions the cursor; per-token verdicts name the divergence
+      (divergence lexeme, violated constraint, outstanding required keys,
+      key-routing policy). Verified on closed-object/typed-array/map
+      schemas (`crates/agentir-cli/tests/explain_debug.rs`)
 - [ ] Design-partner evidence trail (Phase 6 gate)
 
 ## Documented dialect floor (won't fix — unexpressible)

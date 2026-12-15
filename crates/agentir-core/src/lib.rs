@@ -32,7 +32,7 @@ pub use error::{ArtifactError, DecodeError, IrError, SchemaError, TokenizerError
 pub use ir::{lower, Field, Node};
 pub use lexer::{Lexer, Pending};
 pub use machine::{Allowed, Lexeme, Machine};
-pub use mask::{Mask, MaskProvider, Vocab};
+pub use mask::{Mask, MaskProvider, TokenExplanation, Vocab};
 pub use pattern::PatternDfa;
 pub use schema::{
     parse_schema, parse_schema_doc, parse_schema_doc_with, EnumValue, NumBounds, Schema, SchemaDoc,

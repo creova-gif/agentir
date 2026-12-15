@@ -546,6 +546,321 @@ impl Machine {
         }
         h.finish()
     }
+
+    /// Debug surface for `agentir explain`: the current expectation(s)
+    /// as human-readable lines. Union positions enumerate live branches.
+    pub fn describe(&self) -> Vec<String> {
+        if self.accepted {
+            return vec!["document complete — only EOF may follow".to_string()];
+        }
+        match self.stack.last() {
+            None => vec!["document complete".to_string()],
+            Some(top) => describe_expect(top, &self.defs),
+        }
+    }
+}
+
+/// Render a schema node tersely for position descriptions —
+/// `object{name*, age}`, `string pattern /^x-/ len<=8`, `integer in [0, 120]`.
+fn node_brief(node: &Node, defs: &[Node], depth: u32) -> String {
+    use crate::schema::EnumValue;
+    match node {
+        Node::Any => "any value".to_string(),
+        Node::Boolean => "boolean".to_string(),
+        Node::Null => "null".to_string(),
+        Node::Ref { id, name } if depth < 3 => match defs.get(*id as usize) {
+            Some(t) => format!("{} (= {})", name, node_brief(t, defs, depth + 1)),
+            None => format!("$ref {name}"),
+        },
+        Node::Ref { name, .. } => format!("$ref {name}"),
+        Node::Integer { bounds } => format!("integer{}", bounds_brief(bounds)),
+        Node::Number { bounds } => format!("number{}", bounds_brief(bounds)),
+        Node::String {
+            min_len,
+            max_len,
+            pattern,
+        } => {
+            let mut parts = Vec::new();
+            if let Some(p) = pattern {
+                parts.push(format!("pattern /{}/", p.source()));
+            }
+            if *min_len > 0 {
+                parts.push(format!("len>={min_len}"));
+            }
+            if let Some(m) = max_len {
+                parts.push(format!("len<={m}"));
+            }
+            if parts.is_empty() {
+                "string".to_string()
+            } else {
+                format!("string ({})", parts.join(", "))
+            }
+        }
+        Node::Object {
+            fields,
+            map,
+            min_props,
+            max_props,
+        } => {
+            let names: Vec<String> = fields
+                .iter()
+                .map(|f| {
+                    if f.required {
+                        format!("{}*", f.name)
+                    } else {
+                        f.name.clone()
+                    }
+                })
+                .collect();
+            let mut s = format!("object{{{}}}", names.join(", "));
+            if let Some(m) = map {
+                let mut extra: Vec<String> = m
+                    .patterns
+                    .iter()
+                    .map(|(p, _)| format!("pattern /{}/", p.source()))
+                    .collect();
+                if let Some(ty) = &m.additional {
+                    extra.push(format!("additional:{}", node_brief(ty, defs, depth + 1)));
+                }
+                if !extra.is_empty() {
+                    s.push_str(&format!(" + {}", extra.join(" + ")));
+                }
+            }
+            if *min_props > 0 {
+                s.push_str(&format!(" props>={min_props}"));
+            }
+            if let Some(m) = max_props {
+                s.push_str(&format!(" props<={m}"));
+            }
+            s
+        }
+        Node::Array {
+            elem,
+            min_items,
+            max_items,
+            unique,
+        } => format!(
+            "array of {}{}{}",
+            node_brief(elem, defs, depth + 1),
+            cardinality_brief(*min_items, *max_items),
+            if *unique { ", unique" } else { "" }
+        ),
+        Node::Tuple {
+            elems,
+            rest,
+            min_items,
+            max_items,
+            unique,
+        } => {
+            let arms: Vec<String> = elems
+                .iter()
+                .map(|e| node_brief(e, defs, depth + 1))
+                .collect();
+            format!(
+                "tuple[{}]{}{}{}",
+                arms.join(", "),
+                if rest.is_some() { ", …" } else { "" },
+                cardinality_brief(*min_items, *max_items),
+                if *unique { ", unique" } else { "" }
+            )
+        }
+        Node::Enum(members) => {
+            let reprs: Vec<String> = members
+                .iter()
+                .take(6)
+                .map(|v| match v {
+                    EnumValue::Str(s) => format!("\"{s}\""),
+                    EnumValue::Int(i) => i.to_string(),
+                    EnumValue::Float(f) => f.clone(),
+                    EnumValue::Bool(b) => b.to_string(),
+                    EnumValue::Null => "null".to_string(),
+                })
+                .collect();
+            let more = if members.len() > 6 {
+                format!(", …+{}", members.len() - 6)
+            } else {
+                String::new()
+            };
+            format!("enum[{}{}]", reprs.join(", "), more)
+        }
+        Node::Union(arms) => {
+            let briefs: Vec<String> = arms
+                .iter()
+                .take(5)
+                .map(|a| node_brief(a, defs, depth + 1))
+                .collect();
+            let more = if arms.len() > 5 {
+                format!(" | …+{}", arms.len() - 5)
+            } else {
+                String::new()
+            };
+            format!("({}{})", briefs.join(" | "), more)
+        }
+    }
+}
+
+fn bounds_brief(b: &crate::schema::NumBounds) -> String {
+    if !b.any() {
+        return String::new();
+    }
+    let lo = match (b.min, b.min_excl) {
+        (Some(v), true) => format!("({v}, "),
+        (Some(v), false) => format!("[{v}, "),
+        (None, _) => "(-∞, ".to_string(),
+    };
+    let hi = match (b.max, b.max_excl) {
+        (Some(v), true) => format!("{v})"),
+        (Some(v), false) => format!("{v}]"),
+        (None, _) => "∞)".to_string(),
+    };
+    let mult = b.multiple_of.map(|m| format!(", x{m}")).unwrap_or_default();
+    format!(" in {lo}{hi}{mult}")
+}
+
+fn cardinality_brief(min: u32, max: Option<u32>) -> String {
+    match (min, max) {
+        (0, None) => String::new(),
+        (m, None) => format!(" items>={m}"),
+        (0, Some(m)) => format!(" items<={m}"),
+        (m, Some(x)) if m == x => format!(" items={m}"),
+        (m, Some(x)) => format!(" items {m}-{x}"),
+    }
+}
+
+/// Outstanding required fields, sorted for deterministic output.
+fn required_outstanding(ctx: &ObjCtx) -> Vec<String> {
+    let mut v: Vec<String> = ctx
+        .fields
+        .iter()
+        .filter(|f| f.required && !ctx.satisfied.contains(&f.name))
+        .map(|f| f.name.clone())
+        .collect();
+    v.sort();
+    v
+}
+
+/// Candidate key summary for an object awaiting a key.
+fn key_policy_brief(ctx: &ObjCtx) -> String {
+    let mut parts = Vec::new();
+    let remaining: Vec<String> = ctx
+        .fields
+        .iter()
+        .filter(|f| !ctx.used.contains(&f.name))
+        .map(|f| {
+            if f.required {
+                format!("{}*", f.name)
+            } else {
+                f.name.clone()
+            }
+        })
+        .collect();
+    if !remaining.is_empty() {
+        parts.push(format!("named [{}]", remaining.join(", ")));
+    }
+    if let Some(m) = &ctx.map {
+        for (p, ty) in &m.patterns {
+            parts.push(format!(
+                "pattern /{}/ → {}",
+                p.source(),
+                node_brief(ty, &[], 0)
+            ));
+        }
+        if let Some(ty) = &m.additional {
+            parts.push(format!("any key → {}", node_brief(ty, &[], 0)));
+        }
+    }
+    if parts.is_empty() {
+        "no further keys admitted".to_string()
+    } else {
+        parts.join("; ")
+    }
+}
+
+fn describe_expect(e: &Expect, defs: &[Node]) -> Vec<String> {
+    match e {
+        Expect::Value { node, .. } => {
+            vec![format!("expecting value: {}", node_brief(node, defs, 0))]
+        }
+        Expect::ObjKeyOrEnd {
+            ctx, allow_close, ..
+        } => {
+            let mut lines = vec![format!(
+                "inside object ({} key(s) written): expecting key{}",
+                ctx.used.len(),
+                if *allow_close { " or '}'" } else { "" }
+            )];
+            lines.push(format!("  keys: {}", key_policy_brief(ctx)));
+            let req = required_outstanding(ctx);
+            if !req.is_empty() {
+                lines.push(format!("  required outstanding: [{}]", req.join(", ")));
+            }
+            if !*allow_close && !required_outstanding(ctx).is_empty() {
+                // `}` printed above is already honest; nothing further.
+            }
+            lines
+        }
+        Expect::ObjColon { name, .. } => {
+            vec![format!("expecting ':' after key \"{name}\"")]
+        }
+        Expect::ObjValue { name, ty, .. } => {
+            vec![format!(
+                "expecting value for key \"{name}\": {}",
+                node_brief(ty, defs, 0)
+            )]
+        }
+        Expect::ObjNext { ctx, .. } => {
+            let mut line = "after field value: expecting ',' or '}'".to_string();
+            let req = required_outstanding(ctx);
+            if !req.is_empty() {
+                line.push_str(&format!(
+                    " — close blocked, required outstanding: [{}]",
+                    req.join(", ")
+                ));
+            }
+            vec![line]
+        }
+        Expect::ArrValue {
+            ctx, allow_close, ..
+        } => {
+            let elem = ctx
+                .elems
+                .get(ctx.count as usize)
+                .or(ctx.rest.as_ref())
+                .map(|e| node_brief(e, defs, 0))
+                .unwrap_or_else(|| "closed tuple tail".to_string());
+            let mut line = format!(
+                "expecting array element #{}{}: {}",
+                ctx.count,
+                if *allow_close { " or ']'" } else { "" },
+                elem
+            );
+            if ctx.count < ctx.min_items {
+                line.push_str(&format!(" (minItems {} outstanding)", ctx.min_items));
+            }
+            vec![line]
+        }
+        Expect::ArrNext { ctx, .. } => vec![format!(
+            "after element #{}: expecting ',' or ']'",
+            ctx.count.saturating_sub(1)
+        )],
+        Expect::Union { branches, .. } => {
+            let mut lines = vec![format!(
+                "union position — {} live branch(es):",
+                branches.len()
+            )];
+            for (i, branch) in branches.iter().enumerate() {
+                match branch.last() {
+                    Some(top) => {
+                        for line in describe_expect(top, defs) {
+                            lines.push(format!("  branch {i}: {line}"));
+                        }
+                    }
+                    None => lines.push(format!("  branch {i}: value complete")),
+                }
+            }
+            lines
+        }
+    }
 }
 
 /// Advance one expect-stack on an emitted lexeme. Returns `Ok(true)`
