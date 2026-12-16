@@ -111,6 +111,7 @@ moats:
       - "Retention policy shipped: `awir compact` folds old records into agentir-exec-compaction/0.1 tombstone (count+status tallies+time bounds); tombstones merge on repeat compaction — nothing silently deleted (unit test + e2e 8→4 records, 2026-12-10)"
       - "Portability path shipped: `awir export-evidence` dumps meta.executions to JSONL stamped with workflow_id+doc_fingerprint — evidence leaves the doc for external audit stores (e2e verified incl. tombstone export, 2026-12-10)"
       - "Serving path e2e-verified: `awir run --model` against a mock OpenAI-compatible /chat/completions endpoint — response_format json_schema contract sent, output re-encoded and per-token mask-verified, evidence appended on success; schema-violating provider output rejected MASKED (crates/agentir-cli/tests/awir_serving.rs, 2026-12-14)"
+      - "Generator provenance + caller identity: every record carries `generator` (provider model/endpoint/response_format or replay source — never credentials) and caller-bound `run_id` via `awir run --run-id`; lifecycle e2e covers accumulate→validate→compact→JSONL-export (crates/agentir-cli/tests/awir_evidence.rs, commits c0c6d2b/8e7a74c/9b37487, 2026-12-16)"
     research_dependencies: []
     code_locations:
       - crates/agentir-core/src/awexec.rs (RunResult::evidence, Executor::failure_evidence)
