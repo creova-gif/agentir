@@ -14,6 +14,11 @@ license.workspace = true
 name = "agentir_py"
 crate-type = ["cdylib"]
 
+[build-dependencies]
+# pyo3 0.29: extension crates emit the macOS `-undefined dynamic_lookup`
+# cdylib args from their own build script (maturin needs this too).
+pyo3-build-config.workspace = true
+
 [dependencies]
 agentir-core = { path = "../agentir-core" }
 pyo3 = { workspace = true, features = ["extension-module", "abi3-py310"] }
