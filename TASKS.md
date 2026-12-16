@@ -61,9 +61,10 @@ Aligned to `docs/product/MASTER_PLAN.md` §8 phase gates. Status as of
       hook inside the runtime is still outstanding — needs a served
       model environment
 - [ ] `agentir-mcp` verified inside a real MCP client end-to-end.
-      Protocol level verified: `scripts/mcp_e2e.py` drives
-      initialize→tools/list→tools/call over real stdio JSON-RPC with
-      live results (PASS 2026-12-14); in-client check needs Claude
+      Protocol level verified via the official mcp SDK client stack:
+      `scripts/mcp_e2e.py` drives initialize→tools/list→tools/call
+      over real stdio JSON-RPC with live results (PASS 2026-12-16,
+      wired into CI as the `mcp` job); in-client check needs Claude
       Desktop or Cursor
 - [x] Mask "explain" debugger on >=3 schema cases — `explain --prefix`
       positions the cursor; per-token verdicts name the divergence

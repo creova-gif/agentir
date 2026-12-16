@@ -55,3 +55,20 @@ jobs:
             ./target/release/agentir awir run benchmarks/workflows/traces/person-card.awir \
               --tokenizer $T --replay benchmarks/workflows/traces/$t.txt
           done
+
+  mcp:
+    # Protocol-level MCP verification (moat-F): builds the wheel, then
+    # drives the real stdio JSON-RPC handshake via the official mcp SDK
+    # client — initialize → tools/list → tools/call with live results.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: Swatinem/rust-cache@v2
+      - run: pip install 'maturin>=1.5,<2' 'mcp>=1.8,<2'
+      - run: maturin build --release -o dist
+      - run: pip install dist/agentir*.whl
+      - run: python3 scripts/mcp_e2e.py
