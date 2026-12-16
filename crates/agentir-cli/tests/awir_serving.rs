@@ -170,6 +170,21 @@ fn endpoint_run_mask_verifies_and_records_evidence() {
         evid_text.contains("agentir-exec"),
         "no evidence record: {evid_text}"
     );
+
+    // Generator provenance: the record names the provider contract,
+    // never credentials.
+    assert!(
+        evid_text.contains("\"openai_chat_completions\""),
+        "generator kind missing: {evid_text}"
+    );
+    assert!(
+        evid_text.contains("mock-m") && evid_text.contains("json_schema"),
+        "generator model/mode missing: {evid_text}"
+    );
+    assert!(
+        !evid_text.contains("api_key") && !evid_text.contains("OPENAI_API_KEY"),
+        "credentials leaked into evidence: {evid_text}"
+    );
 }
 
 #[test]

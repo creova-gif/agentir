@@ -158,6 +158,11 @@ enum AwirCmd {
         /// trail (moat-C). The input file is never modified.
         #[arg(long)]
         evidence_out: Option<String>,
+        /// Caller-supplied run identity recorded into the evidence
+        /// record's `run_id` (e.g. a CI run or deployment id) — binds
+        /// the record to the invocation that produced it
+        #[arg(long)]
+        run_id: Option<String>,
         /// Emit the execution trace as JSON
         #[arg(long)]
         json: bool,
@@ -316,6 +321,7 @@ fn main() {
                 api_key_env,
                 response_format,
                 evidence_out,
+                run_id,
                 json,
             } => awir_run(
                 &file,
@@ -328,7 +334,10 @@ fn main() {
                     api_key_env: &api_key_env,
                     response_format: &response_format,
                 },
-                evidence_out.as_deref(),
+                evidence_out.as_deref().map(|out| EvidenceOpts {
+                    out,
+                    run_id: run_id.as_deref(),
+                }),
                 json,
             ),
             AwirCmd::Compact { file, keep, out } => awir_compact(&file, keep, &out),
@@ -1308,13 +1317,19 @@ struct ProviderOpts<'a> {
     response_format: &'a str,
 }
 
+/// Evidence-record options for `awir run --evidence-out`.
+struct EvidenceOpts<'a> {
+    out: &'a str,
+    run_id: Option<&'a str>,
+}
+
 fn awir_run(
     file: &str,
     tokenizer: &str,
     max_tokens: usize,
     replay: Option<&str>,
     provider: ProviderOpts<'_>,
-    evidence_out: Option<&str>,
+    evidence: Option<EvidenceOpts<'_>>,
     json_out: bool,
 ) {
     let src = match std::fs::read_to_string(file) {
@@ -1462,12 +1477,16 @@ fn awir_run(
 
     match ex.run() {
         Ok(res) => {
-            if let Some(out_path) = evidence_out {
+            if let Some(EvidenceOpts {
+                out: out_path,
+                run_id,
+            }) = evidence
+            {
                 let recorded_at = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_secs())
                     .unwrap_or(0);
-                let record = res.evidence(&doc, None, Some(&recorded_at.to_string()));
+                let record = res.evidence(&doc, run_id, Some(&recorded_at.to_string()));
                 match write_evidence(&src, record, out_path) {
                     Ok(n) => eprintln!(
                         "agentir awir run: evidence — {n} execution record(s) appended → {out_path}"
@@ -1536,14 +1555,18 @@ fn awir_run(
             }
         }
         Err(e) => {
-            if let Some(out_path) = evidence_out {
+            if let Some(EvidenceOpts {
+                out: out_path,
+                run_id,
+            }) = evidence
+            {
                 // A conformance trail that only records successes is
                 // self-serving — failed/violated runs get records too.
                 let recorded_at = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_secs())
                     .unwrap_or(0);
-                let record = ex.failure_evidence(&doc, &e, None, Some(&recorded_at.to_string()));
+                let record = ex.failure_evidence(&doc, &e, run_id, Some(&recorded_at.to_string()));
                 match write_evidence(&src, record, out_path) {
                     Ok(n) => eprintln!(
                         "agentir awir run: evidence — {n} execution record(s) appended → {out_path}"

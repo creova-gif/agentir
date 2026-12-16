@@ -209,7 +209,8 @@ array — the document accumulates its own conformance trail (moat-C:
 verified workflow history + artifact lineage). `agentir awir run
 --evidence-out OUT.awir` writes a copy of the source doc with the new
 record appended; the input file is never modified, and prior records
-survive verbatim (JSON-level merge).
+survive verbatim (JSON-level merge). `--run-id ID` binds the record to
+a caller-supplied identity (CI run, deployment, experiment).
 
 ```json
 "meta": {
