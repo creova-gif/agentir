@@ -1038,6 +1038,10 @@ impl agentir_core::Generator for FirstAllowedGen {
         }
         Ok(best.map(|b| b.2).or_else(|| allowed.first().copied()))
     }
+
+    fn describe(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({"kind": "first_allowed"}))
+    }
 }
 
 /// Echo tool runner for `awir run` demos — NOT a real tool backend.
@@ -1060,6 +1064,7 @@ struct ReplayGen {
     queues: Vec<std::collections::VecDeque<u32>>,
     step: usize,
     tok_pos: usize,
+    source: String,
 }
 impl agentir_core::Generator for ReplayGen {
     fn begin_step(
@@ -1083,6 +1088,13 @@ impl agentir_core::Generator for ReplayGen {
         }
         self.tok_pos += 1;
         Ok(Some(id))
+    }
+
+    fn describe(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({
+            "kind": "replay",
+            "source": self.source,
+        }))
     }
 }
 
@@ -1229,22 +1241,39 @@ impl agentir_core::Generator for HttpGen {
                     .unwrap_or_else(|| payload.to_string())
             )));
         }
-        let content = payload
-            .pointer("/choices/0/message/content")
-            .and_then(|c| c.as_str())
-            .ok_or_else(|| {
-                agentir_core::AwError::Generator(
-                    "provider response missing choices[0].message.content".into(),
-                )
-            })?;
-        let ids = self.vocab.encode(content).map_err(|e| {
-            agentir_core::AwError::Generator(format!("provider output encode failed: {e}"))
+        let message = payload.pointer("/choices/0/message").ok_or_else(|| {
+            agentir_core::AwError::Generator("provider response missing choices[0].message".into())
         })?;
-        if ids.is_empty() {
-            return Err(agentir_core::AwError::Generator(
-                "provider returned empty content".into(),
-            ));
+        let content = message.get("content").and_then(|c| c.as_str());
+        // Reasoning models (qwen3, deepseek-r1, o-series) can exhaust
+        // max_tokens on reasoning and return empty content — name the
+        // cause instead of a bare "empty" failure.
+        if content.is_none_or(|c| c.is_empty()) {
+            let reasoning = message
+                .get("reasoning")
+                .or_else(|| message.get("reasoning_content"))
+                .and_then(|r| r.as_str())
+                .is_some_and(|r| !r.is_empty());
+            let finish = payload
+                .pointer("/choices/0/finish_reason")
+                .and_then(|f| f.as_str())
+                .unwrap_or("?");
+            return Err(agentir_core::AwError::Generator(if reasoning {
+                format!(
+                    "provider returned empty content: the model spent the completion \
+                     budget on reasoning (finish_reason={finish}) — raise --max-tokens \
+                     or disable thinking"
+                )
+            } else {
+                format!("provider returned empty content (finish_reason={finish})")
+            }));
         }
+        let ids = self
+            .vocab
+            .encode(content.unwrap_or_default())
+            .map_err(|e| {
+                agentir_core::AwError::Generator(format!("provider output encode failed: {e}"))
+            })?;
         self.ids = ids.into_iter().collect();
         Ok(())
     }
@@ -1259,6 +1288,15 @@ impl agentir_core::Generator for HttpGen {
             )));
         }
         Ok(Some(id))
+    }
+
+    fn describe(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({
+            "kind": "openai_chat_completions",
+            "model": self.model,
+            "endpoint": self.url.trim_end_matches("/chat/completions"),
+            "response_format": self.response_format,
+        }))
     }
 }
 
@@ -1377,6 +1415,7 @@ fn awir_run(
                 queues,
                 step: 0,
                 tok_pos: 0,
+                source: path.to_string(),
             })
         }
         None => match provider.model {

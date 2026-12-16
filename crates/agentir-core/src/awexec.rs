@@ -92,6 +92,14 @@ pub trait Generator {
     /// Pick the next token from `allowed` ids. Return `None` to stop
     /// (treated as EOS; `MaskProvider::finish` still validates).
     fn pick(&mut self, allowed: &[u32]) -> Result<Option<u32>, AwError>;
+
+    /// Provenance descriptor recorded into `agentir-exec/0.1` evidence
+    /// records (`generator` field) — which producer emitted the tokens:
+    /// provider endpoint/model/mode for HTTP generators, replay path for
+    /// conformance replays. Must never carry credentials.
+    fn describe(&self) -> Option<serde_json::Value> {
+        None
+    }
 }
 
 /// Executes workflow tool calls. Implementations own credential access
@@ -107,6 +115,9 @@ pub struct RunResult {
     pub trace: Vec<TraceEvent>,
     /// Node ids in execution order.
     pub executed: Vec<String>,
+    /// Generator provenance recorded into evidence records
+    /// (`Generator::describe`).
+    pub generator: Option<serde_json::Value>,
 }
 
 impl RunResult {
@@ -133,6 +144,7 @@ impl RunResult {
             "workflow_version": doc.version,
             "source_framework": doc.source_framework,
             "doc_fingerprint": crate::awir::doc_fingerprint(doc),
+            "generator": self.generator,
             "status": "conformant",
             "executed": self.executed,
             "events": events,
@@ -281,6 +293,7 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
             "workflow_version": doc.version,
             "source_framework": doc.source_framework,
             "doc_fingerprint": crate::awir::doc_fingerprint(doc),
+            "generator": self.generator.describe(),
             "status": status,
             "failed_at": self.executed.last(),
             "error": err.to_string(),
@@ -375,6 +388,7 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
                         output: out,
                         trace: std::mem::take(&mut self.trace),
                         executed: std::mem::take(&mut self.executed),
+                        generator: self.generator.describe(),
                     });
                 }
                 AwNodeKind::Branch { condition } => {
