@@ -158,6 +158,49 @@ fn evidence_records_accumulate_compact_and_export() {
 }
 
 #[test]
+fn openai_tools_roundtrips_through_tool_call() {
+    let dir = workdir("tools");
+    std::fs::write(dir.join("tok.json"), TOK).unwrap();
+    let tools = dir.join("tools.json");
+    std::fs::write(
+        &tools,
+        r#"{"tools":[{"type":"function","function":{"name":"lookup","description":"look up","parameters":{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"],"additionalProperties":false}}}]}"#,
+    )
+    .unwrap();
+    let flow = dir.join("tools.awir");
+    run_ok(&[
+        "awir",
+        "import",
+        tools.to_str().unwrap(),
+        "--from",
+        "openai-tools",
+        "--tokenizer",
+        dir.join("tok.json").to_str().unwrap(),
+        "--out",
+        flow.to_str().unwrap(),
+    ]);
+    let exported = dir.join("tools-out.json");
+    run_ok(&[
+        "awir",
+        "export",
+        flow.to_str().unwrap(),
+        "--to",
+        "openai-tools",
+        "--out",
+        exported.to_str().unwrap(),
+    ]);
+    let spec: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&exported).unwrap()).unwrap();
+    let names: Vec<&str> = spec["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t.pointer("/function/name").and_then(|n| n.as_str()))
+        .collect();
+    assert_eq!(names, ["lookup"], "roundtripped tools: {spec}");
+}
+
+#[test]
 fn failed_run_records_too() {
     let dir = workdir("fail");
     std::fs::write(dir.join("tok.json"), TOK).unwrap();
