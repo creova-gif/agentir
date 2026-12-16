@@ -38,6 +38,17 @@ restriction; and (b) tokens that close the string in one step (the
 completed `Str(s)` hits enum/field-name membership in `machine.feed`).
 Free `Node::String` positions admit any content.
 
+Pruning also looks INSIDE a pending escape — the decoded prefix cuts
+the trailing partial `\uXXXX`, so the interval its remaining hex
+digits can still decode to is checked against candidates' next chars
+(`admits_string_prefix_cp`): hex digits whose every completion is
+unreachable are masked at their own step rather than starving one
+token later. `pattern`-bounded strings/keys run the same interval
+against the pattern DFA's per-state viable code point ranges; a
+complete-but-unpaired high surrogate pins the pair so only the
+matching low half (its interval clamped to `0xDC00..=0xDFFF` and
+mapped onto the committed high's supplementary row) can complete it.
+
 Canonical string cursor, given the machine state determines the candidate
 set (the `Allowed::Strings(..)`/`AnyString` entries `machine.allowed()`
 returns at the pending position — computable identically at compile time
