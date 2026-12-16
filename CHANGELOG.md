@@ -79,6 +79,17 @@ notes).
 
 ### Fixed
 
+- mask starvation inside `\uXXXX` escapes in bounded strings — a
+  pending escape's decoded prefix is empty, so one-token lookahead
+  admitted hex digits whose every completion could never reach a
+  candidate char; the mask then went all-false one token late and the
+  next feed died `lex: bad \u escape` (found via a real
+  `AgentIRLogitsProcessor` decode-loop under torch). `pending_ok` now
+  bounds the escape's reachable code-point interval against candidate
+  next-chars: mid-`\u` digits are pruned to those still able to spell
+  a key/enum, dead states expose an empty mask immediately, `\` entry
+  requires some BMP completion, and surrogate pairs pin the committed
+  high half so only the matching low half completes the pair
 - `agentir-py` links under `cargo build` on macOS again — pyo3 0.29
   requires extension crates to emit `-undefined dynamic_lookup` from
   their own build script (`pyo3_build_config::

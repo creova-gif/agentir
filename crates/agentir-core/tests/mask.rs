@@ -5,9 +5,55 @@ use agentir_core::mask::{MaskProvider, Vocab};
 use agentir_core::{compile_schema, Node};
 
 const PIECES: &[&str] = &[
-    "{", "}", "[", "]", ":", ",", "\"", " ", "name", "age", "role", "level", "admin", "user",
-    "adm", "in\"", "us\"", "er\"", "\"u", "ser\"", "na", "me\"", "\"name", "x", "1", "12", "-",
-    "-1", "0", "2", "true", "1.5", "\":", "\"}", "a",
+    "{",
+    "}",
+    "[",
+    "]",
+    ":",
+    ",",
+    "\"",
+    " ",
+    "name",
+    "age",
+    "role",
+    "level",
+    "admin",
+    "user",
+    "adm",
+    "in\"",
+    "us\"",
+    "er\"",
+    "\"u",
+    "ser\"",
+    "na",
+    "me\"",
+    "\"name",
+    "x",
+    "1",
+    "12",
+    "-",
+    "-1",
+    "0",
+    "2",
+    "true",
+    "1.5",
+    "\":",
+    "\"}",
+    "a",
+    "\\",
+    "\\u",
+    "u",
+    "n",
+    "6",
+    "e",
+    "b",
+    "d",
+    "8",
+    "3",
+    "f",
+    "00",
+    "0a",
+    "\u{1F600}",
 ];
 
 /// Tiny hand-built vocab: id → decoded text (all `Some` here).
@@ -479,4 +525,152 @@ fn open_map_keys_all_viable() {
     p.feed_text("{\"").unwrap();
     p.feed_text("na").unwrap();
     assert!(allowed(&mut p, &v).contains(&v.id("me\"")));
+}
+
+// ----- \uXXXX escapes inside candidate-bounded strings -----
+//
+// The mask must look INSIDE a pending escape, not just at the decoded
+// prefix: `decoded_str_prefix` drops the trailing partial escape, so a
+// one-token check alone admits hex digits whose every completion can
+// never reach a candidate char — the string then starves at the next
+// token (real decode-loop crash: `lex: bad \u escape`).
+
+#[test]
+fn unicode_escape_in_key_prunes_hex_to_candidates() {
+    let v = ToyVocab::new();
+    let n = node(); // keys: name / age / role / level
+    let mut p = MaskProvider::new(&n, ToyVocab::new());
+    p.feed_text("{\"").unwrap();
+    // Both escape-entry forms stay viable — `\u006e` can spell "name".
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("\\")));
+    assert!(ids.contains(&v.id("\\u")));
+    p.feed_text("\\u").unwrap();
+    // n=0: only '0' reaches a candidate char ('a'=0x61, 'n'=0x6E).
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("0")));
+    assert!(ids.contains(&v.id("00"))); // multi-digit piece: [\u0000,\u00FF]
+    assert!(!ids.contains(&v.id("a"))); // [\uA000,\uAFFF] — dead
+    assert!(!ids.contains(&v.id("0a"))); // [\u0A00,\u0AFF] — dead
+    assert!(!ids.contains(&v.id("f")));
+    assert!(!ids.contains(&v.id("name"))); // non-hex lexes error
+    p.feed_text("0").unwrap();
+    // \u0_: still only '0' — 0x61/0x6E < 0x100.
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("0")));
+    assert!(!ids.contains(&v.id("6")));
+    p.feed_text("0").unwrap();
+    // \u00_: '6' → [\u0060,\u006F] contains both candidates.
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("6")));
+    assert!(!ids.contains(&v.id("0")));
+    p.feed_text("6").unwrap();
+    // \u006_: '1' → 'a' (age), 'e' → 'n' (name); everything else dead.
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("1")));
+    assert!(ids.contains(&v.id("e")));
+    assert!(!ids.contains(&v.id("0")));
+    assert!(!ids.contains(&v.id("f")));
+    p.feed_text("e").unwrap();
+    // Escape decoded to 'n' — plain text continues "na…".
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("a"))); // "na" extends "name"
+    assert!(!ids.contains(&v.id("me\""))); // "nme" reaches nothing
+}
+
+#[test]
+fn unicode_escape_dead_end_exposes_empty_mask() {
+    let v = ToyVocab::new();
+    let n = node();
+    let mut p = MaskProvider::new(&n, ToyVocab::new());
+    p.feed_text("{\"").unwrap();
+    p.feed_text("\\u").unwrap();
+    // Regression: 'a' as first hex digit dead-ends — every \uaXXX
+    // completion lands in U+A000..U+AFFF, which no key starts with. The
+    // mask must refuse it immediately, not one token later.
+    assert!(!allowed(&mut p, &v).contains(&v.id("a")));
+    // Drive past the mask to the poisoned state: the dead end is fully
+    // exposed (empty mask), not deferred to the closing quote.
+    p.feed_text("a").unwrap();
+    p.feed_text("a").unwrap();
+    assert!(allowed(&mut p, &v).is_empty());
+}
+
+#[test]
+fn backslash_escape_in_key_converges_to_viable_escapes() {
+    let v = ToyVocab::new();
+    let n = node();
+    let mut p = MaskProvider::new(&n, ToyVocab::new());
+    p.feed_text("{\"").unwrap();
+    p.feed_text("\\").unwrap();
+    // After `\`: `u` keeps the \uXXXX path to 'a'/'n' alive. Every fixed
+    // escape decodes to a char no key starts with (\n→0x0A, \b→0x08,
+    // \"→'"', \\→'\'), and non-escape chars error at lex time.
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("u")));
+    // `\\u` here means escape `\\` + literal 'u' — not an escape start.
+    assert!(!ids.contains(&v.id("\\u")));
+    assert!(!ids.contains(&v.id("n")));
+    assert!(!ids.contains(&v.id("b")));
+    assert!(!ids.contains(&v.id("f")));
+    assert!(!ids.contains(&v.id("\"")));
+    assert!(!ids.contains(&v.id("\\")));
+    assert!(!ids.contains(&v.id("0"))); // \0 is not a JSON escape
+}
+
+#[test]
+fn surrogate_pair_escape_reaches_supplementary_enum() {
+    let v = ToyVocab::new();
+    // 😀 = U+1F600 — encodable only as the pair \uD83D\uDE00.
+    let n = compile_schema(
+        r#"{"type":"object","properties":{"e":{"enum":["😀"]}},
+            "required":["e"]}"#,
+    )
+    .unwrap();
+    let mut p = MaskProvider::new(&n, ToyVocab::new());
+    p.feed_text("{\"e\":\"").unwrap();
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("\u{1F600}"))); // literal token viable too
+    assert!(ids.contains(&v.id("\\u")));
+    p.feed_text("\\u").unwrap();
+    // High half must be 0xD83D: first digit 'd' only.
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("d")));
+    assert!(!ids.contains(&v.id("0")));
+    p.feed_text("d").unwrap();
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("8"))); // [\uD800,\uD8FF] ∋ 0xD83D
+    assert!(!ids.contains(&v.id("0")));
+    p.feed_text("8").unwrap();
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("3"))); // [\uD830,\uD83F] ∋ 0xD83D
+    p.feed_text("3").unwrap();
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("d"))); // [\uD83D,\uD83D] exact
+    assert!(!ids.contains(&v.id("e"))); // 0xD83E is a lone high surrogate
+    p.feed_text("d").unwrap();
+    // High half complete. Only the low-half escape continues — a literal
+    // emoji can't pair, and closing now would strand a lone surrogate.
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("\\u")));
+    assert!(!ids.contains(&v.id("\u{1F600}")));
+    assert!(!ids.contains(&v.id("\"")));
+    p.feed_text("\\u").unwrap();
+    // Low half must be 0xDE00: 'd','e','0','0' is the only path.
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("d")));
+    assert!(!ids.contains(&v.id("0")));
+    p.feed_text("d").unwrap();
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("e"))); // [\uDE00,\uDEFF]
+    p.feed_text("e").unwrap();
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("0"))); // [\uDE00,\uDE0F]
+    p.feed_text("0").unwrap();
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("0"))); // [\uDE00,\uDE00] exact
+    p.feed_text("0").unwrap();
+    // Pair complete — the string is exactly "😀"; closing quote now legal.
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("\"")));
 }

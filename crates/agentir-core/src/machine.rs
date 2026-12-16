@@ -157,6 +157,39 @@ impl ObjCtx {
             }
         }
     }
+    /// `\uXXXX`-escape viability: could a code point in `[lo, hi]` as
+    /// the next key char still extend some admitted key? The mask calls
+    /// this while a `\u` escape is pending so hex digits that can only
+    /// decode to unreachable chars are rejected before they land —
+    /// otherwise the escape completes into a guaranteed dead end one
+    /// step later. `committed_high` carries a complete-but-unpaired
+    /// high-surrogate escape already in the buffer: the pending escape
+    /// is then the pair's LOW half, and `[lo, hi]` bounds the low half
+    /// of candidates' supplementary code points.
+    fn admits_key_prefix_cp(
+        &self,
+        decoded: &[u8],
+        lo: u32,
+        hi: u32,
+        committed_high: Option<u32>,
+    ) -> bool {
+        if self
+            .fields
+            .iter()
+            .filter(|f| !self.used.contains(&f.name))
+            .any(|f| next_char_in_range(f.name.as_bytes(), decoded, lo, hi, committed_high))
+        {
+            return true;
+        }
+        match &self.map {
+            None => false,
+            // Open maps and patterns admit arbitrary keys — same
+            // over-approx stance as `admits_key_prefix`.
+            Some(m) => {
+                m.additional.is_some() || m.patterns.iter().any(|(p, _)| p.prefix_viable(decoded))
+            }
+        }
+    }
     fn required_done(&self) -> bool {
         self.fields
             .iter()
@@ -397,6 +430,26 @@ impl Machine {
         self.stack
             .last()
             .is_some_and(|e| expect_admits_string_prefix(e, decoded, &self.defs))
+    }
+
+    /// Viability of a *pending `\uXXXX` escape*: the code point range
+    /// `[lo, hi]` the remaining hex digits can still produce, mapped
+    /// against candidate next-chars. Free strings admit any char
+    /// (subject to `maxLength`); bounded strings (keys, enums) require
+    /// a candidate whose next char is reachable. `committed_high` — a
+    /// complete-but-unpaired high-surrogate escape sits in the buffer;
+    /// the pending escape is then the pair's low half and `[lo, hi]`
+    /// bounds its range.
+    pub(crate) fn admits_string_prefix_cp(
+        &self,
+        decoded: &[u8],
+        lo: u32,
+        hi: u32,
+        committed_high: Option<u32>,
+    ) -> bool {
+        self.stack.last().is_some_and(|e| {
+            expect_admits_string_prefix_cp(e, decoded, lo, hi, committed_high, &self.defs)
+        })
     }
 
     /// Pending integer text (`-?[0-9]*`) admitted — borrow-based mirror
@@ -1545,6 +1598,115 @@ fn expect_admits_string_prefix(e: &Expect, decoded: &[u8], defs: &[Node]) -> boo
             b.last()
                 .is_some_and(|t| expect_admits_string_prefix(t, decoded, defs))
         }),
+        _ => false,
+    }
+}
+
+/// Is the next char of `name` past `decoded` reachable by a `\uXXXX`
+/// escape producing a code point in `[lo, hi]`? Supplementary chars
+/// (`cp ≥ 0x10000`) arrive as surrogate pairs: the FIRST escape must
+/// encode the high half. `committed_high` is `Some(h)` when a complete
+/// high-surrogate escape `h` already sits in the buffer — the char must
+/// then be supplementary with `high(cp) == h` and the interval bounds
+/// its LOW half instead.
+fn next_char_in_range(
+    name: &[u8],
+    decoded: &[u8],
+    lo: u32,
+    hi: u32,
+    committed_high: Option<u32>,
+) -> bool {
+    if !name.starts_with(decoded) || name.len() <= decoded.len() {
+        return false;
+    }
+    let Some(c) = std::str::from_utf8(&name[decoded.len()..])
+        .ok()
+        .and_then(|s| s.chars().next())
+    else {
+        return false;
+    };
+    let cp = c as u32;
+    if let Some(h) = committed_high {
+        return cp >= 0x10000
+            && 0xD800 + ((cp - 0x10000) >> 10) == h
+            && (lo..=hi).contains(&(0xDC00 + ((cp - 0x10000) & 0x3FF)));
+    }
+    if cp < 0x10000 {
+        return lo <= cp && cp <= hi;
+    }
+    let high = 0xD800 + ((cp - 0x10000) >> 10);
+    lo <= high && high <= hi
+}
+
+/// `\u`-escape-interval admissibility for a single expect — mirrors
+/// `expect_admits_string_prefix`; union recursion goes through tops.
+fn expect_admits_string_prefix_cp(
+    e: &Expect,
+    decoded: &[u8],
+    lo: u32,
+    hi: u32,
+    committed_high: Option<u32>,
+    defs: &[Node],
+) -> bool {
+    match e {
+        Expect::Value { node, .. } | Expect::ObjValue { ty: node, .. } => {
+            node_admits_string_prefix_cp(resolve(defs, node), decoded, lo, hi, committed_high, defs)
+        }
+        Expect::ArrValue { ctx, .. } => match ctx.elem_at(ctx.count) {
+            Some(e) => node_admits_string_prefix_cp(
+                resolve(defs, e),
+                decoded,
+                lo,
+                hi,
+                committed_high,
+                defs,
+            ),
+            None => false,
+        },
+        Expect::ObjKeyOrEnd { ctx, .. } => {
+            ctx.admits_key_prefix_cp(decoded, lo, hi, committed_high)
+        }
+        Expect::Union { branches, .. } => branches.iter().any(|b| {
+            b.last().is_some_and(|t| {
+                expect_admits_string_prefix_cp(t, decoded, lo, hi, committed_high, defs)
+            })
+        }),
+        _ => false,
+    }
+}
+
+/// `\u`-escape-interval admissibility for a schema node. Free strings
+/// admit any char within `maxLength`; enums need a reachable candidate
+/// char; patterns keep the documented over-approx stance.
+fn node_admits_string_prefix_cp(
+    n: &Node,
+    decoded: &[u8],
+    lo: u32,
+    hi: u32,
+    committed_high: Option<u32>,
+    defs: &[Node],
+) -> bool {
+    match n {
+        Node::Ref { id, .. } => defs
+            .get(*id as usize)
+            .is_some_and(|b| node_admits_string_prefix_cp(b, decoded, lo, hi, committed_high, defs)),
+        Node::String {
+            max_len, pattern, ..
+        } => {
+            max_len.is_none_or(|m| {
+                let n = std::str::from_utf8(decoded)
+                    .map(|t| t.chars().count())
+                    .unwrap_or(decoded.len()) as u32;
+                n < m
+            }) && pattern.as_ref().is_none_or(|p| p.prefix_viable(decoded))
+        }
+        Node::Enum(values) => values.iter().any(|v| {
+            matches!(v, EnumValue::Str(s) if next_char_in_range(s.as_bytes(), decoded, lo, hi, committed_high))
+        }),
+        Node::Union(alts) => alts
+            .iter()
+            .any(|a| node_admits_string_prefix_cp(a, decoded, lo, hi, committed_high, defs)),
+        Node::Any => true,
         _ => false,
     }
 }

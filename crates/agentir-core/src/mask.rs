@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use crate::error::DecodeError;
 use crate::ir::Node;
-use crate::lexer::{Lexer, Pending};
+use crate::lexer::{Lexer, Pending, StrEsc};
 use crate::machine::Machine;
 
 /// Tokenizer vocabulary view: id → decoded text. `None` = token that can
@@ -462,8 +462,86 @@ fn pending_ok(m: &Machine, lx: &Lexer) -> bool {
         // Prefix-prune inside candidate-bounded strings (keys, enums): the
         // decoded prefix must still extend some candidate, else the string
         // dead-ends at its closing quote. Free strings admit anything.
-        Pending::Str => m.admits_string_prefix(&lx.decoded_str_prefix().unwrap_or_default()),
+        Pending::Str => {
+            let (raw, esc) = lx.str_state().unwrap_or((&[], StrEsc::None));
+            let mut decoded = lx.decoded_str_prefix().unwrap_or_default();
+            // Completed body before any pending escape.
+            let head = raw.len()
+                - match esc {
+                    StrEsc::Unicode(n) => 2 + n as usize,
+                    StrEsc::Backslash => 1,
+                    StrEsc::None => 0,
+                };
+            // A trailing complete-but-unpaired high-surrogate escape is
+            // undecided content — the pair's low half may still arrive.
+            // Its decoded bytes are a raw UTF-8 triple no candidate can
+            // match, so strip them from the viability view; the pending
+            // escape then bounds the pair's LOW half and the committed
+            // high half pins which supplementary chars remain reachable.
+            let committed_high = pending_high_surrogate(&raw[..head]);
+            if committed_high.is_some() {
+                decoded.truncate(decoded.len().saturating_sub(3));
+            }
+            match esc {
+                StrEsc::Unicode(n) => {
+                    // raw ends `\u` + n hex digits; the remaining 4-n
+                    // digits bound the decodable code point to
+                    // [base<<4r, base<<4r + 16^r - 1]. Reject hex
+                    // continuations whose every completion lands on a
+                    // char no candidate can use — one-token lookahead
+                    // alone can't see that forced dead end.
+                    let digits = &raw[raw.len() - n as usize..];
+                    let base = digits.iter().fold(0u32, |v, &b| (v << 4) | hex_val(b));
+                    let shift = 4 * (4 - n);
+                    let lo = base << shift;
+                    let hi = lo + (1 << shift) - 1;
+                    m.admits_string_prefix_cp(&decoded, lo, hi, committed_high)
+                }
+                // `\` may become any fixed escape char or `\u` — every
+                // escapable char is < 0x10000, so the whole-BMP range is
+                // the reachability set. With a committed high surrogate
+                // the escape must produce the pair's low half instead.
+                StrEsc::Backslash => {
+                    if committed_high.is_some() {
+                        m.admits_string_prefix_cp(&decoded, 0xDC00, 0xDFFF, committed_high)
+                    } else {
+                        m.admits_string_prefix_cp(&decoded, 0, 0xFFFF, None)
+                    }
+                }
+                StrEsc::None => match committed_high {
+                    // High surrogate committed and still unpaired: only a
+                    // candidate whose next char is supplementary with a
+                    // matching high half can still complete the pair.
+                    Some(_) => m.admits_string_prefix_cp(&decoded, 0xDC00, 0xDFFF, committed_high),
+                    None => m.admits_string_prefix(&decoded),
+                },
+            }
+        }
         Pending::Int(text) => m.admits_int_prefix(&text),
         Pending::Lit(text) => m.admits_lit_prefix(&text),
     }
+}
+
+fn hex_val(b: u8) -> u32 {
+    match b {
+        b'0'..=b'9' => (b - b'0') as u32,
+        b'a'..=b'f' => (b - b'a' + 10) as u32,
+        b'A'..=b'F' => (b - b'A' + 10) as u32,
+        _ => 0,
+    }
+}
+
+/// Buffered string tail is a complete `\uD800`-`\uDBFF` escape — the
+/// high half of a surrogate pair awaiting its low half. Returns the
+/// committed code point so the pending low-half escape can be bounded
+/// against candidates sharing that same high half.
+fn pending_high_surrogate(raw: &[u8]) -> Option<u32> {
+    let n = raw.len();
+    if n < 6 || raw[n - 6] != b'\\' || raw[n - 5] != b'u' {
+        return None;
+    }
+    let cp = raw[n - 4..]
+        .iter()
+        .fold(0u32, |v, &b| (v << 4) | hex_val(b));
+    (0xD800..0xDC00).contains(&cp).then_some(cp)
 }
