@@ -13,8 +13,22 @@ notes).
   tokenizer/artifact validation) with exit codes
 - `agentir inspect` — artifact metadata, tokenizer fingerprint,
   mask-table coverage, and grammar IR tree
-- `agentir explain` — start-state allow/block counts against a bound
-  or supplied vocabulary
+- `agentir explain` — mask debugger: start-state allow/block counts,
+  per-token verdicts with named divergence reasons, `--prefix`
+  positioning to any mid-document state
+- `agentir awir` — Agent-Workflow IR (`agentir-awir/0.1`) command
+  family: `validate`, `import` (LangGraph → AW-IR), `export`
+  (AW-IR → JSON Schema), `run`, `compact`, `export-evidence`
+  - `awir run` generation drivers: `--replay` conformance replay,
+    `--model`+`--endpoint` OpenAI-compatible `/chat/completions`
+    (structured-output `response_format=json_schema`, every emitted
+    token mask-checked — generate-then-verify), first-allowed
+    reference generator
+  - execution evidence: `agentir-exec/0.1` records accumulate in
+    `meta.executions` (`--evidence-out`, success AND violated/failed
+    runs), generator provenance (provider model/endpoint/mode, replay
+    source — never credentials), `--run-id` caller identity,
+    tombstone compaction (`agentir-exec-compaction/0.1`)
 - MCP server (`agentir-mcp`, `pip install 'agentir[mcp]'`) with tools
   `agentir_validate_schema`, `agentir_compile_schema`,
   `agentir_inspect_artifact`, `agentir_mask_preview`
@@ -26,6 +40,9 @@ notes).
 
 - Python packaging: `mcp` is an optional extra (`agentir[mcp]`), not a
   hard dependency
+- Security: `serde_json`/`pyo3` and transitive deps upgraded to resolve
+  5 RUSTSEC advisories (`cargo audit` clean; `paste` unmaintained
+  warning remains — no fix exists upstream)
 - Schema dialect expanded — real-schema coverage (schemastore):
   package.json 100%, github-workflow 99.8%, tsconfig 99.8%
   (`benchmarks/DIALECT_AUDIT.md`):
@@ -59,6 +76,19 @@ notes).
   contact, enterprise, privacy, terms); brand/ guidelines site
 - Repo completeness: PR template with moat checklist,
   docs/strategy moat register + roadmap/evaluation/research registers
+
+### Fixed
+
+- `agentir-py` links under `cargo build` on macOS again — pyo3 0.29
+  requires extension crates to emit `-undefined dynamic_lookup` from
+  their own build script (`pyo3_build_config::
+  add_extension_module_link_args`); Linux was unaffected
+- `moat-register.yaml` parses again — an unquoted `next_milestone`
+  scalar contained `": "` sequences
+- `HttpGen` names the reasoning-starvation failure — empty content +
+  populated `reasoning` + `finish_reason=length` reports
+  "raise --max-tokens or disable thinking" instead of a bare
+  "provider returned empty content"
 
 ## [0.1.0] — 2025-12
 
