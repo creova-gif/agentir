@@ -88,8 +88,10 @@ notes).
   bounds the escape's reachable code-point interval against candidate
   next-chars: mid-`\u` digits are pruned to those still able to spell
   a key/enum, dead states expose an empty mask immediately, `\` entry
-  requires some BMP completion, and surrogate pairs pin the committed
-  high half so only the matching low half completes the pair
+  requires some BMP completion, surrogate pairs pin the committed
+  high half so only the matching low half completes the pair, and
+  `pattern`-bounded strings/keys check the interval against the
+  pattern DFA's viable code-point ranges (memoized per DFA state)
 - `agentir-py` links under `cargo build` on macOS again — pyo3 0.29
   requires extension crates to emit `-undefined dynamic_lookup` from
   their own build script (`pyo3_build_config::

@@ -183,10 +183,16 @@ impl ObjCtx {
         }
         match &self.map {
             None => false,
-            // Open maps and patterns admit arbitrary keys — same
-            // over-approx stance as `admits_key_prefix`.
+            // Open maps admit arbitrary keys; pattern-routed keys keep
+            // the documented over-approx stance, tightened by the
+            // escape's reachable char interval.
             Some(m) => {
-                m.additional.is_some() || m.patterns.iter().any(|(p, _)| p.prefix_viable(decoded))
+                m.additional.is_some()
+                    || m.patterns.iter().any(|(p, _)| {
+                        escape_cp_ranges(lo, hi, committed_high)
+                            .iter()
+                            .any(|&(a, b)| p.prefix_cps_viable(decoded, a, b))
+                    })
             }
         }
     }
@@ -1602,6 +1608,43 @@ fn expect_admits_string_prefix(e: &Expect, decoded: &[u8], defs: &[Node]) -> boo
     }
 }
 
+/// Decoded-char code point ranges a pending `\uXXXX` interval can
+/// still produce, for DFA-based checks (string patterns, pattern-routed
+/// keys) where candidates can't be enumerated. BMP chars map through
+/// directly; a HIGH-surrogate interval maps to the supplementary range
+/// its pair could decode to; lone LOW surrogates decode to no real
+/// char — dead. With a committed high surrogate the interval bounds
+/// the pair's low half (clamped to `0xDC00..=0xDFFF`).
+fn escape_cp_ranges(lo: u32, hi: u32, committed_high: Option<u32>) -> Vec<(u32, u32)> {
+    if let Some(h) = committed_high {
+        let l = lo.max(0xDC00);
+        let r = hi.min(0xDFFF);
+        return if l <= r {
+            let base = 0x10000 + ((h - 0xD800) << 10);
+            vec![(base + (l - 0xDC00), base + (r - 0xDC00))]
+        } else {
+            Vec::new()
+        };
+    }
+    let mut v = Vec::new();
+    if lo <= hi.min(0xD7FF) {
+        v.push((lo, hi.min(0xD7FF)));
+    }
+    let sh_lo = lo.max(0xD800);
+    let sh_hi = hi.min(0xDBFF);
+    if sh_lo <= sh_hi {
+        v.push((
+            0x10000 + ((sh_lo - 0xD800) << 10),
+            0x10000 + ((sh_hi - 0xD800) << 10) + 0x3FF,
+        ));
+    }
+    let bmp2_lo = lo.max(0xE000);
+    if bmp2_lo <= hi {
+        v.push((bmp2_lo, hi));
+    }
+    v
+}
+
 /// Is the next char of `name` past `decoded` reachable by a `\uXXXX`
 /// escape producing a code point in `[lo, hi]`? Supplementary chars
 /// (`cp ≥ 0x10000`) arrive as surrogate pairs: the FIRST escape must
@@ -1698,7 +1741,11 @@ fn node_admits_string_prefix_cp(
                     .map(|t| t.chars().count())
                     .unwrap_or(decoded.len()) as u32;
                 n < m
-            }) && pattern.as_ref().is_none_or(|p| p.prefix_viable(decoded))
+            }) && pattern.as_ref().is_none_or(|p| {
+                escape_cp_ranges(lo, hi, committed_high)
+                    .iter()
+                    .any(|&(a, b)| p.prefix_cps_viable(decoded, a, b))
+            })
         }
         Node::Enum(values) => values.iter().any(|v| {
             matches!(v, EnumValue::Str(s) if next_char_in_range(s.as_bytes(), decoded, lo, hi, committed_high))

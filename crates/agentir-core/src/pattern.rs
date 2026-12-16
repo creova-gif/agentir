@@ -23,7 +23,11 @@
 use regex_automata::dfa::{dense, Automaton};
 use regex_automata::util::primitives::StateID;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
+
+/// Sorted code point intervals the next decoded char may occupy while
+/// keeping a DFA state viable — memoized per state.
+type CpIntervals = Arc<Vec<(u32, u32)>>;
 
 /// A compiled `pattern` — the unanchored substring automaton plus the
 /// set of states that can still reach an accept state.
@@ -40,6 +44,11 @@ pub struct PatternDfa {
     /// A prefix whose run lands outside this set can never complete a
     /// match — the token is unviable.
     reach_accept: Arc<HashSet<StateID>>,
+    /// Lazily-computed viable next-char code point intervals per DFA
+    /// state (decoded-char space) — for pending `\uXXXX` escape
+    /// admissibility, where the decoded prefix alone can't see the
+    /// char under construction.
+    cps: Arc<RwLock<HashMap<StateID, CpIntervals>>>,
 }
 
 /// `dense::BuildError` displays only "error building NFA" — the real
@@ -83,6 +92,7 @@ impl PatternDfa {
             dfa,
             start,
             reach_accept,
+            cps: Arc::new(RwLock::new(HashMap::new())),
         })
     }
 
@@ -144,6 +154,71 @@ impl PatternDfa {
             s = self.dfa.next_state(s, b);
         }
         s
+    }
+
+    /// Could the decoded prefix stay viable when the NEXT decoded char
+    /// is a code point in `[lo, hi]`? The mask calls this while a
+    /// `\uXXXX` escape is pending — the escape bounds the char under
+    /// construction before it exists in `prefix`.
+    pub(crate) fn prefix_cps_viable(&self, prefix: &[u8], lo: u32, hi: u32) -> bool {
+        let s = self.state_after(prefix);
+        if !self.reach_accept.contains(&s) {
+            return false;
+        }
+        let cps = self.viable_cps(s);
+        let i = cps.partition_point(|&(_, e)| e < lo);
+        i < cps.len() && cps[i].0 <= hi
+    }
+
+    /// All code points whose UTF-8 encoding keeps `state` inside
+    /// `reach_accept`, compressed to a sorted interval list. Computed
+    /// once per state (~1.1M chars × ≤4 DFA steps) and memoized — the
+    /// per-token mask path never re-derives it.
+    fn viable_cps(&self, state: StateID) -> CpIntervals {
+        if let Ok(g) = self.cps.read() {
+            if let Some(v) = g.get(&state) {
+                return v.clone();
+            }
+        }
+        let mut ranges: Vec<(u32, u32)> = Vec::new();
+        let mut buf = [0u8; 4];
+        let mut run: Option<(u32, u32)> = None;
+        for cp in 0..0x110000u32 {
+            // char::from_u32 skips the surrogate range — a lone
+            // surrogate is never a decoded char (raw triples only).
+            let Some(c) = char::from_u32(cp) else {
+                if let Some(r) = run.take() {
+                    ranges.push(r);
+                }
+                continue;
+            };
+            let s = c
+                .encode_utf8(&mut buf)
+                .as_bytes()
+                .iter()
+                .fold(state, |s, &b| self.dfa.next_state(s, b));
+            if self.reach_accept.contains(&s) {
+                match &mut run {
+                    Some(r) if r.1 + 1 == cp => r.1 = cp,
+                    _ => {
+                        if let Some(r) = run.take() {
+                            ranges.push(r);
+                        }
+                        run = Some((cp, cp));
+                    }
+                }
+            } else if let Some(r) = run.take() {
+                ranges.push(r);
+            }
+        }
+        if let Some(r) = run {
+            ranges.push(r);
+        }
+        let v = Arc::new(ranges);
+        if let Ok(mut g) = self.cps.write() {
+            g.insert(state, v.clone());
+        }
+        v
     }
 
     /// Reachability-to-accept over the reachable subautomaton.

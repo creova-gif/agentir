@@ -674,3 +674,34 @@ fn surrogate_pair_escape_reaches_supplementary_enum() {
     let ids = allowed(&mut p, &v);
     assert!(ids.contains(&v.id("\"")));
 }
+
+#[test]
+fn unicode_escape_in_pattern_string_bounds_by_interval() {
+    let v = ToyVocab::new();
+    // ^[a-z]+$ — escapes must decode inside a-z or the string dead-ends.
+    let n = compile_schema(
+        r#"{"type":"object","properties":{"code":{"type":"string","pattern":"^[a-z]+$"}},
+            "required":["code"]}"#,
+    )
+    .unwrap();
+    let mut p = MaskProvider::new(&n, ToyVocab::new());
+    p.feed_text("{\"code\":\"").unwrap();
+    p.feed_text("\\u00").unwrap();
+    // \u00_: '6' → [\u0060,\u006F] and '7' → [\u0070,\u007F] both
+    // intersect a-z; '0' → [\u0000,\u000F] is all control chars — dead.
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("6")));
+    assert!(!ids.contains(&v.id("0")));
+    assert!(!ids.contains(&v.id("a"))); // \u00aX — above 0x7F, dead
+    p.feed_text("6").unwrap();
+    // \u006_: digits 1-F land in a-o; '0' → '`' (0x60) fails ^[a-z].
+    let ids = allowed(&mut p, &v);
+    assert!(ids.contains(&v.id("1")));
+    assert!(ids.contains(&v.id("f")));
+    assert!(!ids.contains(&v.id("0")));
+    // A pending escape whose whole interval misses a-z starves NOW.
+    let mut p = MaskProvider::new(&n, ToyVocab::new());
+    p.feed_text("{\"code\":\"").unwrap();
+    p.feed_text("\\u009").unwrap();
+    assert!(allowed(&mut p, &v).is_empty()); // [\u0090,\u009F] — all dead
+}
