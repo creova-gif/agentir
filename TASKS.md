@@ -52,10 +52,14 @@ Aligned to `docs/product/MASTER_PLAN.md` §8 phase gates. Status as of
 ## Phase 4+ — evidence-gated (not ship-blocking)
 
 - [ ] vLLM/SGLang serving-path integration (drop-in on one real runtime).
-      Client contract e2e-verified against a mock OpenAI-compatible
-      endpoint (request shape + per-token mask verification + evidence,
-      `crates/agentir-cli/tests/awir_serving.rs`); a real vLLM/SGLang
-      deployment is outstanding — needs a served model environment
+      Client contract e2e-verified twice: against a mock endpoint
+      (`crates/agentir-cli/tests/awir_serving.rs`) AND a live provider —
+      qwen3.5 via Ollama /v1 with strict json_schema, 26 tokens
+      mask-verified (2026-12-16; trace committed at
+      `benchmarks/workflows/traces/qwen35-ollama-jsonschema.txt`, CI
+      replay-verifies). A real vLLM/SGLang deployment with the logits
+      hook inside the runtime is still outstanding — needs a served
+      model environment
 - [ ] `agentir-mcp` verified inside a real MCP client end-to-end.
       Protocol level verified: `scripts/mcp_e2e.py` drives
       initialize→tools/list→tools/call over real stdio JSON-RPC with

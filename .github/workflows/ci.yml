@@ -51,7 +51,7 @@ jobs:
       - name: Replay-verify real-model traces
         run: |
           T=/tmp/qwen-tokenizer.json
-          for t in qwen-greedy qwen-adversarial qwen-strict; do
+          for t in qwen-greedy qwen-adversarial qwen-strict qwen35-ollama-jsonschema; do
             ./target/release/agentir awir run benchmarks/workflows/traces/person-card.awir \
               --tokenizer $T --replay benchmarks/workflows/traces/$t.txt
           done

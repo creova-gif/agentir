@@ -40,9 +40,17 @@ and mask-checks token by token.
 | `qwen-greedy.txt` | baseline prompt + schema hint | 14 |
 | `qwen-adversarial.txt` | `--adversarial` (no schema in prompt) | 24 — incl. `\n`/indent whitespace |
 | `qwen-strict.txt` | `--strict` (vacuous-whitespace masked) | 14 |
+| `qwen35-ollama-jsonschema.txt` | live Ollama `/v1` serving path | 26 |
 
-- Provenance: Qwen2.5-0.5B-Instruct, greedy, float32, M-series CPU,
-  2026-12-11 (`decode_time.py` docstring pins env).
+- Provenance (qwen-* traces): Qwen2.5-0.5B-Instruct, greedy, float32,
+  M-series CPU, 2026-12-11 (`decode_time.py` docstring pins env).
+- Provenance (`qwen35-ollama-jsonschema.txt`): qwen3.5:latest 9.7B nvfp4
+  via Ollama 0.40.22 `/v1/chat/completions`, `response_format=json_schema`
+  strict, `awir run --model qwen3.5:latest --endpoint
+  http://localhost:11434/v1 --max-tokens 2048`, 2026-12-16 — the real
+  OpenAI-compatible serving path end-to-end (HTTP → provider generate →
+  re-encode → per-token mask check). Note the provider budget must cover
+  the model's reasoning tokens; 64 starved it into empty `content`.
 - Companion doc `person-card.awir`: `agentir awir import
   /tmp/person-schema.json --from json-schema --tokenizer
   qwen-tokenizer.json` (schema mirrors `decode_time.py:SCHEMA`).
