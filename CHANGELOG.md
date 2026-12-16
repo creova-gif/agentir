@@ -85,6 +85,9 @@ notes).
   add_extension_module_link_args`); Linux was unaffected
 - `moat-register.yaml` parses again — an unquoted `next_milestone`
   scalar contained `": "` sequences
+- `awir compact` no longer skips `keep + 1` live records — the
+  already-compact shortcut assumed one entry was a tombstone without
+  checking; now `--keep 1` on two live records folds the oldest
 - `HttpGen` names the reasoning-starvation failure — empty content +
   populated `reasoning` + `finish_reason=length` reports
   "raise --max-tokens or disable thinking" instead of a bare

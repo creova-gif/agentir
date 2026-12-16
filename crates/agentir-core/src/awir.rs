@@ -556,7 +556,12 @@ pub fn compact_executions(doc: &mut serde_json::Value, keep: usize) -> usize {
         .and_then(|m| m.get_mut("executions"))
         .and_then(|e| e.as_array_mut());
     let Some(execs) = execs else { return 0 };
-    if execs.len() <= keep + 1 {
+    let head_is_tombstone = execs
+        .first()
+        .and_then(|r| r.get("record"))
+        .and_then(|r| r.as_str())
+        == Some(COMPACTION_RECORD);
+    if execs.len() <= keep || (execs.len() == keep + 1 && head_is_tombstone) {
         // `keep` records + at most one tombstone is already compact.
         return 0;
     }
