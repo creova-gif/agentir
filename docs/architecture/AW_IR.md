@@ -221,6 +221,10 @@ survive verbatim (JSON-level merge).
     "workflow_version": "0.1.0",
     "source_framework": "raw",
     "doc_fingerprint": "16-hex — canonical workflow+graph hash",
+    "generator": {"kind": "openai_chat_completions",
+                  "model": "qwen3.5:latest",
+                  "endpoint": "http://localhost:11434/v1",
+                  "response_format": "json_schema"},
     "status": "conformant",
     "executed": ["draft", "route", "done"],
     "events": [{
@@ -263,6 +267,12 @@ Semantics:
   `output_hash` are null. `--evidence-out` writes a record on failure
   exactly as on success. A trail that only records successes would be
   self-serving.
+- **Generator provenance.** `generator` names what produced the tokens
+  via `Generator::describe()`: `openai_chat_completions` records
+  `model`/`endpoint`/`response_format` for live provider runs, `replay`
+  records the trace `source`, `first_allowed` marks the reference
+  generator. It carries no credentials — never the api-key env name or
+  value. `null` when the generator supplies no description.
 - **Lineage chain.** `doc_fingerprint` + per-event `artifact_hash`
   bind the record to the exact workflow and artifacts that produced
   it — an auditor can verify a record belongs to this document without
