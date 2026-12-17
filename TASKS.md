@@ -45,9 +45,10 @@ Aligned to `docs/product/MASTER_PLAN.md` §8 phase gates. Status as of
       `DIALECT_AUDIT.md`)
 - [x] Public leaderboard page with reproducible submissions —
       site/benchmarks.html rows cite committed `results/*.json` runs
-- [ ] Bench matrix: batch-size dimension outstanding (vocab-size
-      covered: 32k Mistral + 151k Qwen; FSM-state counts recorded
-      per artifact)
+- [x] Bench matrix: batch-size dimension — `batch_scale.py` B=1–32
+      both session paths (`results/batch_scale_qwen151k_*_r1.json`;
+      vocab-size covered: 32k Mistral + 151k Qwen; FSM-state counts
+      recorded per artifact)
 
 ## Phase 4+ — evidence-gated (not ship-blocking)
 

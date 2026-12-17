@@ -36,8 +36,8 @@ from pathlib import Path
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
-import agentir  # noqa: E402
-from agentir.logits import AgentIRBatchProcessor  # noqa: E402
+import agentir
+from agentir.logits import AgentIRBatchProcessor
 
 
 def pct(ts, p):
@@ -70,24 +70,36 @@ def run_batch(
     repeats: int,
 ) -> dict:
     """Time `AgentIRBatchProcessor.__call__` per decode step at a fixed
-    batch size. Sessions are rebuilt per repeat so every measurement
-    covers the same early-document state mix."""
+    batch size. Token picks use mask_compare's deterministic walk
+    policy (`allowed[(step*37+11) % len]`) — mask-legal by construction,
+    reproducible across runs, and it keeps rows progressing through
+    diverse machine states instead of stalling on a single repeated
+    token. Completed rows leave the mask path like real serving
+    (finished requests exit the batch)."""
     vocab = agentir.compile(schema, tokenizer).vocab_size()
     step_ms: list[float] = []
     completions = 0
-    total_steps = 0
     for _ in range(repeats):
         sessions = new_sessions(schema, tokenizer, artifact, batch)
         ids = torch.zeros((batch, 1), dtype=torch.long)  # BOS stand-in
         proc = AgentIRBatchProcessor(sessions, prompt_length=ids.shape[1])
-        for _ in range(steps):
+        for step in range(steps):
             scores = torch.randn(batch, vocab)
             t0 = time.perf_counter()
-            masked = proc(ids, scores)
+            proc(ids, scores)
             step_ms.append(time.perf_counter() - t0)
-            nxt = masked.argmax(-1, keepdim=True)
-            ids = torch.cat([ids, nxt], dim=1)
-            total_steps += 1
+            # Deterministic walk over each row's allowed set; completed
+            # rows keep a filler id — they no longer consume mask work.
+            nxt = []
+            for sess in sessions:
+                if sess.is_complete():
+                    nxt.append(0)
+                    continue
+                allowed = sess.allowed_ids()
+                nxt.append(allowed[(step * 37 + 11) % len(allowed)])
+            ids = torch.cat(
+                [ids, torch.tensor(nxt, dtype=torch.long).unsqueeze(1)], dim=1
+            )
         completions += sum(1 for s in sessions if s.is_complete())
     return {
         "batch": batch,
