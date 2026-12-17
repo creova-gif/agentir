@@ -61,7 +61,11 @@ and runtime, no serialized trie needed):
 | `Dead` | decoded prefix of NO candidate | all close-tokens dead; continuations identical → one state |
 
 The decoded prefix (escapes resolved, trailing *incomplete* escape
-excluded — its `StrEsc` position is keyed separately) is what the
+excluded — its `StrEsc` position is keyed separately: pending `\u`
+states key the buffered hex DIGITS, not just depth, since the digits
+bound the decodable interval that admissibility is computed against;
+a complete-but-unpaired high surrogate in the tail is keyed too — it
+pins the pair's low-half admissibility) is what the
 machine actually checks at the closing quote: two raws that decode to
 the same bytes have identical futures and merge (`"na"` ≡ `"n\u0061"`).
 Escapes therefore cost nothing extra — the earlier byte-exact `Exact`

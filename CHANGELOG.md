@@ -92,6 +92,12 @@ notes).
   high half so only the matching low half completes the pair, and
   `pattern`-bounded strings/keys check the interval against the
   pattern DFA's viable code-point ranges (memoized per DFA state)
+- canonical mask-key collision for pending escapes — `StrEsc::Unicode`
+  keyed only the digit count `n`, so once admissibility depended on
+  the buffered digits a mask computed for one `\u`-interval could be
+  served to a different one (real decode-loop `lex: bad \u escape` on
+  a stale-admitted token). The key now covers the buffered hex digits
+  and any committed-but-unpaired high surrogate
 - `agentir-py` links under `cargo build` on macOS again — pyo3 0.29
   requires extension crates to emit `-undefined dynamic_lookup` from
   their own build script (`pyo3_build_config::

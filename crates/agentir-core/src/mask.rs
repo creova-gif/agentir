@@ -535,7 +535,7 @@ fn hex_val(b: u8) -> u32 {
 /// high half of a surrogate pair awaiting its low half. Returns the
 /// committed code point so the pending low-half escape can be bounded
 /// against candidates sharing that same high half.
-fn pending_high_surrogate(raw: &[u8]) -> Option<u32> {
+pub(crate) fn pending_high_surrogate(raw: &[u8]) -> Option<u32> {
     let n = raw.len();
     if n < 6 || raw[n - 6] != b'\\' || raw[n - 5] != b'u' {
         return None;

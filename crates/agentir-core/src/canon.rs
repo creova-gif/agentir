@@ -13,7 +13,12 @@
 //! checks at the closing quote, so escaped raws merge correctly and the
 //! family stays finite — bounded by candidate lengths or one `Dead`
 //! class. A trailing incomplete escape is excluded from the decoded
-//! prefix and keyed separately via the `StrEsc` position.
+//! prefix and keyed separately via the `StrEsc` position — for
+//! `\uXXXX` the buffered hex DIGITS, not just the depth: the digits
+//! bound the decodable interval, and interval-bounded admissibility
+//! makes same-depth states with different digits mask-distinct. A
+//! complete-but-unpaired high surrogate in the tail is keyed likewise
+//! — it pins the pair's low-half admissibility.
 //!
 //! Int-pending is quotiented by *viability class*, not literal text:
 //! what a pending integer's future allowed-set depends on is (a) lexer
@@ -263,15 +268,29 @@ pub fn canonical_key(machine: &Machine, lexer: &Lexer) -> u64 {
         }
         Pending::Str => {
             2u8.hash(&mut h);
-            let (_, esc) = lexer.str_state().expect("Pending::Str implies str_state");
+            let (raw, esc) = lexer.str_state().expect("Pending::Str implies str_state");
+            // Completed body before any pending escape.
+            let head = raw.len()
+                - match esc {
+                    StrEsc::Unicode(n) => 2 + n as usize,
+                    StrEsc::Backslash => 1,
+                    StrEsc::None => 0,
+                };
             match esc {
                 StrEsc::None => 0u8.hash(&mut h),
                 StrEsc::Backslash => 1u8.hash(&mut h),
+                // The buffered hex digits bound the decodable interval —
+                // same-`n` states with different digits admit different
+                // continuations, so `n` alone is not a valid key.
                 StrEsc::Unicode(n) => {
                     2u8.hash(&mut h);
-                    n.hash(&mut h);
+                    raw[raw.len() - n as usize..].hash(&mut h);
                 }
             }
+            // A complete-but-unpaired high surrogate in the tail pins
+            // the pair's low-half admissibility — part of the mask
+            // identity even when the decoded cursor merges the states.
+            crate::mask::pending_high_surrogate(&raw[..head]).hash(&mut h);
             let dec = lexer.decoded_str_prefix().unwrap_or_default();
             string_cursor(machine, &dec).hash(&mut h);
         }
@@ -382,6 +401,37 @@ mod tests {
             }
         }
         assert_ne!(k1, canonical_key(&m3, &lx3), "distinct decoded content");
+    }
+
+    #[test]
+    fn unicode_pending_digits_stay_distinct() {
+        // Pending-escape digits bound the decodable interval — `\u0`
+        // and `\uc` both sit at n=1 with the same decoded prefix, but
+        // admit entirely different continuations. Keying by `n` alone
+        // collided them: a mask computed for one interval was served to
+        // the other (real decode-loop `lex: bad \u escape` on a token
+        // the stale mask had admitted).
+        let drive = |tail: &str| -> u64 {
+            let mut m = Machine::new(&obj_schema());
+            let mut lx = Lexer::new();
+            for t in ["{", "\"", tail] {
+                for l in lx.feed(t.as_bytes()).unwrap() {
+                    m.feed(&l).unwrap();
+                }
+            }
+            canonical_key(&m, &lx)
+        };
+        assert_ne!(drive("\\u0"), drive("\\uc"), "different hex digits");
+        assert_eq!(drive("\\u0"), drive("\\u0"), "same digits merge");
+        assert_ne!(drive("\\u00"), drive("\\u0"), "depth differs");
+        // Committed high surrogates: \uD83D and \uD83E both decode to
+        // unpaired placeholder triples (Dead cursor) — the committed
+        // code point still pins different low-half admissibility.
+        assert_ne!(
+            drive("\\uD83D\\u"),
+            drive("\\uD83E\\u"),
+            "different committed high surrogates"
+        );
     }
 
     #[test]
