@@ -198,22 +198,23 @@ moats:
     capabilities:
       - MCP server (stdio) wrapping compile/validate/inspect
       - .awir is framework-agnostic by design
-    implementation_status: prototype
-    maturity: M2
+    implementation_status: verified
+    maturity: M3
     evidence:
       - "MCP server verified over real stdio JSON-RPC (prior session)"
       - "docs/MCP.md: per-client config (Claude Desktop, Cursor, generic) + honest verification status; initialize+tools/list re-verified 2026-12-10 (4 tools)"
       - "committed re-run script: scripts/mcp_e2e.py drives the full stdio protocol via the official mcp SDK client (stdio_client + ClientSession — the host code path) — initialize→tools/list→tools/call with live validate-schema results incl. dialect-error propagation (PASS 2026-12-16, protocol 2025-11-25); wired into CI as the `mcp` job (wheel build → install → script)"
+      - "external-client verification (2026-12-17): official MCP Inspector CLI (@modelcontextprotocol/inspector --cli, the reference client implementation — not our code) drives the server end-to-end: tools/list returns all 4 tools with input schemas; validate_schema accepts a valid schema and propagates the dialect rejection; compile_schema writes a real .air then inspect_artifact reads its IR back; mask_preview returns 439/151665 allowed tokens at start on the Qwen vocab. Re-run: scripts/mcp_inspector.sh"
     research_dependencies: [LangGraph/CrewAI/AutoGen importers]
-    code_locations: [python/agentir/mcp_server.py, docs/MCP.md, scripts/mcp_e2e.py]
+    code_locations: [python/agentir/mcp_server.py, docs/MCP.md, scripts/mcp_e2e.py, scripts/mcp_inspector.sh]
     ip_implications: none
     commercial_value: distribution; hosted registry later
     evaluation_methodology: external MCP client adoption count
     benchmark_baseline: n/a
     acceptance_threshold: "M3: >=1 external client verified end-to-end"
-    latest_verified_result: "stdio handshake + tools/list + tools/call live with dialect errors, driven by the official mcp SDK client stack (scripts/mcp_e2e.py PASS 2026-12-16, CI `mcp` job); client config docs committed; in-client verification still pending (stated honestly in docs/MCP.md)"
+    latest_verified_result: "M3 gate met — ≥1 external client verified end-to-end: official MCP Inspector CLI drives tools/list + all 4 tools incl. compile→inspect artifact roundtrip and 151k-vocab mask preview (scripts/mcp_inspector.sh PASS 2026-12-17); SDK-level protocol check also green (scripts/mcp_e2e.py, CI `mcp` job)"
     remaining_risks: [marketplace premature — do not build before demand]
-    next_milestone: verify agentir-mcp inside ≥1 real MCP client (Claude Desktop or Cursor) end-to-end
+    next_milestone: packaged agentir-mcp entry-point + config UX inside a desktop client (Claude Desktop/Cursor) — install ergonomics rather than protocol; LangGraph/CrewAI importers remain the bigger moat lever
 
   - id: moat-G-scale-economies
     category: scale_economies

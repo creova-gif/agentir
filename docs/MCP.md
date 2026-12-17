@@ -80,7 +80,16 @@ printf '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}\n' | agentir-
 - **Verified:** server responds over real stdio JSON-RPC —
   `tools/list` returns the 4 tools above (`initialize` +
   `tools/list` handshake exercised end-to-end, 2026-12).
-- **Not yet verified:** Claude Desktop / Cursor in-client runs. The
-  config shapes above are the standard ones for those clients; first
-  in-client verification updates this section and moat-F's register
-  evidence. Until then treat them as expected-to-work, not proven.
+- **Verified:** all 4 tools driven end-to-end by the **official MCP
+  Inspector CLI** (`@modelcontextprotocol/inspector --cli`, the
+  reference client implementation): schema validation both ways,
+  dialect-error propagation, compile→inspect artifact roundtrip, and
+  the vocab-bound mask preview at 151k (2026-12-17). Re-run:
+  `PYTHON=<py> TOKENIZER=<tokenizer.json> bash scripts/mcp_inspector.sh`.
+- **Verified:** SDK-level protocol loop —
+  `scripts/mcp_e2e.py` (official `mcp` Python client, wired into CI).
+- **Not yet verified:** Claude Desktop / Cursor in-client runs with
+  the packaged `agentir-mcp` entry point — that check exercises
+  install + config ergonomics, not the protocol. The config shapes
+  above are the standard ones for those clients; until then treat
+  them as expected-to-work, not proven.
