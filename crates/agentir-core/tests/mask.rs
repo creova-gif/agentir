@@ -705,3 +705,44 @@ fn unicode_escape_in_pattern_string_bounds_by_interval() {
     p.feed_text("\\u009").unwrap();
     assert!(allowed(&mut p, &v).is_empty()); // [\u0090,\u009F] — all dead
 }
+
+/// Regression: real-decode trajectories must be served by the compiled
+/// mask table — a provider fed token-by-token (the runtime path) should
+/// hit table keys at every state, including mid-string `str-prefix`
+/// positions. Found via mlx-lm decode: all str-prefix lookups missed
+/// the artifact's table (~45% of steps fell back to live compute).
+#[test]
+fn table_serves_runtime_str_prefix_states() {
+    use agentir_core::table::{compile_table, table_index};
+    // Minimal vocab that can reach mid-key and mid-enum-value
+    // prefix positions (string pieces split inside the lexemes).
+    struct PrefixVocab;
+    impl Vocab for PrefixVocab {
+        fn len(&self) -> usize {
+            12
+        }
+        fn text(&self, id: usize) -> Option<&str> {
+            [
+                "{", "}", ":", ",", "\"", "\"na", "me\"", "ag", "e\"", "\"adm", "in\"", "x",
+            ]
+            .get(id)
+            .copied()
+        }
+    }
+    let n = node();
+    let table = compile_table(&n, &[], &PrefixVocab, 10_000).unwrap();
+    assert!(!table.budget_exceeded, "enumeration must complete");
+    let index = table_index(&table);
+    let mut p = MaskProvider::with_table(&n, std::sync::Arc::new(Vec::new()), PrefixVocab, index);
+    // Drive into key-prefix and enum-value-prefix positions — the
+    // states real decoding visits between token boundaries.
+    for piece in ["{", "\"na", "me\"", ":", "\"adm", "in\""] {
+        p.feed_text(piece).unwrap();
+        p.mask();
+    }
+    assert_eq!(
+        p.live_computes(),
+        0,
+        "runtime-reachable str-prefix states missed the table"
+    );
+}

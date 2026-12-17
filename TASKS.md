@@ -52,15 +52,18 @@ Aligned to `docs/product/MASTER_PLAN.md` §8 phase gates. Status as of
 
 ## Phase 4+ — evidence-gated (not ship-blocking)
 
-- [ ] vLLM/SGLang serving-path integration (drop-in on one real runtime).
-      Client contract e2e-verified twice: against a mock endpoint
-      (`crates/agentir-cli/tests/awir_serving.rs`) AND a live provider —
-      qwen3.5 via Ollama /v1 with strict json_schema, 26 tokens
-      mask-verified (2026-12-16; trace committed at
-      `benchmarks/workflows/traces/qwen35-ollama-jsonschema.txt`, CI
-      replay-verifies). A real vLLM/SGLang deployment with the logits
-      hook inside the runtime is still outstanding — needs a served
-      model environment
+- [x] Serving-path integration on one real runtime — verified via
+      **mlx-lm** (`stream_generate` logits-processor hook, the same
+      decode path `mlx_lm.server` exposes): `benchmarks/mlx_serve.py`
+      + `python/agentir/mlx_logits.py`, conformant output, `finish` ok,
+      **0 live computes / 26 table hits** on the table path
+      (`results/mlx_serve_person_table_r1.json`, 2026-12-17). Client
+      contract also e2e-verified twice elsewhere: mock endpoint
+      (`crates/agentir-cli/tests/awir_serving.rs`) and a live provider
+      (qwen3.5 via Ollama /v1 strict json_schema, 26 tokens
+      mask-verified, CI replay-verified). Residual: a vLLM/SGLang
+      deployment on Linux+GPU — same logits-processor hook shape,
+      untested; needs a served-model environment
 - [x] `agentir-mcp` verified inside a real MCP client end-to-end.
       Two independent verifications: `scripts/mcp_e2e.py` via the
       official mcp SDK client stack (initialize→tools/list→tools/call

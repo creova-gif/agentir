@@ -1,0 +1,13 @@
+{
+  "benchmark": "mlx_serve",
+  "session_path": "table",
+  "model": "mlx-community/Qwen2.5-0.5B-Instruct-4bit",
+  "tokens": 27,
+  "wall_s": 0.549,
+  "mask_s": 0.309,
+  "mask_overhead_pct": 56.23,
+  "output": "{\n  \"name\": \"Qwen\",\n  \"age\": 30,\n  \"city\": \"NYC\"\n}",
+  "json_parses": true,
+  "finish": "ok",
+  "baseline_wall_s": 0.174
+}

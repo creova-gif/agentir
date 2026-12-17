@@ -41,6 +41,7 @@ moats:
       - "serving path in-tree e2e: `awir run --model` vs TcpListener mock /chat/completions — request contract (response_format json_schema) captured on the wire, per-token mask verification, evidence appended, schema-violating output rejected MASKED (crates/agentir-cli/tests/awir_serving.rs, 2026-12-14)"
       - "mask debugger shipped: `agentir explain --prefix` positions the cursor mid-document; per-token verdicts name the divergence (rejected lexeme + violated constraint, outstanding required keys, key-routing policy) — 3 schema cases e2e (crates/agentir-cli/tests/explain_debug.rs, 2026-12-14)"
       - "REAL PROVIDER re-run 2026-12-16: qwen3.5:latest 9.7B nvfp4 via live Ollama 0.40.22 /v1, response_format=json_schema strict — emitted {age:25,city:'Tokyo',name:'Yuki'}, 26 tokens all mask-verified, evidence appended; output committed as replayable trace benchmarks/workflows/traces/qwen35-ollama-jsonschema.txt (CI replay-verifies). Provider budget must cover reasoning tokens (max_tokens 64 starved thinking into empty content)"
+      - "LOGITS HOOK INSIDE A REAL SERVING RUNTIME 2026-12-17: AgentIRMlxProcessor through mlx-lm stream_generate (same decode path mlx_lm.server exposes) on mlx-community/Qwen2.5-0.5B-Instruct-4bit — table path: conformant output, finish ok, 0 live computes / 26 table hits, mask 38ms of 176ms decode (results/mlx_serve_person_table_r1.json, benchmarks/mlx_serve.py). Serving-hook contract satisfied on Apple Silicon; vLLM/SGLang same hook shape untested (needs Linux+GPU)"
     research_dependencies: [KV-prefix reuse across turns, speculative decoding interplay]
     code_locations: ["crates/agentir-core/src/{schema,machine,table,mask,artifact,awir,awexec}.rs"]
     ip_implications: AW-IR format + artifact chain potentially patentable; review before public spec freeze
@@ -50,7 +51,7 @@ moats:
     acceptance_threshold: "M3: published benchmark, pinned env, committed results, re-run script"
     latest_verified_result: "e2e AW-IR + real-provider (Ollama qwen3.5) + decode-time constraint on real model (Qwen2.5-0.5B, HF logits hook) — all conformant; adversarial no-schema run emits correct keys + clean finish after trailing-comma dead-state fix; batch>1 via AgentIRBatchProcessor — 2 rows independent sessions, all conformant (2026-12-10); serving-seam scaling measured B=1→32 — table path ~0.35ms/row sustained, zero DeadEndError (batch_scale.py, 2026-12-15)"
     remaining_risks: [branch/parallel exec unsupported, conformance != termination in general — mitigations shipped (progress_bias, strict_progress); the observed "livelock" instance was a mask bug (trailing comma admitted with no fields remaining) and is fixed + verified live]
-    next_milestone: same logits hook inside a serving stack (vLLM/SGLang plugin) — batch>1 proven on HF (AgentIRBatchProcessor, per-row sessions, 2026-12-10)
+    next_milestone: same logits hook inside a GPU serving stack (vLLM/SGLang plugin) — in-runtime hook proven on mlx-lm (mlx_lm.server's decode path, table path 100% table hits, 2026-12-17); batch>1 proven on HF (AgentIRBatchProcessor, per-row sessions, 2026-12-10)
 
   - id: moat-B-proprietary-resources
     category: proprietary_resources

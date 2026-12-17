@@ -29,6 +29,12 @@ notes).
     runs), generator provenance (provider model/endpoint/mode, replay
     source — never credentials), `--run-id` caller identity,
     tombstone compaction (`agentir-exec-compaction/0.1`)
+- `agentir.mlx_logits.AgentIRMlxProcessor` — mlx-lm
+  `logits_processors` adapter (same `processor(tokens, logits)`
+  shape as HF, mx arrays): incremental `feed_ids` per step,
+  prompt-length gate, optional strict-progress. Verified inside
+  real serving-path generation via `benchmarks/mlx_serve.py`
+  (`stream_generate` — the path `mlx_lm.server` exposes)
 - MCP server (`agentir-mcp`, `pip install 'agentir[mcp]'`) with tools
   `agentir_validate_schema`, `agentir_compile_schema`,
   `agentir_inspect_artifact`, `agentir_mask_preview`
@@ -98,6 +104,15 @@ notes).
   served to a different one (real decode-loop `lex: bad \u escape` on
   a stale-admitted token). The key now covers the buffered hex digits
   and any committed-but-unpaired high surrogate
+- mask-table enumeration blowup from digit-keyed escape states —
+  pending `\uXXXX` prefixes multiply ~16^n per string position, so
+  full-vocab compiles ground toward the budget (~100k states).
+  `compile_table` now stops the BFS at escape-adjacent states
+  (pending `\`/`\uXXXX` or an unpaired high surrogate) — reachable
+  only through literal backslash tokens and served at runtime by
+  live compute under their exact canonical keys. Person-schema
+  table at 151k vocab: 163 states in ~5 s (skipped count reported
+  in `skipped_exact`)
 - `agentir-py` links under `cargo build` on macOS again — pyo3 0.29
   requires extension crates to emit `-undefined dynamic_lookup` from
   their own build script (`pyo3_build_config::

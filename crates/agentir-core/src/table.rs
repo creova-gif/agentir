@@ -16,9 +16,9 @@ use serde_json::{json, Value};
 use crate::canon::canonical_key;
 use crate::error::{ArtifactError, SchemaError};
 use crate::ir::Node;
-use crate::lexer::Lexer;
+use crate::lexer::{Lexer, StrEsc};
 use crate::machine::Machine;
-use crate::mask::{advance, compute_mask, Mask, Vocab};
+use crate::mask::{advance, compute_mask, pending_high_surrogate, Mask, Vocab};
 
 /// One table entry: canonical state key + allowed-token mask.
 #[derive(Debug, Clone)]
@@ -38,8 +38,9 @@ pub struct MaskTable {
     /// states never reached because expansion stopped early.
     pub frontier: usize,
     /// Successor states skipped for escaping the enumerable family —
-    /// legacy counter, always 0 since the decoded-prefix quotient made
-    /// escape-raw states finite (kept for artifact-format compat).
+    /// escape-adjacent states (pending `\`/`\uXXXX` or an unpaired high
+    /// surrogate) are deliberately left to live compute. Counted per
+    /// successor edge, not per canonical state.
     pub skipped_exact: usize,
     /// True if `budget` stopped enumeration — table is partial.
     pub budget_exceeded: bool,
@@ -81,6 +82,7 @@ pub fn compile_table(
     seen.insert(start_key);
     queue.push_back((start_m, start_l));
 
+    let mut skipped_exact = 0usize;
     let mut budget_exceeded = false;
     while let Some((m, lx)) = queue.pop_front() {
         if entries.len() >= budget {
@@ -101,6 +103,17 @@ pub fn compile_table(
                 let Some((m2, l2)) = advance(&m, &lx, text) else {
                     continue;
                 };
+                // Escape-adjacent states — pending `\`/`\uXXXX` or a
+                // completed-but-unpaired high surrogate — are reachable
+                // only through literal backslash tokens. They are rare
+                // in real decode, and their digit-keyed multiplicity
+                // (~16^n per string position) would dominate the table,
+                // so enumeration stops at them: the runtime serves them
+                // from live compute under their exact canonical keys.
+                if escape_adjacent(&l2) {
+                    skipped_exact += 1;
+                    continue;
+                }
                 let k2 = canonical_key(&m2, &l2);
                 if seen.insert(k2) {
                     queue.push_back((m2, l2));
@@ -114,10 +127,25 @@ pub fn compile_table(
         vocab_size: vocab.len(),
         explored: entries.len(),
         frontier: queue.len(),
-        skipped_exact: 0,
+        skipped_exact,
         budget_exceeded,
         entries,
     })
+}
+
+/// True when the lexer sits inside a pending string escape — mid
+/// `\`/`\uXXXX` — or holds a completed-but-unpaired high surrogate.
+/// Reachable only through literal backslash tokens; the table leaves
+/// these states to live compute rather than enumerating their
+/// digit-keyed multiplicity.
+fn escape_adjacent(lx: &Lexer) -> bool {
+    let Some((raw, esc)) = lx.str_state() else {
+        return false;
+    };
+    match esc {
+        StrEsc::None => pending_high_surrogate(raw).is_some(),
+        _ => true,
+    }
 }
 
 /// Lookup index for runtime: canonical key → mask.
@@ -423,6 +451,49 @@ mod tests {
         // `{"a":1,"b":""}` is generatable from ToyVocab → complete state
         // with empty mask must appear.
         assert!(t.entries.iter().any(|e| !e.mask.any()));
+    }
+
+    #[test]
+    fn escape_adjacent_states_skip_enumeration() {
+        // `\`/`\uXXXX`-pending and unpaired-surrogate states are
+        // digit-keyed and explode the enumerable family; the table
+        // must leave them to live compute instead of storing them.
+        struct EscVocab;
+        impl Vocab for EscVocab {
+            fn len(&self) -> usize {
+                14
+            }
+            fn text(&self, id: usize) -> Option<&str> {
+                [
+                    "{", "}", ":", ",", "\"", "\"a", "\\", "u", "0", "1", "6", "e", "\"", "1",
+                ]
+                .get(id)
+                .copied()
+            }
+        }
+        let n = schema_node(
+            r#"{"type":"object","properties":{"a":{"type":"string"}},"required":["a"]}"#,
+        );
+        let t = compile_table(&n, &[], &EscVocab, 5000).unwrap();
+        assert!(!t.budget_exceeded);
+        assert!(
+            t.skipped_exact > 0,
+            "vocab has `\\`+hex pieces — some escape successors must be skipped"
+        );
+        // No stored key may correspond to an escape-adjacent state:
+        // drive the runtime to `\u0` inside the string and check.
+        let mut m = Machine::with_defs(&n, std::sync::Arc::new(vec![]));
+        let mut lx = Lexer::new();
+        for piece in ["{", "\"a", "\":", "\"", "\\", "u", "0"] {
+            for l in lx.feed(piece.as_bytes()).unwrap() {
+                m.feed(&l).unwrap();
+            }
+        }
+        let k = canonical_key(&m, &lx);
+        assert!(
+            !t.entries.iter().any(|e| e.key == k),
+            "escape-pending canonical key must not be stored in the table"
+        );
     }
 
     #[test]

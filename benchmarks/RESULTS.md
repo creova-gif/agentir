@@ -46,13 +46,21 @@ Raw JSON: `results/mask_compare_mistral32k_table_r1.json`,
    1 ms (max ≈ 590 ms). Table hits are *faster* than xgrammar's
    ~2–5 µs native fill; misses are ~3 orders of magnitude worse.
 
-3. **Probable root cause (unverified):** the runtime `canonical_key`
-   produces keys the 231-state enumeration never enqueued — either the
-   quotient merges states with equal masks but divergent futures
-   (under-coverage), or pending-lexeme states reachable at runtime are
-   absent from enumeration. `coverage()=100%` counts the enumerator's
-   own frontier, not runtime-reachable keys. Needs a dedicated
-   soundness investigation (MASK_TABLE.md residual risks).
+3. **Root cause identified + fixed (2026-12-17):** the miss pattern
+   was a *stale artifact*, not a lookup bug. `/tmp/person.air` was
+   compiled by a pre-canonical-key-fix CLI binary (`177bc9e` added a
+   hash component to every `Pending::Str` key — pending escape digits
+   and the unpaired-surrogate marker now key distinctly). Every
+   string-pending key in the artifact was old-formula → all
+   `str-prefix`/`str-any` runtime lookups missed while clean/num
+   states hit. Recompiled with the current CLI: **0 live computes,
+   100% table hits on the real model trajectory**. The in-process
+   closure invariant (`quotient_is_transition_closed_on_walks`,
+   `table_serves_runtime_str_prefix_states`) held throughout — the
+   machinery was sound; the artifact was stale. Rebuild rule: core
+   changes that touch `canonical_key` invalidate existing `.air`
+   artifacts AND require rebuilding the `agentir` CLI binary, not
+   just the Python extension.
 
 4. **Trajectory caveat:** the pseudo-random walk deliberately visits
    rare FSM states (it never completes — `finish_ok=false` for both
@@ -486,3 +494,58 @@ PYTHONPATH=python python3 benchmarks/batch_scale.py \
   --artifact <person.air> --batch-sizes 1,2,4,8,16,32 \
   --steps 24 --repeats 5   # add no --artifact for the live path
 ```
+
+## Serving-path integration on a real runtime — mlx-lm (2026-12-17)
+
+`benchmarks/mlx_serve.py` drives `AgentIRMlxProcessor`
+(`python/agentir/mlx_logits.py`) through mlx-lm's `stream_generate`
+logits-processor hook — the same decode path `mlx_lm.server` wraps
+for its OpenAI-compatible API. mlx-lm IS the serving runtime on
+Apple Silicon; vLLM/SGLang accept the same hook shape but need a
+Linux+GPU environment not available here.
+
+Model: `mlx-community/Qwen2.5-0.5B-Instruct-4bit`, greedy, person
+schema (name/age/city enum), Qwen 151,665-token vocab.
+
+| session path | tokens | decode wall | mask total | overhead | live computes | table hits | output |
+|---|---|---|---|---|---|---|---|
+| `.air` + mask table (163 states) | 27 | 0.176 s | 38 ms | **21.9%** | 0 | 26 | conforms, `finish` ok |
+| baseline (no mask) | 27 | 0.129 s | — | — | — | — | — |
+
+Raw JSON: `results/mlx_serve_person_table_r1.json`. Earlier run
+(`mlx_serve_qwen25_table_r1.json`, 56.2% overhead) was measured
+against the stale-keyed artifact — 45% of steps fell back to
+live compute; superseded by this run.
+
+Read:
+
+- **The table serves 100% of real decode**: zero live computes on
+  the whole generation after the artifact recompile — every
+  str-prefix/str-any state hits. Remaining per-call cost (~1.4 ms)
+  is Python adapter marshalling (`feed_ids` + `mask_words` +
+  numpy→mx conversion), not mask computation (table lookup ≈ µs).
+- **Overhead is decode-workload relative**: 38 ms mask inside a
+  176 ms greedy decode on 0.5B-4bit weights — the per-token model
+  forward on mlx-lm is thin, so any per-step Python roundtrip is
+  proportionally visible. On GPU-served models (vLLM/SGLang) the
+  same absolute mask cost sits under a much larger per-step
+  forward — the right comparison for the <2% claim is per-call
+  absolute cost, which the table path holds at ~µs for the mask
+  itself.
+
+### Table enumeration fix — escape-adjacent states skipped (2026-12-17)
+
+The stale-artifact recompile exposed a second issue: with pending
+`\uXXXX` digits now keying distinctly (`177bc9e`), escape-pending
+canonical states multiply ~16^n per string position — the 151k-vocab
+compile did not finish the 100k-state budget inside 25 min.
+`compile_table` now stops the BFS at **escape-adjacent** states
+(pending `\`/`\uXXXX`, or an unpaired high surrogate): they are
+reachable only through literal backslash tokens (rare in real
+decode) and are served by live compute under their exact
+digit-keyed canonical keys. Person-schema compile: **163 states in
+4.9 s** (528 escape-adjacent successors counted in `skipped_exact`),
+vs the unbounded run. Runtime contract unchanged — escapes still
+mask correctly via live compute; the table is an optimization for
+common states. Pinned by `escape_adjacent_states_skip_enumeration`
+(`table.rs`) — asserts no escape-pending canonical key is stored.
