@@ -48,6 +48,42 @@ v0 constraints: **batch size 1** (one decode cursor per session) and
 are fed exactly once as `input_ids` grows. `feed(new_ids)` is exposed
 for manually-driven decode loops.
 
+### mlx-lm `logits_processors` — shipped (`agentir.mlx_logits`)
+
+```python
+import agentir
+from agentir.mlx_logits import AgentIRMlxProcessor
+from mlx_lm import stream_generate
+from mlx_lm.sample_utils import make_sampler
+
+session = agentir.session_from_artifact("schema.air", "tokenizer.json")
+processor = AgentIRMlxProcessor(session, prompt_length=len(prompt_ids))
+for resp in stream_generate(model, tok, prompt_ids,
+                            sampler=make_sampler(temp=0.0),
+                            logits_processors=[processor]):
+    ...
+session.finish()
+```
+
+`AgentIRMlxProcessor` implements the mlx-lm processor contract
+(`__call__(tokens, logits) -> logits`) — the same shape as HF, mx
+arrays instead of torch. mlx and numpy are imported lazily inside
+`__call__`; the module loads without them. The mask applies as an
+additive bias (`0` / `-inf`), measured ~8x cheaper than `mx.where`
+at 151k vocab, and the LM-head is padded with `-inf` when it exceeds
+the tokenizer vocab. `strict_progress=True` additionally blocks
+whitespace/vacuous tokens at `clean` states so a decode cannot stall
+in optional whitespace forever.
+
+Verified inside real serving-path generation
+(`benchmarks/mlx_serve.py`, `stream_generate` — the decode path
+`mlx_lm.server` wraps): conformant output, `finish` ok, 100% table
+hits at `live_computes=0` on the person schema.
+
+v0 constraint: **single sequence** — `stream_generate` is
+single-request; per-request sessions map onto per-request sequences
+the same way as the HF batch processor.
+
 ## Error mapping (Rust taxonomy → Python exceptions)
 
 | Rust error | Python exception | When |
@@ -74,7 +110,8 @@ callers can distinguish constraint failures from ordinary bad-input errors;
 
 - `pyproject.toml` at repo root; maturin backend; mixed Rust/Python
   layout — `python-source = "python"`, native module `agentir.agentir`,
-  package `agentir/` ships `__init__.py` + `logits.py`.
+  package `agentir/` ships `__init__.py`, `logits.py`, `mlx_logits.py`,
+  `console.py`, `mcp_server.py`.
 - Wheel: `/opt/anaconda3/bin/python3.11 -m maturin build
   --interpreter /opt/anaconda3/bin/python3.11` →
   `target/wheels/agentir-*.whl` (cp311 verified; torch is an optional
