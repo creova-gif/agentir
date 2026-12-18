@@ -442,7 +442,7 @@ fn compile(
             ) {
                 Ok((a, t)) => {
                     eprintln!(
-                        "agentir compile: mask table — {} states, {} frontier, {} exact-escape skipped, coverage {:.1}%, budget_exceeded={}",
+                        "agentir compile: mask table — {} states, {} frontier, {} escape-adjacent skipped, coverage {:.1}%, budget_exceeded={}",
                         t.explored,
                         t.frontier,
                         t.skipped_exact,
@@ -675,7 +675,7 @@ fn inspect(path: &str) {
     }
     match &artifact.mask_table {
         Some(t) => println!(
-            "  mask_table: {} entries, vocab {}, explored {}, frontier {}, exact-escape skipped {}, coverage {:.1}%, budget_exceeded={}",
+            "  mask_table: {} entries, vocab {}, explored {}, frontier {}, escape-adjacent skipped {}, coverage {:.1}%, budget_exceeded={}",
             t.entries.len(),
             t.vocab_size,
             t.explored,

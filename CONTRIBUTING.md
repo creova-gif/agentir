@@ -12,6 +12,14 @@ moving, so please open an issue before large changes.
   docs are evidence registers, not aspirational essays.
 - `.air` artifacts and the schema dialect are versioned contracts —
   breaking changes need a version bump and a migration note.
+- After changing `crates/agentir-core`, rebuild **every** consumer
+  binary — `cargo build --release -p agentir-cli -p agentir-py` (then
+  refresh the in-place `python/agentir/agentir.abi3.so` from
+  `target/release/libagentir_py.dylib`). A stale `agentir` CLI once
+  produced a mask table keyed by an old `canonical_key` formula —
+  the runtime missed every string-pending state. Tables now stamp
+  `canon_key_version` so that class fails loudly at load, but
+  artifacts built under older keying must be recompiled.
 
 ## Development setup
 
