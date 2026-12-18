@@ -24,10 +24,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
 
-import agentir  # noqa: E402
-from agentir.mlx_logits import AgentIRMlxProcessor  # noqa: E402
-from mlx_lm import stream_generate  # noqa: E402
-from mlx_lm.sample_utils import make_sampler  # noqa: E402
+import agentir
+from agentir.mlx_logits import AgentIRMlxProcessor
+from mlx_lm import stream_generate
+from mlx_lm.sample_utils import make_sampler
 
 
 def run(model, tokenizer, prompt_ids, session, max_tokens, timed):
@@ -108,14 +108,14 @@ def main() -> int:
 
     text = tok.decode(out_ids, skip_special_tokens=True)
     try:
-        parsed = json.loads(text)
+        json.loads(text)
         json_ok = True
     except json.JSONDecodeError:
-        parsed, json_ok = None, False
+        json_ok = False
     try:
         session.finish()
         finish_ok = "ok"
-    except Exception as e:  # IncompleteOutputError etc.
+    except Exception as e:  # noqa: BLE001 — report any finish failure verbatim
         finish_ok = f"{type(e).__name__}: {e}"
 
     result = {
