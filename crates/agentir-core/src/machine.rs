@@ -595,6 +595,8 @@ impl Machine {
 
     /// Stable fingerprint of the full cursor state — used as the mask
     /// cache key. Deterministic across clones (sets are sorted).
+    /// Hashed into every `canonical_key` — any change here MUST bump
+    /// `canon::CANON_KEY_VERSION` or stored mask tables go stale.
     pub fn fingerprint(&self) -> u64 {
         use std::collections::hash_map::DefaultHasher;
         use std::hash::{Hash, Hasher};
