@@ -105,8 +105,12 @@ gates which bytes are legal next.
   `AnyString`); candidate sets are small (field names, enum members)
   so a linear `starts_with` scan beats trie construction cost.
 - Escaped-raw states enumerate normally: the decoded-prefix quotient
-  keeps them finite. `skipped_exact` remains serialized (always 0)
-  for `.air` format compatibility.
+  keeps them finite — **except escape-adjacent states** (pending
+  `\`/`\uXXXX`, or an unpaired high surrogate). Their digit-keyed
+  multiplicity (~16^n per string position) would dominate the
+  enumerable family, so the BFS stops at them and the runtime serves
+  them via live compute under their exact canonical keys; skipped
+  successors are counted in `skipped_exact`.
 
 ## Enumeration algorithm (as implemented in `table.rs`)
 
@@ -120,6 +124,7 @@ while let Some((m, lx)) = worklist.pop_front():
     mask = compute_mask(vocab, m, lx)          # O(vocab) simulation
     for id in mask.iter_allowed():             # allowed-only, not full vocab
         (m', l') = advance(m, lx, token_text(id))   # viability-checked clone
+        if escape_adjacent(l'): skipped_exact += 1; continue  # live-computed at runtime
         key' = canonical_key(m', l')
         if key' not in seen: seen.insert; worklist.push((m', l'))
     entries.push((key, mask))
@@ -134,6 +139,7 @@ reporting, serialized into the artifact.
 ```json
 "mask_table": {
   "encoding": "fprint-bitmask-v3",
+  "canon_key_version": 2,
   "vocab_size": 32000,
   "explored": 971, "frontier": 0,
   "skipped_exact": 0, "budget_exceeded": false,
@@ -150,8 +156,16 @@ reporting, serialized into the artifact.
   section ~390x at 151k vocab (36.9MB naive → 93,982-byte artifact,
   measured on a 718-state Qwen2.5 table). `table_index` applies the
   same dedup in memory via shared `Arc<Mask>`.
+- `canon_key_version` stamps the canonical-key formula that produced
+  the `fp` keys (`canon::CANON_KEY_VERSION`; bumped whenever the
+  hashed inputs change). **Load rejects missing or mismatched
+  values** — a table keyed by a stale formula would silently miss
+  every changed-key lookup, so the failure is made loud with a
+  recompile hint. Artifacts without a table (`"mask_table": null`)
+  are unaffected — no keys are stored.
 - `fprint-bitmask-v2` (hex `masks` pool) and `fprint-bitmask-v1`
-  (inline `mask_hex` per entry) are still accepted on load.
+  (inline `mask_hex` per entry) are still accepted on load, subject
+  to the same `canon_key_version` check.
 - Coverage fields are serialized so partial tables stay honestly
   labeled inside the artifact.
 

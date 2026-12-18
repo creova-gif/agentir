@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use crate::canon::canonical_key;
+use crate::canon::{canonical_key, CANON_KEY_VERSION};
 use crate::error::{ArtifactError, SchemaError};
 use crate::ir::Node;
 use crate::lexer::{Lexer, StrEsc};
@@ -258,6 +258,7 @@ pub fn table_to_json(t: &MaskTable) -> Value {
         "skipped_exact": t.skipped_exact,
         "budget_exceeded": t.budget_exceeded,
         "codec": "zlib",
+        "canon_key_version": CANON_KEY_VERSION,
         "mask_len": mask_len,
         "count": pool.len(),
         "masks_b64": base64::engine::general_purpose::STANDARD.encode(compressed),
@@ -274,6 +275,20 @@ pub fn table_from_json(v: &Value) -> Result<MaskTable, ArtifactError> {
     let known = [TABLE_ENCODING, TABLE_ENCODING_V2, TABLE_ENCODING_V1];
     if !known.contains(&encoding.unwrap_or_default()) {
         return Err(bad("unknown or missing `encoding`"));
+    }
+    // The stored keys are only meaningful under the canonical-key
+    // formula that produced them. A missing field means the artifact
+    // predates keying versions — untrusted, so rejected rather than
+    // silently missing every changed-key lookup.
+    let key_version = obj
+        .get("canon_key_version")
+        .and_then(Value::as_u64)
+        .unwrap_or(1) as u32;
+    if key_version != CANON_KEY_VERSION {
+        return Err(bad(&format!(
+            "mask table keyed by canonical-key format {key_version}, \
+             this build expects {CANON_KEY_VERSION} — recompile the artifact"
+        )));
     }
     let v3 = encoding == Some(TABLE_ENCODING);
     let v2 = encoding == Some(TABLE_ENCODING_V2);
@@ -529,6 +544,7 @@ mod tests {
         let t = compile_table(&n, &[], &ToyVocab, 100).unwrap();
         let v1 = json!({
             "encoding": "fprint-bitmask-v1",
+            "canon_key_version": CANON_KEY_VERSION,
             "vocab_size": t.vocab_size,
             "explored": t.explored,
             "frontier": t.frontier,
@@ -544,6 +560,27 @@ mod tests {
         for (a, b) in t.entries.iter().zip(&t2.entries) {
             assert_eq!(a.mask.as_bytes(), b.mask.as_bytes());
         }
+    }
+
+    #[test]
+    fn stale_canon_keying_rejected() {
+        // A table keyed by a different canonical-key formula silently
+        // misses every changed-key lookup — load must fail loudly.
+        let n = schema_node(
+            r#"{"type":"object","properties":{"a":{"type":"integer"}},"required":["a"]}"#,
+        );
+        let t = compile_table(&n, &[], &ToyVocab, 100).unwrap();
+        let mut v = table_to_json(&t);
+        // Missing field = pre-versioning artifact.
+        let mut absent = v.clone();
+        absent.as_object_mut().unwrap().remove("canon_key_version");
+        assert!(table_from_json(&absent).is_err());
+        // Mismatched field = stale formula.
+        v["canon_key_version"] = json!(CANON_KEY_VERSION + 1);
+        assert!(table_from_json(&v).is_err());
+        // Matching field loads.
+        v["canon_key_version"] = json!(CANON_KEY_VERSION);
+        assert!(table_from_json(&v).is_ok());
     }
 
     /// Vocab engineered to stress the quotient: string pieces that

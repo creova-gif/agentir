@@ -250,6 +250,18 @@ pub fn state_class(machine: &Machine, lexer: &Lexer) -> &'static str {
     }
 }
 
+/// Version of the [`canonical_key`] hashing contract — bumped whenever
+/// the set of hashed inputs changes. Recorded in `.air` mask tables so
+/// a table compiled under a different formula is rejected at load
+/// instead of silently missing every changed-key lookup (a stale
+/// artifact once cost a debugging session: every `Pending::Str` key
+/// mismatched, all str-pending lookups fell back to live compute).
+/// Version history:
+///   1 — pre-versioning formula era (artifacts with no field)
+///   2 — pending `\uXXXX` digits + unpaired high surrogate keyed
+///       distinctly (post-`177bc9e`)
+pub const CANON_KEY_VERSION: u32 = 2;
+
 /// Canonical fingerprint of `(machine, lexer)` — the mask-cache and
 /// mask-table key. Two states with equal keys have identical
 /// allowed-token sets (see module docs for the quotient argument).

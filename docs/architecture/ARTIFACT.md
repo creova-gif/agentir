@@ -21,7 +21,7 @@ framing yet — `AIR_MAGIC` is reserved for a future binary header.
 | `dialect` | string | Schema dialect the IR was compiled under. Must equal `agentir-schema/0.1` in v1. |
 | `ir` | object | Grammar IR tree (below). |
 | `tokenizer` | object \| null | Optional vocabulary binding. |
-| `mask_table` | object \| null | Optional `fprint-bitmask-v1` table (see MASK_TABLE.md); `null` = live-compute masks. |
+| `mask_table` | object \| null | Optional `fprint-bitmask-v{1,2,3}` table (see MASK_TABLE.md); `null` = live-compute masks. Tables must carry `canon_key_version` matching the build's canonical-key formula — stale-keyed tables are rejected at load. |
 
 ## IR node shapes
 

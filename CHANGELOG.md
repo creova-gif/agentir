@@ -104,6 +104,13 @@ notes).
   served to a different one (real decode-loop `lex: bad \u escape` on
   a stale-admitted token). The key now covers the buffered hex digits
   and any committed-but-unpaired high surrogate
+- mask tables now carry `canon_key_version` (stamps the
+  `canonical_key` formula that produced the stored keys); load
+  **rejects** tables with a missing or mismatched version instead of
+  silently missing every changed-key lookup — the stale-artifact
+  failure that surfaced as unexplained `str-prefix` live computes.
+  Error message tells the user to recompile. `mask_table: null`
+  artifacts unaffected
 - mask-table enumeration blowup from digit-keyed escape states —
   pending `\uXXXX` prefixes multiply ~16^n per string position, so
   full-vocab compiles ground toward the budget (~100k states).
