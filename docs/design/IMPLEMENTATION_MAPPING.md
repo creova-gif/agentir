@@ -15,7 +15,7 @@ SCREEN_INVENTORY for stack decision) → Tailwind/CSS-var mapping per
 | Paper section (p-5-0) | Route | Components | Status |
 |---|---|---|---|
 | Playground (`PG-*` frames) | /console/playground | AppShell, SidebarNav, TokenStream, MetricTile, SchemaPicker | **functional** — `ui/playground.html` + `python/agentir/console.py` (`agentir-console`): validate/compile/decode APIs run live against agentir-core; unconstrained side-by-side comparison still pending a model endpoint |
-| Mask Debugger (`MD-*` frames) | /console/debugger/:artifact | FsmStatePanel, CandidateMask, TokenTimeline, AnsiHint | design only |
+| Mask Debugger (`MD-*` frames) | /console/debugger/:artifact | FsmStatePanel, CandidateMask, TokenTimeline, AnsiHint | **functional** — `ui/debugger.html` + `/api/trace` (per-step chosen token, allow/block counts, mask state) |
 | CLI (`YW-0`, `Z0-0`) | agentir CLI | AnsiTheme, ResultLine, FixHint, DoctorReport | design only |
 | Homepage (`MKT-*` frames, `1CC-0`, p-6-0) | / | `site/index.html` + `site/assets/{tokens,site}.css`, `site/assets/site.js` (MarketingNav, Hero, MaskLatticeDivider, EvidenceCard×3, HowItWorks×3, SiteFooter) | built (static HTML/CSS/JS, no framework) |
 | Features (`1CN-0`, p-6-0) | /product | `site/product.html` — PageHero, FeatureCard×6, DarkCtaPanel, MiniLattice | built |
@@ -31,7 +31,7 @@ SCREEN_INVENTORY for stack decision) → Tailwind/CSS-var mapping per
 | Brand kit (p-3-0 artboards 67-0/9E-0/CC-0/DH-0/1CH-0) | /brand/* | `brand/` — index, logo.html, system.html, applications.html + `brand/assets/brand.css` | built (HTML boards; Paper remains visual source) |
 | Billing (`1CM-0`, p-5-0, 1440×900) | /console/billing | `ui/billing.html` — PlanCard, QuotaMeter, InvoiceTable | built — mirrors Paper `1CM-0` |
 | Onboarding (p-5-0) | /console/onboarding | `ui/onboarding.html` — 3-step setup (provider, endpoint, first artifact) | built |
-| Console shell (p-5-0) | /console/* | `ui/` — `assets/console.css` + login, playground, debugger, artifacts, artifact, benchmarks, settings | playground functional via `agentir-console` (local server, real API); other screens static |
+| Console shell (p-5-0) | /console/* | `ui/` — `assets/console.css` + login, playground, debugger, artifacts, artifact, benchmarks, settings | playground, artifacts (list+detail), debugger, benchmarks functional via `agentir-console` (local server, real API); login/settings/billing/onboarding labeled design previews with controls disabled |
 | Handoff/QA (p-8-0) | n/a | TokenExporter spec | design only |
 
 Node IDs are re-discovered per session via `get_basic_info` — see
