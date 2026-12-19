@@ -36,65 +36,117 @@
   <div class="shell">
     <aside class="sidebar">
       <p class="sidebar__label">Benchmarks</p>
-      <a class="sidebar__link sidebar__link--active" href="benchmarks.html">Leaderboard</a>
-      <a class="sidebar__link" href="benchmarks.html">My runs</a>
-      <a class="sidebar__link" href="benchmarks.html">Compare runs</a>
+      <a class="sidebar__link sidebar__link--active" href="benchmarks.html">My runs</a>
       <p class="sidebar__label" style="margin-top:16px">Filter</p>
-      <a class="sidebar__link" href="#">All schemas</a>
-      <a class="sidebar__link" href="#">tool-call</a>
-      <a class="sidebar__link" href="#">structured-extract</a>
+      <a class="sidebar__link" href="benchmarks.html">All artifacts</a>
+      <div id="art-filter"></div>
     </aside>
 
     <main class="main section-gap">
       <div class="page-head">
         <h1 class="page-head__title">Benchmarks</h1>
-        <p class="page-head__sub">Every figure cites a run ID and env manifest. Unrun configurations show no number.</p>
+        <p class="page-head__sub">Every figure cites a run ID. Unrun configurations show no number. Data: decodes + traces recorded by this console.</p>
       </div>
 
       <div class="grid-4">
-        <div class="metric"><span class="metric__label">Best validity</span><span class="metric__value tok-ok">100%</span><span class="metric__sub">constrained · run_01J8XK…</span></div>
-        <div class="metric"><span class="metric__label">Median speedup</span><span class="metric__value">2.1×</span><span class="metric__sub">vs free decode · run_01J7PF…</span></div>
-        <div class="metric"><span class="metric__label">Mask overhead</span><span class="metric__value">0.4ms</span><span class="metric__sub">per token · p50 · run_01J8XK…</span></div>
-        <div class="metric"><span class="metric__label">Runs this month</span><span class="metric__value">1,204</span><span class="metric__sub">workspace acme-agents</span></div>
+        <div class="metric"><span class="metric__label">Recorded runs</span><span class="metric__value" id="m-runs">—</span><span class="metric__sub">this console</span></div>
+        <div class="metric"><span class="metric__label">Completed</span><span class="metric__value" id="m-finished">—</span><span class="metric__sub">finished without error</span></div>
+        <div class="metric"><span class="metric__label">Median step cost</span><span class="metric__value" id="m-p50">—</span><span class="metric__sub">µs per mask step · decode runs</span></div>
+        <div class="metric"><span class="metric__label">Table-served</span><span class="metric__value" id="m-hits">—</span><span class="metric__sub">mask lookups hit / total</span></div>
       </div>
 
       <section class="panel">
         <div class="panel__head">
-          <span class="panel__title">Leaderboard — structured output</span>
-          <span class="panel__label">schema: agent-tool-call · model: llama-3.1-8b</span>
+          <span class="panel__title">Per-artifact outcomes</span>
+          <span class="panel__label">aggregated from recorded runs</span>
         </div>
         <table class="table">
           <thead>
-            <tr><th>#</th><th>Run</th><th class="num">Validity</th><th class="num">Tokens</th><th class="num">p50 latency</th><th>Env</th></tr>
+            <tr><th>Artifact</th><th class="num">Runs</th><th class="num">Finished</th><th class="num">Median steps</th><th class="num">Median µs/step</th><th>Latest</th></tr>
           </thead>
-          <tbody>
-            <tr><td class="mono faint">1</td><td class="mono" style="font-size:12px">run_01J8XK… <span class="badge badge--certified" style="height:18px;padding:0 6px">you</span></td><td class="num mono tok-ok">100%</td><td class="num mono">1,204</td><td class="num mono">41ms</td><td class="mono faint" style="font-size:11px">env_2025-11-30</td></tr>
-            <tr><td class="mono faint">2</td><td class="mono" style="font-size:12px">run_01J7PF…</td><td class="num mono tok-ok">100%</td><td class="num mono">1,260</td><td class="num mono">44ms</td><td class="mono faint" style="font-size:11px">env_2025-11-28</td></tr>
-            <tr><td class="mono faint">3</td><td class="mono" style="font-size:12px">run_01J6QA…</td><td class="num mono tok-ok">99.7%</td><td class="num mono">1,289</td><td class="num mono">47ms</td><td class="mono faint" style="font-size:11px">env_2025-11-21</td></tr>
-            <tr><td class="mono faint">—</td><td class="mono" style="font-size:12px">unconstrained baseline</td><td class="num mono tok-err">78%</td><td class="num mono">1,531</td><td class="num mono">52ms</td><td class="mono faint" style="font-size:11px">env_2025-11-30</td></tr>
-          </tbody>
+          <tbody id="agg-body"></tbody>
         </table>
       </section>
 
       <section class="panel">
         <div class="panel__head">
-          <span class="panel__title">My runs</span>
-          <button class="btn btn--ghost btn--sm" type="button">New run</button>
+          <span class="panel__title">Runs</span>
+          <a class="btn btn--ghost btn--sm" href="playground.html">New run</a>
         </div>
         <table class="table">
           <thead>
-            <tr><th>Run</th><th>Schema</th><th>Artifact</th><th class="num">Validity</th><th class="num">Δ tokens</th><th>Status</th><th>When</th></tr>
+            <tr><th>Run</th><th>Artifact</th><th>Kind</th><th class="num">Steps</th><th class="num">µs/step</th><th>Result</th><th>When</th></tr>
           </thead>
-          <tbody>
-            <tr><td class="mono" style="font-size:12px">run_01J8XK…</td><td class="mono faint" style="font-size:11px">agent-tool-call</td><td><span class="badge badge--certified" style="height:18px;padding:0 6px">certified</span></td><td class="num mono tok-ok">100%</td><td class="num mono tok-ok">−21%</td><td><span class="badge badge--verified"><span class="glyph">✓</span>done</span></td><td class="faint small">2h ago</td></tr>
-            <tr><td class="mono" style="font-size:12px">run_01J8W2…</td><td class="mono faint" style="font-size:11px">refund-request</td><td><span class="badge badge--verified" style="height:18px;padding:0 6px">verified</span></td><td class="num mono tok-ok">100%</td><td class="num mono tok-ok">−18%</td><td><span class="badge badge--verified"><span class="glyph">✓</span>done</span></td><td class="faint small">Yesterday</td></tr>
-            <tr><td class="mono" style="font-size:12px">run_01J8P9…</td><td class="mono faint" style="font-size:11px">ticket-order</td><td><span class="badge badge--tested" style="height:18px;padding:0 6px">tested</span></td><td class="num mono tok-ok">100%</td><td class="num mono">—</td><td><span class="badge badge--stale"><span class="glyph">!</span>stale env</span></td><td class="faint small">Nov 30</td></tr>
-          </tbody>
+          <tbody id="runs-body"></tbody>
         </table>
       </section>
 
-      <p class="cli-footer">$ agentir bench --schema agent-tool-call.json --model llama-3.1-8b --runs 3</p>
+      <p class="cli-footer">offline suite: benchmarks/RESULTS.md · $ python benchmarks/decode_time.py</p>
     </main>
   </div>
+
+  <script>
+  const $ = (id) => document.getElementById(id);
+  const num = (v) => v == null ? "—" : v.toLocaleString();
+  const fmtDate = (ts) => new Date(ts * 1000).toLocaleString();
+  const median = (xs) => xs.length ? xs.slice().sort((a,b)=>a-b)[xs.length >> 1] : null;
+
+  async function load() {
+    const r = await fetch("/api/runs").then(r => r.json());
+    const runs = r.runs || [];
+    $("m-runs").textContent = num(runs.length);
+    $("m-finished").textContent = runs.length
+      ? Math.round(100 * runs.filter(x => x.finished).length / runs.length) + "%"
+      : "—";
+    const p50s = runs.map(x => x.p50_us).filter(v => v != null);
+    const p50 = median(p50s);
+    $("m-p50").textContent = p50 != null ? Math.round(p50).toLocaleString() : "—";
+    const hits = runs.reduce((a,x) => a + (x.table_hits || 0), 0);
+    const live = runs.reduce((a,x) => a + (x.live_computes || 0), 0);
+    $("m-hits").textContent = (hits + live)
+      ? Math.round(100 * hits / (hits + live)) + "%" : "—";
+
+    // per-artifact aggregate
+    const byArt = {};
+    for (const x of runs) (byArt[x.artifact] ||= []).push(x);
+    $("agg-body").innerHTML = Object.entries(byArt).map(([art, xs]) => {
+      const fin = xs.filter(x => x.finished).length;
+      const mSteps = median(xs.map(x => x.steps));
+      const mUs = median(xs.map(x => x.mean_us).filter(v => v != null));
+      const latest = xs[0];
+      const res = latest.error ? '<span class="badge badge--failed"><span class="glyph">✗</span>error</span>'
+        : latest.finished ? '<span class="badge badge--verified"><span class="glyph">✓</span>finished</span>'
+        : '<span class="badge badge--stale"><span class="glyph">!</span>partial</span>';
+      return `<tr><td class="mono" style="font-size:12px">${art}</td>` +
+        `<td class="num mono">${xs.length}</td><td class="num mono">${fin}</td>` +
+        `<td class="num mono">${num(mSteps)}</td>` +
+        `<td class="num mono">${mUs != null ? Math.round(mUs).toLocaleString() : "—"}</td>` +
+        `<td>${res}</td></tr>`;
+    }).join("") || '<tr><td colspan="6" class="faint">no runs yet — decode in the playground</td></tr>';
+
+    $("runs-body").innerHTML = runs.slice(0, 50).map(x =>
+      `<tr><td class="mono" style="font-size:12px">${x.run_id}</td>` +
+      `<td class="mono faint" style="font-size:11px">${x.artifact}</td>` +
+      `<td class="mono faint" style="font-size:11px">${x.kind}</td>` +
+      `<td class="num mono">${num(x.steps)}</td>` +
+      `<td class="num mono">${x.mean_us != null ? x.mean_us : "—"}</td>` +
+      `<td>${x.error ? '<span class="badge badge--failed"><span class="glyph">✗</span>error</span>' : x.finished ? '<span class="badge badge--verified"><span class="glyph">✓</span>finished</span>' : '<span class="badge badge--stale"><span class="glyph">!</span>partial</span>'}</td>` +
+      `<td class="faint small">${fmtDate(x.ts)}</td></tr>`
+    ).join("") || '<tr><td colspan="7" class="faint">no runs recorded — every decode/trace run lands here</td></tr>';
+
+    const filter = $("art-filter");
+    filter.innerHTML = "";
+    for (const art of Object.keys(byArt)) {
+      const a = document.createElement("a");
+      a.className = "sidebar__link";
+      a.href = "artifact.html?name=" + encodeURIComponent(art);
+      a.textContent = art;
+      filter.appendChild(a);
+    }
+  }
+  load().catch(() => {
+    $("runs-body").innerHTML = '<tr><td colspan="7" class="faint">runs endpoint unavailable</td></tr>';
+  });
+  </script>
 </body>
 </html>

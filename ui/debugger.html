@@ -36,93 +36,204 @@
   <div class="shell">
     <aside class="sidebar">
       <p class="sidebar__label">Artifacts</p>
-      <a class="sidebar__link" href="artifact.html"><span class="badge badge--tested" style="height:18px;padding:0 6px">tested</span> ticket-order.air</a>
-      <a class="sidebar__link sidebar__link--active" href="artifact.html"><span class="badge badge--verified" style="height:18px;padding:0 6px">verified</span> agent-tool-call.air</a>
-      <a class="sidebar__link" href="artifact.html"><span class="badge badge--certified" style="height:18px;padding:0 6px">certified</span> refund-request.air</a>
+      <div id="art-list"><span class="faint small">loading…</span></div>
     </aside>
 
     <main class="main">
       <div class="page-head">
         <h1 class="page-head__title">Mask Debugger</h1>
-        <p class="page-head__sub"><span class="mono">agent-tool-call.air</span> · step 14 of 22</p>
+        <p class="page-head__sub" id="dbg-sub">trace a compiled artifact, step through the real masks</p>
       </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+        <input id="tok-input" placeholder="/path/to/tokenizer.json" aria-label="Tokenizer path"
+          style="flex:1;min-width:220px;background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:8px;padding:8px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">
+        <select id="policy-select" aria-label="Decode policy"
+          style="background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:8px;padding:8px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">
+          <option value="greedy">greedy</option>
+          <option value="walk">walk</option>
+        </select>
+        <input id="steps-input" type="number" value="64" min="1" max="512" aria-label="Max steps"
+          style="width:90px;background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:8px;padding:8px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">
+        <button class="btn btn--primary btn--sm" id="btn-trace" type="button">Run trace</button>
+      </div>
+      <p class="faint small" id="trace-status" style="margin-bottom:10px"></p>
 
       <div class="dbg">
         <section class="panel" aria-label="Token stream">
           <div class="panel__head">
             <span class="panel__title">Token stream</span>
-            <span class="panel__label">step 14 / 22</span>
+            <span class="panel__label" id="stream-label"></span>
           </div>
-          <div>
-            <div class="tl-step">
-              <span class="tl-step__num">step 13</span>
-              <div><span class="tl-step__tok"><span class="tok tok--str">"action": "refund",</span></span></div>
-            </div>
-            <div class="tl-step tl-step--selected">
-              <span class="tl-step__num">step 14</span>
-              <div>
-                <span class="tl-step__tok"><span class="tok tok--key">"amount":</span> <span class="muted">selected</span></span>
-                <p class="tl-step__state">expect_value · refund.amount</p>
-              </div>
-            </div>
-            <div class="tl-step">
-              <span class="tl-step__num">step 15</span>
-              <div><span class="tl-step__tok muted">—</span></div>
-            </div>
-          </div>
-          <div style="border-top:1px solid var(--color-border);padding-top:14px">
+          <div id="stream"><span class="faint small">run a trace to inspect real steps</span></div>
+          <div style="border-top:1px solid var(--color-border);padding-top:14px;margin-top:8px">
             <p class="panel__label" style="margin-bottom:8px">FSM state</p>
-            <p class="mono" style="font-size:12px">expect_value · refund.amount</p>
-            <p class="faint small" style="margin-top:4px">Vocab: number (int|float) · 214 candidates</p>
+            <p class="mono" style="font-size:12px" id="fsm-state">—</p>
+            <p class="faint small" style="margin-top:4px" id="fsm-detail"></p>
           </div>
         </section>
 
         <section class="panel" aria-label="Candidate mask">
           <div class="panel__head">
             <span class="panel__title">Candidate mask</span>
-            <span class="panel__label">191 blocked · 23 allowed</span>
+            <span class="panel__label" id="mask-label"></span>
           </div>
-          <div>
-            <div class="mask-row-item">
-              <span class="mask-row-item__verdict mask-row-item__verdict--allow">ALLOW</span>
-              <span class="mask-row-item__tok">42</span>
-              <span class="mask-row-item__reason">int literal</span>
-            </div>
-            <div class="mask-row-item">
-              <span class="mask-row-item__verdict mask-row-item__verdict--allow">ALLOW</span>
-              <span class="mask-row-item__tok">-</span>
-              <span class="mask-row-item__reason">negative sign</span>
-            </div>
-            <div class="mask-row-item">
-              <span class="mask-row-item__verdict mask-row-item__verdict--allow">ALLOW</span>
-              <span class="mask-row-item__tok">3.14</span>
-              <span class="mask-row-item__reason">float literal</span>
-            </div>
-            <div class="mask-row-item">
-              <span class="mask-row-item__verdict mask-row-item__verdict--block">BLOCK</span>
-              <span class="mask-row-item__tok">"refund"</span>
-              <span class="mask-row-item__reason">string — wrong type at refund.amount</span>
-            </div>
-            <div class="mask-row-item">
-              <span class="mask-row-item__verdict mask-row-item__verdict--block">BLOCK</span>
-              <span class="mask-row-item__tok">null</span>
-              <span class="mask-row-item__reason">not nullable per schema</span>
-            </div>
-            <div class="mask-row-item">
-              <span class="mask-row-item__verdict mask-row-item__verdict--block">BLOCK</span>
-              <span class="mask-row-item__tok">}</span>
-              <span class="mask-row-item__reason">premature close — amount required</span>
-            </div>
-          </div>
-          <p class="cli-footer">$ agentir explain agent-tool-call.air --step 14</p>
+          <div id="mask-rows"><span class="faint small">select a step</span></div>
+          <div class="mask-row" aria-hidden="true" id="mask-cells" style="gap:3px;margin-top:12px"></div>
+          <p class="cli-footer" id="cli-line">$ agentir explain &lt;artifact&gt; --step N</p>
         </section>
       </div>
 
-      <div class="mask-row" aria-hidden="true" style="gap:3px">
-        <span class="mask-cell mask-cell--allowed"></span><span class="mask-cell mask-cell--blocked"></span><span class="mask-cell mask-cell--allowed"></span><span class="mask-cell mask-cell--blocked"></span><span class="mask-cell mask-cell--allowed"></span><span class="mask-cell mask-cell--blocked"></span><span class="mask-cell mask-cell--allowed"></span><span class="mask-cell mask-cell--active"></span><span class="mask-cell mask-cell--blocked"></span><span class="mask-cell mask-cell--allowed"></span><span class="mask-cell mask-cell--blocked"></span><span class="mask-cell mask-cell--allowed"></span><span class="mask-cell mask-cell--blocked"></span><span class="mask-cell mask-cell--allowed"></span><span class="mask-cell mask-cell--blocked"></span><span class="mask-cell mask-cell--allowed"></span><span class="mask-cell mask-cell--active"></span><span class="mask-cell mask-cell--blocked"></span><span class="mask-cell mask-cell--allowed"></span><span class="mask-cell mask-cell--blocked"></span><span class="mask-cell mask-cell--allowed"></span>
-      </div>
       <p class="faint small">Mask legend: <span class="mono">blue</span> = allowed · <span class="mono" style="color:var(--color-accent-ink)">amber</span> = active · <span class="mono">gray</span> = blocked. State is never color-only — verdicts carry ALLOW/BLOCK text.</p>
     </main>
   </div>
+
+  <script>
+  const $ = (id) => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  let selectedAir = params.get("air") || "";
+  let steps = [];
+  let selStep = -1;
+
+  async function api(path, body) {
+    const r = await fetch(path, {
+      method: body ? "POST" : "GET",
+      headers: body ? {"Content-Type": "application/json"} : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.message || data.error || r.statusText);
+    return data;
+  }
+
+  $("tok-input").value = localStorage.getItem("agentir-tokenizer") || "";
+  $("tok-input").addEventListener("change", () =>
+    localStorage.setItem("agentir-tokenizer", $("tok-input").value.trim()));
+
+  async function loadArtifacts() {
+    try {
+      const r = await api("/api/artifacts");
+      const el = $("art-list");
+      el.innerHTML = "";
+      if (!r.artifacts.length) {
+        el.innerHTML = '<span class="faint small">no .air files — compile one in the playground</span>';
+        return;
+      }
+      for (const a of r.artifacts) {
+        const d = document.createElement("a");
+        d.className = "sidebar__link" + (a.name === selectedAir ? " sidebar__link--active" : "");
+        d.href = "debugger.html?air=" + encodeURIComponent(a.name);
+        d.textContent = a.name;
+        el.appendChild(d);
+      }
+      if (!selectedAir) selectedAir = r.artifacts[0].name;
+      $("dbg-sub").innerHTML = `<span class="mono">${selectedAir}</span> · pick tokenizer + run trace`;
+    } catch { $("art-list").innerHTML = '<span class="faint small">could not list artifacts</span>'; }
+  }
+
+  function tokClass(text) {
+    if (/^[{}[\],:]$/.test(text)) return "tok--punct";
+    if (/^".*"$/.test(text)) return "tok--key";
+    if (/^-?\d/.test(text)) return "tok--num";
+    return "tok--str";
+  }
+
+  function renderStream() {
+    const el = $("stream");
+    el.innerHTML = "";
+    el.style.maxHeight = "420px";
+    el.style.overflowY = "auto";
+    steps.forEach((s, i) => {
+      const row = document.createElement("div");
+      row.className = "tl-step" + (i === selStep ? " tl-step--selected" : "");
+      row.style.cursor = "pointer";
+      row.innerHTML = `<span class="tl-step__num">step ${s.step}</span>
+        <div><span class="tl-step__tok"><span class="tok ${tokClass(s.chosen.text)}">${escapeHtml(JSON.stringify(s.chosen.text).slice(1,-1))}</span></span>
+        <p class="tl-step__state">${s.state_class} · ${s.allowed_count} allowed</p></div>`;
+      row.onclick = () => { selStep = i; renderStream(); renderMask(); };
+      el.appendChild(row);
+    });
+    $("stream-label").textContent = `${steps.length} steps`;
+  }
+
+  function escapeHtml(s) {
+    return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  }
+
+  function renderMask() {
+    const s = steps[selStep];
+    if (!s) return;
+    $("mask-label").textContent =
+      `${s.blocked_count.toLocaleString()} blocked · ${s.allowed_count.toLocaleString()} allowed`;
+    $("fsm-state").textContent = s.state_class;
+    $("fsm-detail").textContent =
+      `mask source: ${s.source || "?"} · vocab ${s.blocked_count + s.allowed_count}`;
+    const rows = $("mask-rows");
+    rows.innerHTML = "";
+    for (const c of s.allowed_top) {
+      const div = document.createElement("div");
+      div.className = "mask-row-item";
+      const chosen = c.id === s.chosen.id;
+      div.innerHTML = `<span class="mask-row-item__verdict mask-row-item__verdict--allow">${chosen ? "PICK" : "ALLOW"}</span>
+        <span class="mask-row-item__tok">${escapeHtml(JSON.stringify(c.text).slice(1,-1))}</span>
+        <span class="mask-row-item__reason">id ${c.id}${chosen ? " · chosen" : ""}</span>`;
+      rows.appendChild(div);
+    }
+    const note = document.createElement("p");
+    note.className = "faint small";
+    note.style.marginTop = "8px";
+    note.textContent = `top ${s.allowed_top.length} of ${s.allowed_count.toLocaleString()} allowed; every other vocab token is BLOCK`;
+    rows.appendChild(note);
+    // mask cells: sampled allowed ids + the chosen one
+    const cells = $("mask-cells");
+    cells.innerHTML = "";
+    for (const c of s.allowed_top.slice(0, 22)) {
+      const cell = document.createElement("span");
+      cell.className = "mask-cell " + (c.id === s.chosen.id ? "mask-cell--active" : "mask-cell--allowed");
+      cells.appendChild(cell);
+    }
+    $("cli-line").textContent = `$ agentir explain ${selectedAir} --step ${s.step}`;
+  }
+
+  $("btn-trace").onclick = async () => {
+    const tok = $("tok-input").value.trim();
+    if (!tok) {
+      $("trace-status").textContent = "set a tokenizer.json path first";
+      $("trace-status").style.color = "var(--color-warning)";
+      return;
+    }
+    if (!selectedAir) {
+      $("trace-status").textContent = "no artifact selected";
+      return;
+    }
+    $("trace-status").textContent = "tracing…";
+    $("trace-status").style.color = "";
+    $("btn-trace").disabled = true;
+    try {
+      const r = await api("/api/trace", {
+        air: selectedAir,
+        tokenizer: tok,
+        policy: $("policy-select").value,
+        max_steps: parseInt($("steps-input").value || "64", 10),
+        sample_k: 24,
+      });
+      steps = r.steps;
+      selStep = steps.length ? steps.length - 1 : -1;
+      renderStream();
+      renderMask();
+      $("trace-status").textContent = r.error
+        ? `stopped: ${r.error}`
+        : `${steps.length} steps · ${r.elapsed_ms} ms${r.finished ? " · finished" : ""}`;
+      $("trace-status").style.color = r.error ? "var(--color-warning)" : "var(--color-success)";
+    } catch (e) {
+      $("trace-status").textContent = "error: " + e.message;
+      $("trace-status").style.color = "var(--color-error)";
+    } finally {
+      $("btn-trace").disabled = false;
+    }
+  };
+
+  loadArtifacts();
+  </script>
 </body>
 </html>

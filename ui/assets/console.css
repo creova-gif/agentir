@@ -536,6 +536,8 @@ input, select, textarea { font: inherit; color: inherit; }
 .notice--success { background: var(--color-success-subtle); border-color: transparent; color: var(--color-ink-secondary); }
 .notice--warn { background: var(--color-warning-subtle); border-color: transparent; color: var(--color-ink-secondary); }
 
+[hidden] { display: none !important; }
+
 /* ---------- Auth screens ---------- */
 
 .auth {

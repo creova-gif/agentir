@@ -36,12 +36,12 @@
   <div class="shell">
     <aside class="sidebar">
       <p class="sidebar__label">Artifacts</p>
-      <a class="sidebar__link sidebar__link--active" href="artifacts.html">All artifacts</a>
-      <a class="sidebar__link" href="artifacts.html">Needs review <span class="badge badge--draft" style="height:18px;padding:0 6px;margin-left:auto">3</span></a>
-      <a class="sidebar__link" href="artifacts.html">Certified</a>
+      <a class="sidebar__link sidebar__link--active" href="artifacts.html">All artifacts <span class="faint mono" id="art-count" style="margin-left:auto;font-size:11px"></span></a>
       <p class="sidebar__label" style="margin-top:16px">Quick actions</p>
-      <a class="sidebar__link" href="#">+ Compile schema</a>
-      <a class="sidebar__link" href="#">Import .air bundle</a>
+      <a class="sidebar__link" href="playground.html">+ Compile schema</a>
+      <label class="sidebar__link" for="import-file" style="cursor:pointer">Import .air bundle</label>
+      <input id="import-file" type="file" accept=".air" style="display:none" aria-label="Import .air bundle">
+      <p class="faint small" id="import-status" style="padding:0 12px"></p>
     </aside>
 
     <main class="main section-gap">
@@ -50,7 +50,7 @@
           <h1 class="page-head__title">Artifacts</h1>
           <p class="page-head__sub">Compiled .air bundles — DRAFT → TESTED → VERIFIED → CERTIFIED, or STALE / FAILED.</p>
         </div>
-        <button class="btn btn--primary btn--sm" type="button">+ Compile schema</button>
+        <a class="btn btn--primary btn--sm" href="playground.html">+ Compile schema</a>
       </div>
 
       <div class="card">
@@ -58,64 +58,108 @@
           <thead>
             <tr>
               <th>Artifact</th>
-              <th>Source schema</th>
+              <th>Dialect</th>
               <th>State</th>
-              <th>States</th>
+              <th>Mask states</th>
               <th class="num">Size</th>
               <th>Updated</th>
             </tr>
           </thead>
-          <tbody>
-            <tr>
-              <td><a class="artifact-name" href="artifact.html">agent-tool-call.air</a><br><span class="artifact-sub">sha256:9f2c…e41a</span></td>
-              <td class="mono" style="font-size:12px">agent-tool-call.json</td>
-              <td><span class="badge badge--certified"><span class="glyph">✓</span>certified</span></td>
-              <td class="mono faint" style="font-size:11px">1,842</td>
-              <td class="num mono faint" style="font-size:11px">2.1 MB</td>
-              <td class="faint small">Dec 2, 2025</td>
-            </tr>
-            <tr>
-              <td><a class="artifact-name" href="artifact.html">refund-request.air</a><br><span class="artifact-sub">sha256:41ab…07d2</span></td>
-              <td class="mono" style="font-size:12px">refund-request.json</td>
-              <td><span class="badge badge--verified"><span class="glyph">✓</span>verified</span></td>
-              <td class="mono faint" style="font-size:11px">96</td>
-              <td class="num mono faint" style="font-size:11px">410 KB</td>
-              <td class="faint small">Nov 28, 2025</td>
-            </tr>
-            <tr>
-              <td><a class="artifact-name" href="artifact.html">ticket-order.air</a><br><span class="artifact-sub">sha256:c730…9b1e</span></td>
-              <td class="mono" style="font-size:12px">ticket-order.json</td>
-              <td><span class="badge badge--tested"><span class="glyph">◐</span>tested</span></td>
-              <td class="mono faint" style="font-size:11px">312</td>
-              <td class="num mono faint" style="font-size:11px">880 KB</td>
-              <td class="faint small">Nov 30, 2025</td>
-            </tr>
-            <tr>
-              <td><a class="artifact-name" href="artifact.html">support-triage.air</a><br><span class="artifact-sub">sha256:77d0…2c55</span></td>
-              <td class="mono" style="font-size:12px">support-triage.json</td>
-              <td><span class="badge badge--draft"><span class="glyph">○</span>draft</span></td>
-              <td class="mono faint" style="font-size:11px">58</td>
-              <td class="num mono faint" style="font-size:11px">190 KB</td>
-              <td class="faint small">Dec 5, 2025</td>
-            </tr>
-            <tr>
-              <td><a class="artifact-name" href="artifact.html">invoice-extract.air</a><br><span class="artifact-sub">sha256:0be4…d9f0</span></td>
-              <td class="mono" style="font-size:12px">invoice-extract.json</td>
-              <td><span class="badge badge--failed"><span class="glyph">✗</span>failed</span></td>
-              <td class="mono faint" style="font-size:11px">—</td>
-              <td class="num mono faint" style="font-size:11px">—</td>
-              <td class="faint small">Dec 6, 2025</td>
-            </tr>
+          <tbody id="art-body">
+            <tr><td colspan="6" class="faint">loading…</td></tr>
           </tbody>
         </table>
       </div>
 
       <div class="notice notice--info">
-        Lifecycle: DRAFT → TESTED → VERIFIED → CERTIFIED. STALE when the source
-        schema or tokenizer changes; FAILED when compilation rejects the
-        fragment. CLI: <span class="mono">agentir compile schema.json → .air</span>
+        <span>Lifecycle here is derived from recorded runs in this console:
+        <span class="mono">draft</span> = compiled, no decode run yet ·
+        <span class="mono">tested</span> = a recorded decode finished ·
+        <span class="mono">failed</span> = latest recorded run errored.
+        <span class="mono">verified</span>/<span class="mono">certified</span> require the
+        benchmark + certification flow (not yet wired — see
+        <span class="mono">benchmarks/RESULTS.md</span>).
+        CLI: <span class="mono">agentir compile schema.json → .air</span></span>
       </div>
     </main>
   </div>
+
+  <script>
+  const $ = (id) => document.getElementById(id);
+
+  async function api(path, body) {
+    const r = await fetch(path, {
+      method: body ? "POST" : "GET",
+      headers: body ? {"Content-Type": "application/json"} : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.message || data.error || r.statusText);
+    return data;
+  }
+
+  function fmtBytes(n) {
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+    return (n / (1024 * 1024)).toFixed(1) + " MB";
+  }
+  function fmtDate(ts) {
+    return new Date(ts * 1000).toLocaleDateString(undefined,
+      {month: "short", day: "numeric", year: "numeric"});
+  }
+
+  function lifecycleFor(name, runs) {
+    const mine = runs.filter(r => r.artifact === name);
+    if (!mine.length) return {cls: "draft", glyph: "○", label: "draft"};
+    if (mine[0].error) return {cls: "failed", glyph: "✗", label: "failed"};
+    if (mine.some(r => r.finished)) return {cls: "tested", glyph: "◐", label: "tested"};
+    return {cls: "draft", glyph: "○", label: "draft"};
+  }
+
+  async function load() {
+    const [arts, runsData] = await Promise.all([
+      api("/api/artifacts"), api("/api/runs").catch(() => ({runs: []})),
+    ]);
+    const body = $("art-body");
+    body.innerHTML = "";
+    $("art-count").textContent = arts.artifacts.length || "";
+    if (!arts.artifacts.length) {
+      body.innerHTML = '<tr><td colspan="6" class="faint">no .air files — compile a schema in the <a href="playground.html">playground</a></td></tr>';
+      return;
+    }
+    for (const a of arts.artifacts) {
+      const life = a.ok ? lifecycleFor(a.name, runsData.runs)
+                        : {cls: "failed", glyph: "✗", label: "failed"};
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td><a class="artifact-name" href="artifact.html?name=${encodeURIComponent(a.name)}">${a.name}</a><br>
+          <span class="artifact-sub">${a.sha256 ? "sha256:" + a.sha256.slice(0,4) + "…" + a.sha256.slice(-4) : (a.error || "")}</span></td>
+        <td class="mono" style="font-size:12px">${a.dialect || "?"}${a.tokenizer_bound ? ' <span class="faint">· bound</span>' : ' <span class="faint">· portable</span>'}</td>
+        <td><span class="badge badge--${life.cls}"><span class="glyph">${life.glyph}</span>${life.label}</span></td>
+        <td class="mono faint" style="font-size:11px">${a.table_states ? a.table_states.toLocaleString() : "—"}</td>
+        <td class="num mono faint" style="font-size:11px">${fmtBytes(a.size_bytes)}</td>
+        <td class="faint small">${fmtDate(a.modified)}</td>`;
+      body.appendChild(tr);
+    }
+  }
+
+  $("import-file").onchange = async (ev) => {
+    const f = ev.target.files[0];
+    if (!f) return;
+    try {
+      const content = await f.text();
+      await api("/api/import", {name: f.name, content});
+      $("import-status").textContent = `imported ${f.name}`;
+      load();
+    } catch (e) {
+      $("import-status").textContent = "import failed: " + e.message;
+    }
+    ev.target.value = "";
+  };
+
+  load().catch(e => {
+    $("art-body").innerHTML = `<tr><td colspan="6" class="faint">error: ${e.message}</td></tr>`;
+  });
+  </script>
 </body>
 </html>
