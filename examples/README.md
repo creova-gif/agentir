@@ -10,6 +10,7 @@ Runnable examples for AgentIR. See the
 | `order.schema.json` | Minimal object schema: required fields, types, `additionalProperties: false` |
 | `tool_call.schema.json` | Nested schema: enum-constrained `name`, object `arguments` with bounds — the agent-tool-call shape |
 | `quickstart.py` | Python walkthrough: `compile` → `bitmask`/`allowed_ids` → `feed_ids` → `finish`, plus `.air` round-trip |
+| `mlx_constrained.py` | Constrained generation on a real runtime: `AgentIRMlxProcessor` through mlx-lm `stream_generate` (Apple Silicon; `pip install mlx-lm`) |
 
 ## CLI
 

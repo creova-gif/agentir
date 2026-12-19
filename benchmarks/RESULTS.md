@@ -549,3 +549,20 @@ vs the unbounded run. Runtime contract unchanged — escapes still
 mask correctly via live compute; the table is an optimization for
 common states. Pinned by `escape_adjacent_states_skip_enumeration`
 (`table.rs`) — asserts no escape-pending canonical key is stored.
+
+### Time-to-hello-world (cold install) — measured 2026-12-19
+
+Measured on Apple M5 (arm64), macOS, cargo registry warm (crates.io
+downloads cached) — clone omitted (~seconds for this repo size).
+
+| Step | Command | Wall time |
+|------|---------|-----------|
+| Full cold build | `cargo clean && cargo build --release -p agentir-cli` | **38.8s** (all deps + workspace) |
+| Incremental rebuild | `cargo clean -p agentir-cli -p agentir-core && cargo build --release -p agentir-cli` | 7.5s |
+| Hello-world check | `agentir doctor` | <0.1s — `doctor: all checks passed` |
+
+Source-build TTHW ≈ **~45s** on this hardware — well under the DX
+review's ~6–10min estimate (that assumed slower hardware + cold
+registry). The wheel/binary publish path remains the multi-second
+target; `cargo install --path crates/agentir-cli --locked` is the
+documented install route today.

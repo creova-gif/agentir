@@ -13,9 +13,9 @@ no parse-and-repair loops, no wasted tokens.
 A product of **Sorvex Labs**.
 
 > **Status: alpha.** The core compiler, `.air` artifact format, Python
-> bindings, and HF `LogitsProcessor` integration work today and are tested
-> against real tokenizers (Qwen2.5, Mistral). `doctor`, `bench`, and the
-> playground UI are planned. APIs will change until 1.0.
+> bindings, HF `LogitsProcessor` integration, `doctor`, `bench`, and the
+> dev-console playground work today and are tested against real
+> tokenizers (Qwen2.5, Mistral). APIs will change until 1.0.
 
 ## Install
 
@@ -41,7 +41,9 @@ pip install target/wheels/agentir-*.whl
 > as above.
 
 Runnable examples live in [`examples/`](examples/) — sample schemas and
-a Python walkthrough (`python examples/quickstart.py schema.json tokenizer.json`).
+a Python walkthrough (`python examples/quickstart.py examples/order.schema.json tokenizer.json`).
+A `tokenizer.json` comes from the model repo on HuggingFace (e.g.
+`Qwen/Qwen2.5-7B-Instruct` → `tokenizer.json`).
 
 ## Quickstart
 
@@ -51,18 +53,19 @@ a Python walkthrough (`python examples/quickstart.py schema.json tokenizer.json`
 git clone https://github.com/creova-gif/agentir && cd agentir
 cargo build --release
 
-# Compile a schema into a .air artifact (optionally with a mask table)
-./target/release/agentir compile schema.json \
-    --tokenizer qwen25-tokenizer.json \
+# Compile a schema into a .air artifact (optionally with a mask table).
+# tokenizer.json comes from the model's HuggingFace repo (e.g. Qwen/Qwen2.5-7B-Instruct).
+./target/release/agentir compile examples/tool_call.schema.json \
+    --tokenizer tokenizer.json \
     --mask-table-budget 2000 \
     -o out.air
 
 # Inspect / explain an artifact; validate a schema against the dialect
 ./target/release/agentir inspect out.air
-./target/release/agentir explain out.air --tokenizer tok.json --token 42
-./target/release/agentir explain out.air --tokenizer tok.json \
+./target/release/agentir explain out.air --tokenizer tokenizer.json --token 42
+./target/release/agentir explain out.air --tokenizer tokenizer.json \
     --prefix '{"name":' --token 7            # per-position allow/block + reason
-./target/release/agentir validate schema.json \
+./target/release/agentir validate examples/tool_call.schema.json \
     --external eslintrc.json=./eslintrc.json   # resolver for external $ref
 ```
 
@@ -72,12 +75,12 @@ cargo build --release
 artifacts with a conformance-evidence trail:
 
 ```bash
-./target/release/agentir awir validate invoice-audit.awir
-./target/release/agentir awir run invoice-audit.awir \
-    --tokenizer qwen25-tokenizer.json \
+./target/release/agentir awir validate examples/support-triage.awir
+./target/release/agentir awir run examples/support-triage.awir \
+    --tokenizer tokenizer.json \
     --endpoint http://localhost:8000/v1   # OpenAI-compatible serving
     # (local vLLM/SGLang: --api-key-env '' --response-format json_schema)
-./target/release/agentir awir export-evidence invoice-audit.awir --out trail.jsonl
+./target/release/agentir awir export-evidence examples/support-triage.awir --out trail.jsonl
 ./target/release/agentir awir import openai-tools.json --out flow.awir
 ./target/release/agentir awir export flow.awir --to openai-tools --out tools.json
 ```
