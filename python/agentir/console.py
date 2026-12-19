@@ -29,6 +29,7 @@ import agentir
 
 UI_DIR = Path(__file__).resolve().parent.parent.parent / "ui"
 EXAMPLES_DIR = Path(__file__).resolve().parent.parent.parent / "examples"
+SITE_DIR = Path(__file__).resolve().parent.parent.parent / "site"
 
 
 def _json(handler: BaseHTTPRequestHandler, code: int, obj) -> None:
@@ -90,9 +91,15 @@ def _decode(req: dict) -> dict:
 
     def rank_key(tid: int):
         text = (tok.id_to_token(tid) if tok else "") or ""
+        # byte-level BPE hides whitespace as glyphs (ĉ=tab, Ċ=\n); check the
+        # decoded form so whitespace never wins over content tokens.
+        decoded = (tok.decode([tid], skip_special_tokens=False)
+                   if tok else text)
         text = text.replace("▁", " ")
         closers = {"}": 0, "]": 1, '"': 2}
-        if text in closers:
+        if not decoded.strip():
+            r = 5  # whitespace last — legal forever, never advances the FSM
+        elif text in closers:
             r = closers[text]
         elif text.startswith(("{", "[")):
             r = 4
@@ -194,11 +201,16 @@ class Handler(BaseHTTPRequestHandler):
             _json(self, 404, {"error": "NotFound", "message": path})
             return
         # static: / -> ui/index.html, /playground.html etc.;
-        # /examples/* serves the repo's example schemas read-only.
+        # /examples/* serves the repo's example schemas read-only;
+        # /site/* serves shared design tokens/logo the ui pages link to.
         rel = "index.html" if path in ("/", "") else path.lstrip("/")
-        base = EXAMPLES_DIR if rel.startswith("examples/") else UI_DIR
-        target = (base / rel.removeprefix("examples/")
-                  if base is EXAMPLES_DIR else base / rel).resolve()
+        if rel.startswith("examples/"):
+            base, sub = EXAMPLES_DIR, rel.removeprefix("examples/")
+        elif rel.startswith("site/"):
+            base, sub = SITE_DIR, rel.removeprefix("site/")
+        else:
+            base, sub = UI_DIR, rel
+        target = (base / sub).resolve()
         root = base.resolve()
         if not str(target).startswith(str(root)) or not target.is_file():
             _json(self, 404, {"error": "NotFound", "message": path})
