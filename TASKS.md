@@ -26,7 +26,7 @@ Aligned to `docs/product/MASTER_PLAN.md` §8 phase gates. Status as of
       live-compute fallback
 - [x] Benchmarks: `benchmarks/decode_time.py`, `mask_compare.py`,
       workflow corpus (`benchmarks/workflows/`); results committed to
-      `benchmarks/RESULTS.md` + `results/`
+      `benchmarks/RESULTS.md` + `benchmarks/results/`
 
 ## Phase 2 — AW-IR v0 [DONE]
 
@@ -44,9 +44,9 @@ Aligned to `docs/product/MASTER_PLAN.md` §8 phase gates. Status as of
 - [x] Dialect coverage audit (`benchmarks/dialect_audit.py`,
       `DIALECT_AUDIT.md`)
 - [x] Public leaderboard page with reproducible submissions —
-      site/benchmarks.html rows cite committed `results/*.json` runs
+      site/benchmarks.html rows cite committed `benchmarks/results/*.json` runs
 - [x] Bench matrix: batch-size dimension — `batch_scale.py` B=1–32
-      both session paths (`results/batch_scale_qwen151k_*_r1.json`;
+      both session paths (`benchmarks/results/batch_scale_qwen151k_*_r1.json`;
       vocab-size covered: 32k Mistral + 151k Qwen; FSM-state counts
       recorded per artifact)
 
@@ -57,7 +57,7 @@ Aligned to `docs/product/MASTER_PLAN.md` §8 phase gates. Status as of
       decode path `mlx_lm.server` exposes): `benchmarks/mlx_serve.py`
       + `python/agentir/mlx_logits.py`, conformant output, `finish` ok,
       **0 live computes / 26 table hits** on the table path
-      (`results/mlx_serve_person_table_r1.json`, 2026-12-17). Client
+      (`benchmarks/results/mlx_serve_person_table_r1.json`, 2026-12-17). Client
       contract also e2e-verified twice elsewhere: mock endpoint
       (`crates/agentir-cli/tests/awir_serving.rs`) and a live provider
       (qwen3.5 via Ollama /v1 strict json_schema, 26 tokens
