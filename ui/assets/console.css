@@ -7,6 +7,9 @@
   --font-display: "Space Grotesk", system-ui, sans-serif;
   --font-sans: "Inter", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  /* component tokens */
+  --badge-on-solid: #FFFFFF; /* text on filled status badges */
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -314,7 +317,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .badge--draft    { color: var(--color-ink-muted); }
 .badge--tested   { color: var(--color-info); border-color: var(--color-info); }
 .badge--verified { color: var(--color-success); border-color: var(--color-success); }
-.badge--certified{ color: #fff; background: var(--color-success); border-color: var(--color-success); }
+.badge--certified{ color: var(--badge-on-solid); background: var(--color-success); border-color: var(--color-success); }
 .badge--stale    { color: var(--color-warning); border-color: var(--color-warning); }
 .badge--failed   { color: var(--color-error); border-color: var(--color-error); }
 
