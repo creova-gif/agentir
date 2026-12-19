@@ -280,15 +280,24 @@ pub fn table_from_json(v: &Value) -> Result<MaskTable, ArtifactError> {
     // formula that produced them. A missing field means the artifact
     // predates keying versions — untrusted, so rejected rather than
     // silently missing every changed-key lookup.
-    let key_version = obj
-        .get("canon_key_version")
-        .and_then(Value::as_u64)
-        .unwrap_or(1) as u32;
-    if key_version != CANON_KEY_VERSION {
-        return Err(bad(&format!(
-            "mask table keyed by canonical-key format {key_version}, \
-             this build expects {CANON_KEY_VERSION} — recompile the artifact"
-        )));
+    let key_version = obj.get("canon_key_version").and_then(Value::as_u64);
+    match key_version {
+        None => {
+            return Err(bad(
+                "mask table predates `canon_key_version` — written before \
+                 keying versions; recompile with `agentir compile \
+                 --tokenizer <tokenizer.json> --mask-table-budget <N>`",
+            ))
+        }
+        Some(v) if v != CANON_KEY_VERSION as u64 => {
+            return Err(bad(&format!(
+                "mask table keyed by canonical-key format {v}, \
+                 this build expects {CANON_KEY_VERSION} — recompile with \
+                 `agentir compile --tokenizer <tokenizer.json> \
+                 --mask-table-budget <N>`"
+            )))
+        }
+        _ => {}
     }
     let v3 = encoding == Some(TABLE_ENCODING);
     let v2 = encoding == Some(TABLE_ENCODING_V2);
@@ -422,6 +431,22 @@ mod tests {
         lower(&parse_schema(src).unwrap(), &[])
     }
 
+    /// Vocab with the pieces needed to reach escape-adjacent states:
+    /// a literal `\` plus `u`+hex fragments.
+    struct EscVocab;
+    impl Vocab for EscVocab {
+        fn len(&self) -> usize {
+            14
+        }
+        fn text(&self, id: usize) -> Option<&str> {
+            [
+                "{", "}", ":", ",", "\"", "\"a", "\\", "u", "0", "1", "6", "e", "\"", "1",
+            ]
+            .get(id)
+            .copied()
+        }
+    }
+
     #[test]
     fn tiny_schema_table_covers_states() {
         let n = schema_node(
@@ -473,19 +498,6 @@ mod tests {
         // `\`/`\uXXXX`-pending and unpaired-surrogate states are
         // digit-keyed and explode the enumerable family; the table
         // must leave them to live compute instead of storing them.
-        struct EscVocab;
-        impl Vocab for EscVocab {
-            fn len(&self) -> usize {
-                14
-            }
-            fn text(&self, id: usize) -> Option<&str> {
-                [
-                    "{", "}", ":", ",", "\"", "\"a", "\\", "u", "0", "1", "6", "e", "\"", "1",
-                ]
-                .get(id)
-                .copied()
-            }
-        }
         let n = schema_node(
             r#"{"type":"object","properties":{"a":{"type":"string"}},"required":["a"]}"#,
         );
@@ -509,6 +521,134 @@ mod tests {
             !t.entries.iter().any(|e| e.key == k),
             "escape-pending canonical key must not be stored in the table"
         );
+    }
+
+    #[test]
+    fn skipped_exact_states_served_by_live_compute() {
+        // skipped_exact pins a count; this pins the *equivalence* the
+        // skip relies on: a table-loaded provider reaching an
+        // escape-adjacent state must serve exactly the mask enumeration
+        // would have stored — and every token that mask allows must
+        // `advance`, the same viability invariant stored entries carry.
+        use crate::mask::MaskProvider;
+        let n = schema_node(
+            r#"{"type":"object","properties":{"a":{"type":"string"}},"required":["a"]}"#,
+        );
+        let t = compile_table(&n, &[], &EscVocab, 5000).unwrap();
+        assert!(t.skipped_exact > 0);
+
+        // Drive the provider to `{"a":"\u0` — inside the string, one
+        // hex digit into a \uXXXX escape (escape-adjacent).
+        let mut p =
+            MaskProvider::with_table(&n, std::sync::Arc::new(vec![]), EscVocab, table_index(&t));
+        // ids: "{"=0, "\"a"=5, "\""=4, ":"=2, "\""=4, "\\"=6, "u"=7, "0"=8
+        p.feed_ids(&[0, 5, 4, 2, 4, 6, 7, 8]).unwrap();
+        let served = p.mask().as_bytes().to_vec();
+        assert!(
+            p.live_computes() > 0,
+            "escape-pending key is absent from the table — mask must come from live compute"
+        );
+
+        // Same state via the enumeration path — the mask it *would*
+        // have stored.
+        let mut m = Machine::with_defs(&n, std::sync::Arc::new(vec![]));
+        let mut lx = Lexer::new();
+        for piece in ["{", "\"a", "\":", "\"", "\\", "u", "0"] {
+            for l in lx.feed(piece.as_bytes()).unwrap() {
+                m.feed(&l).unwrap();
+            }
+        }
+        let live = compute_mask(&EscVocab, &m, &lx);
+        assert_eq!(
+            served,
+            live.as_bytes(),
+            "runtime-served mask differs from enumeration's compute_mask for a skipped state"
+        );
+
+        // Viability invariant: everything the live mask allows advances
+        // (matches what compile_table assumes of stored entries).
+        for id in live.iter_allowed() {
+            let text = EscVocab.text(id).unwrap();
+            assert!(
+                advance(&m, &lx, text).is_some(),
+                "live mask allows id {id} ({text:?}) but advance() rejects it"
+            );
+        }
+    }
+
+    /// Deterministic xorshift64 — no `rand` dep; the fuzz corpus must
+    /// reproduce exactly across runs and platforms.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+    }
+
+    #[test]
+    fn escape_sweep_fuzz_table_vs_live() {
+        // Differential: random token walks through an escape-bearing
+        // vocab; at EVERY visited state — enumerated or skipped — the
+        // table-loaded provider's served mask must equal live
+        // `compute_mask` on an identically-driven (machine, lexer).
+        use crate::mask::MaskProvider;
+        let n = schema_node(
+            r#"{"type":"object","properties":{"a":{"type":"string"}},"required":["a"]}"#,
+        );
+        let t = compile_table(&n, &[], &EscVocab, 5000).unwrap();
+        assert!(t.skipped_exact > 0);
+        let index = table_index(&t);
+
+        let mut rng = Rng(0x5EED_5EED_5EED_5EED);
+        let mut states = 0usize;
+        let mut esc_states = 0usize;
+        for _walk in 0..150 {
+            let mut p =
+                MaskProvider::with_table(&n, std::sync::Arc::new(vec![]), EscVocab, index.clone());
+            let mut m = Machine::with_defs(&n, std::sync::Arc::new(vec![]));
+            let mut lx = Lexer::new();
+            for _step in 0..20 {
+                if p.is_complete() {
+                    break;
+                }
+                // Served mask (table hit or live compute) vs the
+                // enumeration path's own compute on the same state.
+                let served = p.mask().as_bytes().to_vec();
+                let live = compute_mask(&EscVocab, &m, &lx);
+                assert_eq!(
+                    served,
+                    live.as_bytes(),
+                    "walk state diverged: table-served mask != live compute"
+                );
+                states += 1;
+                if escape_adjacent(&lx) {
+                    esc_states += 1;
+                }
+                let allowed: Vec<usize> = live.iter_allowed().collect();
+                if allowed.is_empty() {
+                    break;
+                }
+                let id = allowed[rng.below(allowed.len())];
+                let text = EscVocab.text(id).unwrap();
+                p.feed_ids(&[id as u32]).unwrap();
+                let Some((m2, l2)) = advance(&m, &lx, text) else {
+                    panic!("mask allowed id {id} ({text:?}) but advance() rejects it");
+                };
+                m = m2;
+                lx = l2;
+            }
+        }
+        assert!(
+            esc_states > 0,
+            "fuzz never reached an escape-adjacent state — corpus is blind"
+        );
+        eprintln!("escape-sweep fuzz: {states} states, {esc_states} escape-adjacent");
     }
 
     #[test]

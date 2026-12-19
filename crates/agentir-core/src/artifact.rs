@@ -687,7 +687,14 @@ impl Artifact {
             offset: 0,
             reason: format!("read {}: {e}", path.as_ref().display()),
         })?;
-        Self::from_bytes(&bytes)
+        // Structural errors carry no file context — name the artifact
+        // so `agentir inspect/explain/serve` failures are actionable.
+        Self::from_bytes(&bytes).map_err(|e| match e {
+            ArtifactError::InvalidStructure(msg) => {
+                ArtifactError::InvalidStructure(format!("{}: {msg}", path.as_ref().display()))
+            }
+            other => other,
+        })
     }
 
     fn from_repr(repr: ArtifactRepr) -> Result<Self, ArtifactError> {

@@ -81,7 +81,11 @@ pub enum ArtifactError {
 #[derive(Debug, Error)]
 pub enum DecodeError {
     /// Schema path admits no valid continuation — all tokens masked.
-    #[error("dead-end: schema rejects all continuations at {path}")]
+    /// Points at `agentir explain` — per-position allow/block reasons.
+    #[error(
+        "dead-end: schema rejects all continuations at {path} \
+         — inspect with `agentir explain <artifact.air> --prefix <partial-doc>`"
+    )]
     DeadEnd { path: String },
     /// Token budget exhausted or premature EOS before a complete value.
     /// Rejected before tool execution — partial output is never emitted.
