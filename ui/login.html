@@ -29,33 +29,39 @@
         <p class="auth__sub">Grammar-constrained inference, compiled.</p>
       </div>
 
+      <div class="notice notice--warn" style="text-align:left">
+        <span><strong>Design preview.</strong> The local console has no accounts — this
+        screen shows the intended auth flow with controls disabled.
+        <a href="playground.html">Enter the playground</a>.</span>
+      </div>
+
       <form class="section-gap" style="gap:14px" onsubmit="return false">
         <div class="field">
           <label class="field__label" for="email">Work email</label>
-          <input class="input" id="email" type="email" placeholder="you@company.com" autocomplete="email">
+          <input disabled class="input" id="email" type="email" placeholder="you@company.com" autocomplete="email">
         </div>
         <div class="field">
           <div class="row-between">
             <label class="field__label" for="password">Password</label>
-            <a href="#" class="faint small" style="font-size:11px">Forgot password?</a>
+            <span class="faint small" style="font-size:11px">Forgot password?</span>
           </div>
-          <input class="input" id="password" type="password" placeholder="••••••••••" autocomplete="current-password">
+          <input disabled class="input" id="password" type="password" placeholder="••••••••••" autocomplete="current-password">
         </div>
-        <button class="btn btn--primary" type="submit" style="width:100%">Sign in</button>
+        <button disabled class="btn btn--primary" type="submit" style="width:100%">Sign in</button>
       </form>
 
       <div class="divider">or continue with</div>
 
       <div class="oauth-row">
-        <button class="btn btn--ghost" type="button">
+        <button disabled class="btn btn--ghost" type="button">
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor"/><path d="M5.5 8.5c1 1.5 4 1.5 5-0.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
           Google
         </button>
-        <button class="btn btn--ghost" type="button">
+        <button disabled class="btn btn--ghost" type="button">
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l1.8 3.7 4 .5-3 2.8.8 4L8 10.4l-3.6 2 .8-4-3-2.8 4-.5z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>
           GitHub
         </button>
-        <button class="btn btn--ghost" type="button">
+        <button disabled class="btn btn--ghost" type="button">
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="3" width="13" height="10" rx="1.5" fill="none" stroke="currentColor"/><path d="M1.5 6h13" stroke="currentColor"/></svg>
           SSO
         </button>

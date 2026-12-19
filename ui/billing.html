@@ -25,7 +25,7 @@
       <span class="ws">acme-agents</span>
     </div>
     <div class="topbar__right">
-      <span class="endpoint-chip"><span class="endpoint-chip__dot"></span>gpu-01 · connected</span>
+      <span class="endpoint-chip"><span class="endpoint-chip__dot" style="background:var(--color-warning)"></span>preview</span>
       <span class="avatar">JD</span>
     </div>
   </header>
@@ -33,20 +33,23 @@
   <div class="shell">
     <aside class="sidebar">
       <p class="sidebar__label">Console</p>
-      <a class="sidebar__link" href="playground.html">Overview</a>
       <a class="sidebar__link" href="playground.html">Playground</a>
       <a class="sidebar__link" href="debugger.html">Mask Debugger</a>
-      <a class="sidebar__link" href="#">Runs</a>
+      <a class="sidebar__link" href="benchmarks.html">Runs</a>
       <a class="sidebar__link" href="artifacts.html">Artifacts</a>
       <a class="sidebar__link" href="benchmarks.html">Benchmarks</a>
       <p class="sidebar__label" style="margin-top:12px">Workspace</p>
       <a class="sidebar__link" href="settings.html">Settings</a>
-      <a class="sidebar__link" href="#">Members</a>
-      <a class="sidebar__link" href="#">API Keys</a>
       <a class="sidebar__link sidebar__link--active" href="billing.html">Billing</a>
     </aside>
 
     <main class="main section-gap">
+      <div class="notice notice--warn">
+        <span><strong>Design preview.</strong> Plans, metering and invoicing are not
+        implemented — the amounts, quotas and controls below are illustrative
+        and disabled. Real usage signal: the run log on
+        <a href="benchmarks.html">Benchmarks</a>.</span>
+      </div>
       <div class="page-head">
         <h1 class="page-head__title">Usage &amp; billing</h1>
         <p class="page-head__sub">Current period: Nov 1 – Nov 30, 2025 · renews automatically</p>
@@ -63,8 +66,8 @@
             <p class="muted small" style="margin-top:4px">2M constrained decodes · 5 endpoints · SSO</p>
           </div>
           <div class="btn-row">
-            <button class="btn btn--primary btn--sm" type="button">Manage plan</button>
-            <button class="btn btn--ghost btn--sm" type="button">Invoices</button>
+            <button disabled class="btn btn--primary btn--sm" type="button">Manage plan</button>
+            <button disabled class="btn btn--ghost btn--sm" type="button">Invoices</button>
           </div>
         </section>
 
@@ -91,7 +94,7 @@
       <section class="card">
         <div class="row-between" style="padding:16px 20px;border-bottom:1px solid var(--color-border)">
           <h2 class="panel__title">Invoices</h2>
-          <button class="btn btn--ghost btn--sm" type="button">Download all (CSV)</button>
+          <button disabled class="btn btn--ghost btn--sm" type="button">Download all (CSV)</button>
         </div>
         <table class="table">
           <thead>
@@ -103,21 +106,21 @@
               <td>Pro plan — monthly</td>
               <td class="num mono">$49.00</td>
               <td><span class="badge badge--verified"><span class="glyph">✓</span>paid</span></td>
-              <td class="num"><button class="btn btn--ghost btn--sm" type="button">PDF</button></td>
+              <td class="num"><button disabled class="btn btn--ghost btn--sm" type="button">PDF</button></td>
             </tr>
             <tr>
               <td class="mono faint" style="font-size:12px">Sep 1, 2025</td>
               <td>Pro plan — monthly</td>
               <td class="num mono">$49.00</td>
               <td><span class="badge badge--verified"><span class="glyph">✓</span>paid</span></td>
-              <td class="num"><button class="btn btn--ghost btn--sm" type="button">PDF</button></td>
+              <td class="num"><button disabled class="btn btn--ghost btn--sm" type="button">PDF</button></td>
             </tr>
             <tr>
               <td class="mono faint" style="font-size:12px">Aug 1, 2025</td>
               <td>Starter → Pro upgrade</td>
               <td class="num mono">$19.00</td>
               <td><span class="badge badge--verified"><span class="glyph">✓</span>paid</span></td>
-              <td class="num"><button class="btn btn--ghost btn--sm" type="button">PDF</button></td>
+              <td class="num"><button disabled class="btn btn--ghost btn--sm" type="button">PDF</button></td>
             </tr>
           </tbody>
         </table>

@@ -51,21 +51,25 @@ $ agentir doctor</code>
 
     <main class="onboard__main">
       <div class="onboard__card">
+        <div class="notice notice--warn" style="text-align:left">
+          <span><strong>Design preview.</strong> Endpoint management ships in a later
+          phase — controls are disabled and the check below is illustrative.</span>
+        </div>
         <div>
           <h1 class="onboard__title">Point AgentIR at your inference server</h1>
           <p class="onboard__sub">We support vLLM and SGLang with guided decoding. Self-hosted or hosted — the mask runs where your weights live.</p>
         </div>
 
         <div class="provider-row" role="radiogroup" aria-label="Inference provider">
-          <button class="provider-card provider-card--active" type="button" role="radio" aria-checked="true">
+          <button disabled class="provider-card provider-card--active" type="button" role="radio" aria-checked="true">
             <span class="provider-card__name">vLLM</span>
             <span class="provider-card__desc">guided decoding</span>
           </button>
-          <button class="provider-card" type="button" role="radio" aria-checked="false">
+          <button disabled class="provider-card" type="button" role="radio" aria-checked="false">
             <span class="provider-card__name">SGLang</span>
             <span class="provider-card__desc">radix + grammar</span>
           </button>
-          <button class="provider-card" type="button" role="radio" aria-checked="false">
+          <button disabled class="provider-card" type="button" role="radio" aria-checked="false">
             <span class="provider-card__name">Custom</span>
             <span class="provider-card__desc">OpenAI-compat</span>
           </button>
@@ -73,13 +77,13 @@ $ agentir doctor</code>
 
         <div class="field">
           <label class="field__label" for="endpoint">Endpoint URL</label>
-          <input class="input mono" id="endpoint" type="url" value="http://gpu-01.internal:8000/v1">
+          <input disabled class="input mono" id="endpoint" type="url" value="http://gpu-01.internal:8000/v1">
         </div>
 
         <div class="section-gap" style="gap:10px">
-          <div class="verify">
-            <span class="verify__dot" aria-hidden="true"></span>
-            Connection verified — llama-3.1-70b · grammar backend ready
+          <div class="verify" style="opacity:.6">
+            <span class="verify__dot" aria-hidden="true" style="background:var(--color-ink-faint)"></span>
+            Endpoint check not run — preview only
           </div>
           <p class="mask-preview-label">token mask preview — blue = allowed · amber = active · gray = blocked</p>
           <div class="mask-row" id="onboard-mask" role="img"
@@ -87,10 +91,10 @@ $ agentir doctor</code>
         </div>
 
         <div class="onboard__actions">
-          <button class="btn btn--ghost" type="button">Back</button>
+          <button disabled class="btn btn--ghost" type="button">Back</button>
           <div class="btn-row">
-            <button class="btn btn--ghost" type="button">Skip for now</button>
-            <button class="btn btn--primary" type="button">Continue →</button>
+            <button disabled class="btn btn--ghost" type="button">Skip for now</button>
+            <button disabled class="btn btn--primary" type="button">Continue →</button>
           </div>
         </div>
       </div>

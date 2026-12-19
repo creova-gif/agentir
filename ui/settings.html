@@ -25,7 +25,7 @@
       <span class="ws">acme-agents</span>
     </div>
     <div class="topbar__right">
-      <span class="endpoint-chip"><span class="endpoint-chip__dot"></span>gpu-01 · connected</span>
+      <span class="endpoint-chip"><span class="endpoint-chip__dot" style="background:var(--color-warning)"></span>preview</span>
       <span class="avatar">JD</span>
     </div>
   </header>
@@ -33,20 +33,22 @@
   <div class="shell">
     <aside class="sidebar">
       <p class="sidebar__label">Console</p>
-      <a class="sidebar__link" href="playground.html">Overview</a>
       <a class="sidebar__link" href="playground.html">Playground</a>
       <a class="sidebar__link" href="debugger.html">Mask Debugger</a>
-      <a class="sidebar__link" href="#">Runs</a>
+      <a class="sidebar__link" href="benchmarks.html">Runs</a>
       <a class="sidebar__link" href="artifacts.html">Artifacts</a>
       <a class="sidebar__link" href="benchmarks.html">Benchmarks</a>
       <p class="sidebar__label" style="margin-top:12px">Workspace</p>
       <a class="sidebar__link sidebar__link--active" href="settings.html">Settings</a>
-      <a class="sidebar__link" href="#">Members</a>
-      <a class="sidebar__link" href="#">API Keys</a>
       <a class="sidebar__link" href="billing.html">Billing</a>
     </aside>
 
     <main class="main section-gap">
+      <div class="notice notice--warn">
+        <span><strong>Design preview.</strong> Multi-tenant workspace management is not
+        implemented — the names, endpoints, members and controls below are
+        illustrative and disabled. Local equivalent: <span class="mono">agentir doctor</span>.</span>
+      </div>
       <div class="page-head">
         <h1 class="page-head__title">Workspace settings</h1>
         <p class="page-head__sub">Manage your organization, inference endpoints, and compiler defaults. Everything here is also in <span class="mono">org.yaml</span>.</p>
@@ -58,16 +60,16 @@
             <h2 class="panel__title">General</h2>
             <p class="faint small" style="margin-top:2px">org.yaml</p>
           </div>
-          <button class="btn btn--ghost btn--sm" type="button">Edit org.yaml</button>
+          <button disabled class="btn btn--ghost btn--sm" type="button">Edit org.yaml</button>
         </div>
         <div class="grid-2">
           <div class="field">
             <label class="field__label" for="ws-name">Workspace name</label>
-            <input class="input" id="ws-name" value="acme-agents">
+            <input disabled class="input" id="ws-name" value="acme-agents">
           </div>
           <div class="field">
             <label class="field__label" for="ws-region">Region</label>
-            <select class="select" id="ws-region">
+            <select disabled class="select" id="ws-region">
               <option>us-east-1</option>
               <option>eu-west-1</option>
               <option>self-hosted</option>
@@ -79,7 +81,7 @@
       <section class="card card--pad-lg section-gap">
         <div class="row-between">
           <h2 class="panel__title">Inference endpoints</h2>
-          <button class="btn btn--ghost btn--sm" type="button">+ Add endpoint</button>
+          <button disabled class="btn btn--ghost btn--sm" type="button">+ Add endpoint</button>
         </div>
         <div class="grid-2">
           <div class="panel">
@@ -94,8 +96,8 @@
               <dt>last probe</dt><dd class="mono">12s ago · 8ms</dd>
             </dl>
             <div class="btn-row">
-              <button class="btn btn--ghost btn--sm" type="button">Test</button>
-              <button class="btn btn--danger btn--sm" type="button">Remove</button>
+              <button disabled class="btn btn--ghost btn--sm" type="button">Test</button>
+              <button disabled class="btn btn--danger btn--sm" type="button">Remove</button>
             </div>
           </div>
           <div class="panel">
@@ -110,8 +112,8 @@
               <dt>last probe</dt><dd class="mono">3m ago · 41ms</dd>
             </dl>
             <div class="btn-row">
-              <button class="btn btn--ghost btn--sm" type="button">Test</button>
-              <button class="btn btn--danger btn--sm" type="button">Remove</button>
+              <button disabled class="btn btn--ghost btn--sm" type="button">Test</button>
+              <button disabled class="btn btn--danger btn--sm" type="button">Remove</button>
             </div>
           </div>
         </div>
@@ -120,7 +122,7 @@
       <section class="card card--pad-lg section-gap">
         <div class="row-between">
           <h2 class="panel__title">Members</h2>
-          <button class="btn btn--ghost btn--sm" type="button">+ Invite</button>
+          <button disabled class="btn btn--ghost btn--sm" type="button">+ Invite</button>
         </div>
         <table class="table">
           <thead><tr><th>Member</th><th>Role</th><th>Endpoints</th><th>Last active</th></tr></thead>
@@ -136,7 +138,7 @@
         <h2 class="panel__title" style="color:var(--color-error)">Danger zone</h2>
         <div class="row-between">
           <p class="muted small">Delete workspace and all compiled artifacts. This revokes 3 API keys and 2 endpoints. Cannot be undone.</p>
-          <button class="btn btn--danger btn--sm" type="button">Delete workspace</button>
+          <button disabled class="btn btn--danger btn--sm" type="button">Delete workspace</button>
         </div>
       </section>
 
