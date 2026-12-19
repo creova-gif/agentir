@@ -20,6 +20,28 @@ import agentir
 
 mcp = FastMCP("agentir")
 
+_ERROR_CODES = {
+    agentir.SchemaError: "E_SCHEMA",
+    agentir.TokenizerError: "E_TOKENIZER",
+    agentir.ArtifactError: "E_ARTIFACT_STALE_KEY",
+}
+
+
+def _err_fields(e: Exception) -> dict:
+    """Stable machine-readable fields for domain rejections.
+
+    Operational failures (missing files, corrupt artifacts, unexpected
+    exceptions) are NOT caught below — they propagate and FastMCP
+    reports them as MCP `isError`. Only domain rejections return
+    {"ok": false}.
+    """
+    code = _ERROR_CODES.get(type(e), "E_INTERNAL")
+    out = {"code": code}
+    msg = str(e)
+    if msg.endswith(")") and " (at " in msg:
+        out["path"] = msg.rsplit(" (at ", 1)[1][:-1]
+    return out
+
 
 def _ir_summary(node: Any, depth: int = 0) -> list[str]:
     """Render the .air IR JSON into indented lines (mirrors `agentir inspect`)."""
@@ -81,7 +103,7 @@ def agentir_validate_schema(schema_json: str) -> dict:
         agentir.compile_artifact(schema_json, tmp_path)
         return {"valid": True, "dialect": "agentir-schema/0.1"}
     except agentir.SchemaError as e:
-        return {"valid": False, "error": str(e)}
+        return {"valid": False, "error": str(e), **_err_fields(e)}
     finally:
         Path(tmp_path).unlink(missing_ok=True)
 
@@ -103,22 +125,26 @@ def agentir_compile_schema(
         if tokenizer_json_path:
             session = agentir.compile(schema_json, tokenizer_json_path)
             return {"ok": True, "vocab_size": session.vocab_size()}
-        out = output_path or tempfile.mktemp(suffix=".air")
+        if output_path:
+            out = output_path
+        else:
+            with tempfile.NamedTemporaryFile(suffix=".air", delete=False) as tmp:
+                out = tmp.name
         agentir.compile_artifact(schema_json, out)
         return {"ok": True, "artifact_path": out}
-    except (agentir.SchemaError, agentir.TokenizerError, agentir.ArtifactError) as e:
-        return {"ok": False, "error": str(e)}
+    except (agentir.SchemaError, agentir.TokenizerError) as e:
+        return {"ok": False, "error": str(e), **_err_fields(e)}
 
 
 @mcp.tool()
 def agentir_inspect_artifact(air_path: str) -> dict:
     """Inspect a .air artifact: metadata, tokenizer binding, mask-table
-    coverage, and the grammar IR tree."""
-    try:
-        meta, ir_lines = _load_air(air_path)
-        return {"ok": True, "artifact": meta, "ir": "\n".join(ir_lines)}
-    except Exception as e:  # malformed artifact is a tool error, not a crash
-        return {"ok": False, "error": str(e)}
+    coverage, and the grammar IR tree.
+
+    Missing/corrupt artifacts raise — FastMCP surfaces them as MCP
+    `isError` (operational failure), not a domain {"ok": false}."""
+    meta, ir_lines = _load_air(air_path)
+    return {"ok": True, "artifact": meta, "ir": "\n".join(ir_lines)}
 
 
 @mcp.tool()
@@ -128,7 +154,7 @@ def agentir_mask_preview(schema_json: str, tokenizer_json_path: str) -> dict:
     try:
         session = agentir.compile(schema_json, tokenizer_json_path)
         mask = session.bitmask()
-        allowed = sum(bin(b).count("1") for b in mask)
+        allowed = sum(b.bit_count() for b in mask)
         return {
             "ok": True,
             "vocab_size": session.vocab_size(),
@@ -136,7 +162,7 @@ def agentir_mask_preview(schema_json: str, tokenizer_json_path: str) -> dict:
             "sample_allowed_ids": session.allowed_ids()[:20],
         }
     except (agentir.SchemaError, agentir.TokenizerError) as e:
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": str(e), **_err_fields(e)}
 
 
 def main() -> None:
