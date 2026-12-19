@@ -85,7 +85,7 @@ def _decode(req: dict) -> dict:
     try:
         from tokenizers import Tokenizer
         tok = Tokenizer.from_file(req["tokenizer"])
-    except Exception:
+    except (ImportError, OSError, ValueError, RuntimeError):
         pass
 
     def rank_key(tid: int):
