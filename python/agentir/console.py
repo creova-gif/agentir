@@ -19,6 +19,7 @@ status, including IncompleteOutput failures.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -74,21 +75,15 @@ def _open_session(req: dict):
     return agentir.compile(_schema_str(req), tokenizer)
 
 
-def _decode(req: dict) -> dict:
-    sess = _open_session(req)
-    max_steps = int(req.get("max_steps") or 512)
-    policy = req.get("policy") or "greedy"
-    vocab = sess.vocab_size()
-
-    # Decode via allowed_ids() — exact token ids, no bitmask unpack.
-    # allowed_ids is O(vocab) per call; fine for a dev tool.
-    tok = None
+def _load_tokenizer(req: dict):
     try:
         from tokenizers import Tokenizer
-        tok = Tokenizer.from_file(req["tokenizer"])
-    except (ImportError, OSError, ValueError, RuntimeError):
-        pass
+        return Tokenizer.from_file(req["tokenizer"])
+    except (ImportError, OSError, ValueError, RuntimeError, KeyError):
+        return None
 
+
+def _rank_key(tok):
     def rank_key(tid: int):
         text = (tok.id_to_token(tid) if tok else "") or ""
         # byte-level BPE hides whitespace as glyphs (ĉ=tab, Ċ=\n); check the
@@ -96,7 +91,10 @@ def _decode(req: dict) -> dict:
         decoded = (tok.decode([tid], skip_special_tokens=False)
                    if tok else text)
         text = text.replace("▁", " ")
-        closers = {"}": 0, "]": 1, '"': 2}
+        # '" ' first: inside a string value, '}' and ']' are legal CONTENT, so
+        # preferring the quote closes the open lexeme instead of degenerating
+        # into "} } } …" content forever.
+        closers = {'"': 0, "}": 1, "]": 2}
         if not decoded.strip():
             r = 5  # whitespace last — legal forever, never advances the FSM
         elif text in closers:
@@ -106,6 +104,181 @@ def _decode(req: dict) -> dict:
         else:
             r = 3
         return (r, len(text), tid)
+    return rank_key
+
+
+def _air_meta(path: Path) -> dict:
+    """Parse a .air file's JSON header into honest display metadata."""
+    try:
+        d = json.loads(path.read_text())
+    except (OSError, ValueError) as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    ir = d.get("ir") or {}
+    fields = ir.get("fields") or []
+    enums = 0
+
+    def _walk(ty, depth):
+        nonlocal enums
+        if not isinstance(ty, dict):
+            return depth
+        if ty.get("kind") == "enum":
+            enums += 1
+        best = depth
+        for f in ty.get("fields") or []:
+            best = max(best, _walk(f.get("ty"), depth + 1))
+        return best
+
+    depth = 0
+    for f in fields:
+        depth = max(depth, _walk(f.get("ty"), 1))
+    mt = d.get("mask_table") or {}
+    tok = d.get("tokenizer") or {}
+    return {
+        "ok": True,
+        "air_version": d.get("air_version"),
+        "dialect": d.get("dialect"),
+        "tokenizer_bound": bool(d.get("tokenizer")),
+        "vocab_size": tok.get("vocab_size"),
+        "table_states": len(mt.get("entries") or []),
+        "table_masks": mt.get("count"),
+        "table_vocab": mt.get("vocab_size"),
+        "explored": mt.get("explored"),
+        "skipped_exact": mt.get("skipped_exact"),
+        "budget_exceeded": mt.get("budget_exceeded"),
+        "canon_key_version": mt.get("canon_key_version"),
+        "fields": [{"name": f.get("name"),
+                    "required": bool(f.get("required")),
+                    "kind": (f.get("ty") or {}).get("kind")}
+                   for f in fields],
+        "required_fields": sum(1 for f in fields if f.get("required")),
+        "enums": enums,
+        "depth": depth,
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
+
+
+def _artifact_file(artifacts_dir: Path, name: str) -> Path:
+    p = (artifacts_dir / name).resolve()
+    if not str(p).startswith(str(artifacts_dir.resolve())) or not p.is_file():
+        raise FileNotFoundError(f"no artifact named {name!r}")
+    return p
+
+
+_run_counter = 0
+
+
+def step_id() -> int:
+    global _run_counter
+    _run_counter += 1
+    return _run_counter
+
+
+def _record_run(artifacts_dir: Path, rec: dict) -> None:
+    """Append a decode/trace run to runs.jsonl (bounded, newest kept)."""
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    runs_file = artifacts_dir / "runs.jsonl"
+    line = json.dumps(rec)
+    try:
+        prior = runs_file.read_text().splitlines() if runs_file.exists() else []
+        prior = [l for l in prior if l.strip()][-199:]
+        prior.append(line)
+        runs_file.write_text("\n".join(prior) + "\n")
+    except OSError:
+        pass  # run history is best-effort; never fail the request
+
+
+def _read_runs(artifacts_dir: Path) -> list:
+    runs_file = artifacts_dir / "runs.jsonl"
+    if not runs_file.is_file():
+        return []
+    runs = []
+    for line in runs_file.read_text().splitlines():
+        if line.strip():
+            try:
+                runs.append(json.loads(line))
+            except ValueError:
+                continue
+    return list(reversed(runs))
+
+
+def _pick(allowed: list, step: int, policy: str, rank_key) -> int:
+    if policy == "walk":
+        return allowed[(step * 37 + 11) % len(allowed)]
+    return min(allowed, key=rank_key)
+
+
+def _trace(req: dict, artifacts_dir: Path) -> dict:
+    """Real per-step mask trace for the debugger — every cell measured live."""
+    if req.get("air"):
+        air = _artifact_file(artifacts_dir, req["air"])
+        req = {**req, "air_path": str(air)}
+    sess = _open_session(req)
+    max_steps = int(req.get("max_steps") or 128)
+    sample_k = int(req.get("sample_k") or 24)
+    policy = req.get("policy") or "greedy"
+    tok = _load_tokenizer(req)
+    rank_key = _rank_key(tok)
+    vocab = sess.vocab_size()
+
+    steps: list[dict] = []
+    err = None
+    finished = False
+    step = 0
+    t_start = time.perf_counter()
+    try:
+        while not sess.is_complete() and step < max_steps:
+            allowed = sess.allowed_ids()
+            if not allowed:
+                break
+            hits_before = sess.table_hits() if hasattr(sess, "table_hits") else None
+            tid = _pick(allowed, step, policy, rank_key)
+            sess.feed_ids([tid])
+            src = None
+            if hits_before is not None:
+                src = "table" if sess.table_hits() > hits_before else "live"
+            top = sorted(allowed, key=rank_key)[:sample_k]
+            steps.append({
+                "step": step,
+                "chosen": {"id": tid,
+                           "text": tok.id_to_token(tid) if tok else str(tid)},
+                "allowed_count": len(allowed),
+                "blocked_count": vocab - len(allowed),
+                "allowed_top": [{"id": i,
+                                 "text": tok.id_to_token(i) if tok else str(i)}
+                                for i in top],
+                "state_class": sess.state_class(),
+                "source": src,
+            })
+            step += 1
+        try:
+            sess.finish()
+            finished = True
+        except agentir.IncompleteOutputError as e:
+            err = str(e)
+    except agentir.DeadEndError as e:
+        err = f"DeadEnd: {e}"
+
+    return {
+        "policy": policy,
+        "steps": steps,
+        "finished": finished,
+        "error": err,
+        "elapsed_ms": round((time.perf_counter() - t_start) * 1000, 1),
+        "vocab": vocab,
+        "text": "".join(s["chosen"]["text"] for s in steps).replace("▁", " "),
+    }
+
+
+def _decode(req: dict) -> dict:
+    sess = _open_session(req)
+    max_steps = int(req.get("max_steps") or 512)
+    policy = req.get("policy") or "greedy"
+    vocab = sess.vocab_size()
+
+    # Decode via allowed_ids() — exact token ids, no bitmask unpack.
+    # allowed_ids is O(vocab) per call; fine for a dev tool.
+    tok = _load_tokenizer(req)
+    rank_key = _rank_key(tok)
 
     tokens: list[dict] = []
     t_start = time.perf_counter()
@@ -119,10 +292,7 @@ def _decode(req: dict) -> dict:
             allowed = sess.allowed_ids()
             if not allowed:
                 break
-            if policy == "walk":
-                tid = allowed[(step * 37 + 11) % len(allowed)]
-            else:
-                tid = min(allowed, key=rank_key)
+            tid = _pick(allowed, step, policy, rank_key)
             sess.feed_ids([tid])
             step_times.append((time.perf_counter_ns() - t) / 1e9)
             if tok is not None:
@@ -190,12 +360,49 @@ class Handler(BaseHTTPRequestHandler):
             files = []
             if d.is_dir():
                 for p in sorted(d.glob("*.air")):
+                    meta = _air_meta(p)
                     files.append({
                         "name": p.name,
                         "size_bytes": p.stat().st_size,
                         "modified": p.stat().st_mtime,
+                        **{k: v for k, v in meta.items() if k != "fields"},
                     })
             _json(self, 200, {"artifacts": files})
+            return
+        if path == "/api/runs":
+            _json(self, 200, {"runs": _read_runs(self.artifacts_dir)})
+            return
+        if path == "/api/download":
+            from urllib.parse import parse_qs
+            name = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
+            try:
+                p = _artifact_file(self.artifacts_dir, name)
+            except FileNotFoundError as e:
+                _json(self, 404, {"error": "NotFound", "message": str(e)})
+                return
+            data = p.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition",
+                             f'attachment; filename="{p.name}"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if path == "/api/describe":
+            from urllib.parse import parse_qs
+            name = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
+            try:
+                p = _artifact_file(self.artifacts_dir, name)
+                meta = _air_meta(p)
+                meta["name"] = p.name
+                meta["size_bytes"] = p.stat().st_size
+                meta["modified"] = p.stat().st_mtime
+                meta["runs"] = [r for r in _read_runs(self.artifacts_dir)
+                                if r.get("artifact") == p.name][:10]
+                _json(self, 200, meta)
+            except FileNotFoundError as e:
+                _json(self, 404, {"error": "NotFound", "message": str(e)})
             return
         if path.startswith("/api/"):
             _json(self, 404, {"error": "NotFound", "message": path})
@@ -252,8 +459,65 @@ class Handler(BaseHTTPRequestHandler):
                     "size_bytes": out.stat().st_size,
                     "path": str(out),
                 })
+            elif path == "/api/import":
+                name = req.get("name") or ""
+                content = req.get("content") or ""
+                if not name.endswith(".air"):
+                    name += ".air"
+                # validate it actually parses as an .air bundle
+                try:
+                    d = json.loads(content)
+                except ValueError as e:
+                    raise ValueError(f"not valid .air JSON: {e}")
+                if "air_version" not in d or "ir" not in d:
+                    raise ValueError("not an .air bundle (missing air_version/ir)")
+                self.artifacts_dir.mkdir(parents=True, exist_ok=True)
+                out = (self.artifacts_dir / name).resolve()
+                if not str(out).startswith(str(self.artifacts_dir.resolve())):
+                    raise ValueError("bad artifact name")
+                out.write_text(content)
+                _json(self, 200, {"ok": True, "name": name,
+                                  "size_bytes": out.stat().st_size})
             elif path == "/api/decode":
-                _json(self, 200, _decode(req))
+                if req.get("air"):
+                    air = _artifact_file(self.artifacts_dir, req["air"])
+                    req = {**req, "air_path": str(air)}
+                r = _decode(req)
+                _record_run(self.artifacts_dir, {
+                    "run_id": f"run_{int(time.time())}_{step_id()}",
+                    "ts": time.time(),
+                    "kind": "decode",
+                    "artifact": req.get("air") or req.get("air_path")
+                                or "inline-schema",
+                    "policy": r["policy"],
+                    "steps": r["steps"],
+                    "finished": r["finished"],
+                    "error": r.get("error"),
+                    "mean_us": r["mean_us_per_step"],
+                    "p50_us": r["p50_us_per_step"],
+                    "table_hits": r.get("table_hits"),
+                    "live_computes": r.get("live_computes"),
+                    "vocab": r["vocab"],
+                    "text_head": r["text"][:80],
+                })
+                _json(self, 200, r)
+            elif path == "/api/trace":
+                r = _trace(req, self.artifacts_dir)
+                _record_run(self.artifacts_dir, {
+                    "run_id": f"run_{int(time.time())}_{step_id()}",
+                    "ts": time.time(),
+                    "kind": "trace",
+                    "artifact": req.get("air") or req.get("air_path")
+                                or "inline-schema",
+                    "policy": r["policy"],
+                    "steps": len(r["steps"]),
+                    "finished": r["finished"],
+                    "error": r.get("error"),
+                    "table_hits": None,
+                    "vocab": r["vocab"],
+                    "text_head": r["text"][:80],
+                })
+                _json(self, 200, r)
             else:
                 _json(self, 404, {"error": "NotFound", "message": path})
         except Exception as e:  # noqa: BLE001 — mapped to HTTP errors
