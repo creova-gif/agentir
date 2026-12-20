@@ -180,6 +180,8 @@ input, select, textarea { font: inherit; color: inherit; }
 .card--pad { padding: 20px; }
 .card--pad-lg { padding: 28px; }
 
+.card > .table tr:last-child td { border-bottom: 0; }
+
 .panel {
   display: flex;
   flex-direction: column;
