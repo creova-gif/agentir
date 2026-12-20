@@ -258,6 +258,13 @@ input, select, textarea { font: inherit; color: inherit; }
 }
 .btn--danger:hover { background: var(--color-error-subtle); }
 
+.btn:disabled, .btn:disabled:hover {
+  background: var(--color-surface);
+  border-color: var(--color-border);
+  color: var(--color-ink-faint);
+  cursor: not-allowed;
+}
+
 .btn-row { display: flex; align-items: center; gap: 12px; }
 
 /* ---------- Forms ---------- */
@@ -281,6 +288,12 @@ input, select, textarea { font: inherit; color: inherit; }
   border-radius: var(--radius-sm);
   background: var(--color-bg);
   font-size: 13px;
+}
+
+.input:disabled, .select:disabled, .textarea:disabled {
+  background: var(--color-surface);
+  color: var(--color-ink-faint);
+  cursor: not-allowed;
 }
 
 .input::placeholder, .textarea::placeholder { color: var(--color-ink-faint); }
