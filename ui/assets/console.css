@@ -127,7 +127,7 @@ input, select, textarea { font: inherit; color: inherit; }
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 34px;
+  min-height: 44px;
   padding: 0 8px;
   border-radius: var(--radius-sm);
   color: var(--color-ink-secondary);
@@ -516,7 +516,7 @@ a:focus-visible, button:focus-visible, .tab:focus-visible, .sidebar__link:focus-
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--color-border); }
 
 .tab {
-  padding: 8px 12px;
+  padding: 13px 12px;
   color: var(--color-ink-muted);
   font-size: 13px;
   font-weight: 500;
