@@ -266,6 +266,13 @@ input, select, textarea { font: inherit; color: inherit; }
 }
 
 .btn-row { display: flex; align-items: center; gap: 12px; }
+a:focus-visible, button:focus-visible, .tab:focus-visible, .sidebar__link:focus-visible,
+.provider-card:focus-visible, [role="radio"]:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
 
 /* ---------- Forms ---------- */
 
