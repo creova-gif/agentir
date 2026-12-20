@@ -30,7 +30,7 @@
       <a class="tab" href="benchmarks.html">Benchmarks</a>
       <a class="tab" href="settings.html">Settings</a>
     </nav>
-    <span class="faint mono" style="font-size:11px">dev@agentir.dev</span>
+    <span class="faint mono" style="font-size:var(--text-xs)">dev@agentir.dev</span>
   </header>
 
   <div class="shell">
@@ -50,7 +50,7 @@
             <h1 class="page-head__title mono" style="font-size:22px" id="a-name"></h1>
             <span id="a-badge"></span>
           </div>
-          <p class="page-head__sub mono" style="font-size:11px" id="a-sub"></p>
+          <p class="page-head__sub mono" style="font-size:var(--text-xs)" id="a-sub"></p>
         </div>
         <div class="btn-row">
           <a class="btn btn--ghost btn--sm" href="#" id="btn-debug">Open in debugger</a>
@@ -65,7 +65,7 @@
             <dt>dialect</dt><dd class="mono" id="k-dialect"></dd>
             <dt>air version</dt><dd class="mono" id="k-airv"></dd>
             <dt>tokenizer</dt><dd class="mono" id="k-tok"></dd>
-            <dt>sha256</dt><dd class="mono" id="k-sha" style="font-size:10px;word-break:break-all"></dd>
+            <dt>sha256</dt><dd class="mono" id="k-sha" style="font-size:var(--text-xs);word-break:break-all"></dd>
           </dl>
         </section>
         <section class="panel">
@@ -188,13 +188,13 @@
     $("f-body").innerHTML = d.fields.map(f =>
       `<tr><td class="mono" style="font-size:12px">${f.name}</td>` +
       `<td>${f.required ? '<span class="badge badge--verified" style="height:18px;padding:0 6px">required</span>' : '<span class="badge badge--draft" style="height:18px;padding:0 6px">optional</span>'}</td>` +
-      `<td class="mono faint" style="font-size:11px">${f.kind || "?"}</td></tr>`
+      `<td class="mono faint" style="font-size:var(--text-xs)">${f.kind || "?"}</td></tr>`
     ).join("") || '<tr><td colspan="3" class="faint">no fields</td></tr>';
 
     $("r-body").innerHTML = d.runs.map(r =>
       `<tr><td class="mono" style="font-size:12px">${r.run_id}</td>` +
-      `<td class="mono faint" style="font-size:11px">${r.kind}</td>` +
-      `<td class="mono faint" style="font-size:11px">${r.policy || "—"}</td>` +
+      `<td class="mono faint" style="font-size:var(--text-xs)">${r.kind}</td>` +
+      `<td class="mono faint" style="font-size:var(--text-xs)">${r.policy || "—"}</td>` +
       `<td class="num mono">${num(r.steps)}</td>` +
       `<td class="num mono">${fmtUs(r.mean_us)}</td>` +
       `<td>${r.error ? '<span class="badge badge--failed"><span class="glyph">✗</span>error</span>' : r.finished ? '<span class="badge badge--verified"><span class="glyph">✓</span>finished</span>' : '<span class="badge badge--stale"><span class="glyph">!</span>partial</span>'}</td>` +

@@ -30,13 +30,13 @@
       <a class="tab" href="benchmarks.html">Benchmarks</a>
       <a class="tab" href="settings.html">Settings</a>
     </nav>
-    <span class="faint mono" style="font-size:11px">dev@agentir.dev</span>
+    <span class="faint mono" style="font-size:var(--text-xs)">dev@agentir.dev</span>
   </header>
 
   <div class="shell">
     <aside class="sidebar">
       <p class="sidebar__label">Artifacts</p>
-      <a class="sidebar__link sidebar__link--active" href="artifacts.html">All artifacts <span class="faint mono" id="art-count" style="margin-left:auto;font-size:11px"></span></a>
+      <a class="sidebar__link sidebar__link--active" href="artifacts.html">All artifacts <span class="faint mono" id="art-count" style="margin-left:auto;font-size:var(--text-xs)"></span></a>
       <p class="sidebar__label" style="margin-top:16px">Quick actions</p>
       <a class="sidebar__link" href="playground.html">Open playground</a>
       <button class="sidebar__link" type="button" id="import-btn" style="width:100%;text-align:left">Import .air bundle</button>
@@ -136,8 +136,8 @@
           <span class="artifact-sub">${a.sha256 ? "sha256:" + a.sha256.slice(0,4) + "…" + a.sha256.slice(-4) : (a.error || "")}</span></td>
         <td class="mono" style="font-size:12px">${a.dialect || "?"}${a.tokenizer_bound ? ' <span class="faint">· bound</span>' : ' <span class="faint">· portable</span>'}</td>
         <td><span class="badge badge--${life.cls}"><span class="glyph">${life.glyph}</span>${life.label}</span></td>
-        <td class="mono faint" style="font-size:11px">${a.table_states ? a.table_states.toLocaleString() : "—"}</td>
-        <td class="num mono faint" style="font-size:11px">${fmtBytes(a.size_bytes)}</td>
+        <td class="mono faint" style="font-size:var(--text-xs)">${a.table_states ? a.table_states.toLocaleString() : "—"}</td>
+        <td class="num mono faint" style="font-size:var(--text-xs)">${fmtBytes(a.size_bytes)}</td>
         <td class="faint small">${fmtDate(a.modified)}</td>`;
       body.appendChild(tr);
     }

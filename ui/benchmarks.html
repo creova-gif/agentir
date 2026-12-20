@@ -30,7 +30,7 @@
       <a class="tab tab--active" href="benchmarks.html">Benchmarks</a>
       <a class="tab" href="settings.html">Settings</a>
     </nav>
-    <span class="faint mono" style="font-size:11px">dev@agentir.dev</span>
+    <span class="faint mono" style="font-size:var(--text-xs)">dev@agentir.dev</span>
   </header>
 
   <div class="shell">
@@ -127,8 +127,8 @@
 
     $("runs-body").innerHTML = runs.slice(0, 50).map(x =>
       `<tr><td class="mono" style="font-size:12px">${x.run_id}</td>` +
-      `<td class="mono faint" style="font-size:11px">${x.artifact}</td>` +
-      `<td class="mono faint" style="font-size:11px">${x.kind}</td>` +
+      `<td class="mono faint" style="font-size:var(--text-xs)">${x.artifact}</td>` +
+      `<td class="mono faint" style="font-size:var(--text-xs)">${x.kind}</td>` +
       `<td class="num mono">${num(x.steps)}</td>` +
       `<td class="num mono">${fmtUs(x.mean_us)}</td>` +
       `<td>${x.error ? '<span class="badge badge--failed"><span class="glyph">✗</span>error</span>' : x.finished ? '<span class="badge badge--verified"><span class="glyph">✓</span>finished</span>' : '<span class="badge badge--stale"><span class="glyph">!</span>partial</span>'}</td>` +
