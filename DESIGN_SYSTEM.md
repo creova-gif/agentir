@@ -34,6 +34,7 @@ collection; do not drift:
 | accent-ink | #8A5A00 | amber text on light (AA) |
 | on-accent | #1A1206 | text/icons on amber fills |
 | success / -subtle | #1E8E4F / #E7F4EC | valid, CERTIFIED |
+| success-ink | #14663B | green text on light (AA) |
 | warning / -subtle | #B96F05 / #FBF1DE | STALE, caution |
 | error / -subtle | #C0392B / #FAEBE8 | invalid, FAILED |
 | info / -subtle | #2F6FED / #EBF1FD | links, neutral notices |

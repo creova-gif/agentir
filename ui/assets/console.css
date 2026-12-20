@@ -418,7 +418,7 @@ a:focus-visible, button:focus-visible, .tab:focus-visible, .sidebar__link:focus-
 }
 
 .codeblock__comment { color: var(--color-ink-secondary-dark); }
-.tok-ok { color: var(--color-success); }
+.tok-ok { color: var(--color-success-ink); }
 .tok-warn { color: var(--color-accent-dark); }
 .tok-err { color: var(--color-error); }
 
@@ -540,7 +540,7 @@ a:focus-visible, button:focus-visible, .tab:focus-visible, .sidebar__link:focus-
   font-size: var(--text-xs);
 }
 
-.stepper__step--done { color: var(--color-success); }
+.stepper__step--done { color: var(--color-success-ink); }
 .stepper__step--active { color: var(--color-accent-ink); font-weight: 600; }
 
 .stepper__dot {

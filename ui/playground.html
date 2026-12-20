@@ -136,7 +136,7 @@
 
   function setStatus(el, text, ok) {
     el.textContent = text;
-    el.style.color = ok === false ? "var(--color-error)" : "var(--color-success)";
+    el.style.color = ok === false ? "var(--color-error)" : "var(--color-success-ink)";
   }
 
   $("btn-validate").onclick = async () => {
@@ -208,7 +208,7 @@
         ? `complete in ${r.elapsed_ms} ms`
         : (r.error ? `incomplete: ${r.error}` : `stopped at ${r.max_steps} steps`);
       $("decode-status").style.color = r.finished
-        ? "var(--color-success)" : "var(--color-warning)";
+        ? "var(--color-success-ink)" : "var(--color-accent-ink)";
     } catch (e) {
       $("decode-status").textContent = "error: " + e.message;
       $("decode-status").style.color = "var(--color-error)";
