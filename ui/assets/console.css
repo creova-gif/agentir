@@ -180,6 +180,7 @@ input, select, textarea { font: inherit; color: inherit; }
 
 .card--pad { padding: 20px; }
 .card--pad-lg { padding: 28px; }
+.card:has(> .table) { padding: var(--spacing-2); }
 
 .card > .table tr:last-child td { border-bottom: 0; }
 
