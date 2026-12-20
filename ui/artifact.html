@@ -107,7 +107,7 @@
         </div>
         <table class="table">
           <thead>
-            <tr><th>Run</th><th>Kind</th><th>Policy</th><th class="num">Steps</th><th class="num"><span class="unit">µs</span>/step</th><th>Result</th><th>When</th></tr>
+            <tr><th>Run</th><th>Kind</th><th>Policy</th><th class="num">Steps</th><th class="num">Mean step</th><th>Result</th><th>When</th></tr>
           </thead>
           <tbody id="r-body"></tbody>
         </table>
@@ -131,6 +131,7 @@
     return data;
   }
   const num = (v) => v == null ? "—" : v.toLocaleString();
+  const fmtUs = (v) => v == null ? "—" : v >= 10000 ? (v/1000).toFixed(1) + " ms" : Math.round(v).toLocaleString() + " µs";
   const fmtDate = (ts) => new Date(ts * 1000).toLocaleString();
 
   function badge(life) {
@@ -195,7 +196,7 @@
       `<td class="mono faint" style="font-size:11px">${r.kind}</td>` +
       `<td class="mono faint" style="font-size:11px">${r.policy || "—"}</td>` +
       `<td class="num mono">${num(r.steps)}</td>` +
-      `<td class="num mono">${r.mean_us != null ? r.mean_us : "—"}</td>` +
+      `<td class="num mono">${fmtUs(r.mean_us)}</td>` +
       `<td>${r.error ? '<span class="badge badge--failed"><span class="glyph">✗</span>error</span>' : r.finished ? '<span class="badge badge--verified"><span class="glyph">✓</span>finished</span>' : '<span class="badge badge--stale"><span class="glyph">!</span>partial</span>'}</td>` +
       `<td class="faint small">${fmtDate(r.ts)}</td></tr>`
     ).join("") || '<tr><td colspan="7" class="faint">no recorded runs — decode this artifact in the playground or debugger</td></tr>';

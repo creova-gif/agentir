@@ -165,6 +165,8 @@
     }
   };
 
+  const fmtUs = (v) => v == null ? "—" : v >= 10000 ? (v/1000).toFixed(1) + " ms" : Math.round(v).toLocaleString() + " µs";
+
   function tokClass(text) {
     if (/^[{}[\],:]$/.test(text)) return "tok--punct";
     if (/^".*"$/.test(text)) return "tok--key";
@@ -198,7 +200,7 @@
       }
       if (!r.tokens.length) stream.innerHTML = '<span class="faint">no tokens</span>';
       $("m-steps").textContent = r.steps + (r.finished ? " ✓" : "");
-      $("m-mean").textContent = r.mean_us_per_step + " µs";
+      $("m-mean").textContent = fmtUs(r.mean_us_per_step);
       $("m-hits").textContent = r.table_hits != null
         ? `${r.table_hits} hit / ${r.live_computes} compute`
         : "n/a (no table)";
