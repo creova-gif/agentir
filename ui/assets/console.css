@@ -842,7 +842,7 @@ a:focus-visible, button:focus-visible, .tab:focus-visible, .sidebar__link:focus-
   text-transform: uppercase;
 }
 
-.pane--ok .pane__label { color: var(--color-success); }
+.pane--ok .pane__label { color: var(--color-success-ink); }
 .pane--bad .pane__label { color: var(--color-error); }
 
 .pane__stat { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-ink-secondary); }
