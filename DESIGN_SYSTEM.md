@@ -51,8 +51,8 @@ color collapses to plain text — glyphs carry meaning.
 
 | Role | Family | Weights | Notes |
 |---|---|---|---|
-| display | Space Grotesk | 500, 700 | headings, hero, numbers in marketing |
-| sans | Inter | 400, 500, 600 | all UI text |
+| display | IBM Plex Sans Condensed | 500, 700 | headings, hero, numbers in marketing |
+| sans | IBM Plex Sans | 400, 500, 600 | all UI text |
 | mono | JetBrains Mono | 400, 600 | code, tokens, CLI, FSM states, metrics |
 
 Type scale tokens (px): xs 12, sm 14, base 16, lg 18, xl 20, 2xl 24,

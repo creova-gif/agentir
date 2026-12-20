@@ -2,8 +2,8 @@
    Layout mirrors Paper artboard "Web — Homepage" (1CC-0, p-6-0). */
 
 :root {
-  --font-display: "Space Grotesk", system-ui, sans-serif;
-  --font-sans: "Inter", system-ui, sans-serif;
+  --font-display: "IBM Plex Sans Condensed", system-ui, sans-serif;
+  --font-sans: "IBM Plex Sans", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 }
 

@@ -40,8 +40,8 @@
   --color-accent-dark: #F0A93B;
 
   /* typography */
-  --font-display: "Space Grotesk", sans-serif;
-  --font-sans: "Inter", sans-serif;
+  --font-display: "IBM Plex Sans Condensed", sans-serif;
+  --font-sans: "IBM Plex Sans", sans-serif;
   --font-mono: "JetBrains Mono", monospace;
 
   --text-xs: 12px;

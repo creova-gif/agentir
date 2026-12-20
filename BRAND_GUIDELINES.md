@@ -20,7 +20,7 @@ measurement instrument, not an AI chatbot wrapper.
 - **Mark:** 2×2 mask-lattice grid. Top-left cell filled signal amber
   (#E8930C); the other three cells neutral (#D7DBDF on light, #3A4552 on
   dark). Represents allowed/blocked token states.
-- **Wordmark:** "AgentIR" in Space Grotesk 700. Product names lowercase in
+- **Wordmark:** "AgentIR" in IBM Plex Sans Condensed 700. Product names lowercase in
   CLI (`agentir`), capitalized in prose (`AgentIR`).
 - **Lockups:** horizontal (mark + wordmark) for nav/app; vertical for
   covers/splash; monochrome (single-ink) variant for print/favicons.
@@ -67,9 +67,9 @@ fills uses `--color-on-accent` (#1A1206), not white.
 
 ## Typography
 
-- **Display:** Space Grotesk (700 for headlines, 500 for subheads). License:
+- **Display:** IBM Plex Sans Condensed (700 for headlines, 500 for subheads). License:
   SIL OFL — free for commercial use.
-- **UI/body:** Inter (400/500/600). SIL OFL.
+- **UI/body:** IBM Plex Sans (400/500/600). SIL OFL.
 - **Code/metrics/CLI:** JetBrains Mono (400/600). SIL OFL. All artifact
   names, FSM states, token values, commands, numbers render in mono.
 - **Numbers:** tabular figures in dashboards (`font-variant-numeric:

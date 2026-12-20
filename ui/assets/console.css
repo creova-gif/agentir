@@ -4,8 +4,8 @@
    Mirrors Paper file 01M8Z5D67VTMGF3165992C5KHR, page 04 — Product UX. */
 
 :root {
-  --font-display: "Space Grotesk", system-ui, sans-serif;
-  --font-sans: "Inter", system-ui, sans-serif;
+  --font-display: "IBM Plex Sans Condensed", system-ui, sans-serif;
+  --font-sans: "IBM Plex Sans", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
   /* component tokens */
