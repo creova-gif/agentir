@@ -608,7 +608,7 @@ a:focus-visible, button:focus-visible, .tab:focus-visible, .sidebar__link:focus-
   letter-spacing: var(--tracking-tight);
   line-height: 24px;
 }
-.auth__sub { color: var(--color-ink-secondary); font-size: 13px; line-height: 16px; }
+.auth__sub { color: var(--color-ink-secondary); font-size: 13px; line-height: 18px; }
 
 .divider {
   display: flex;
@@ -639,7 +639,7 @@ a:focus-visible, button:focus-visible, .tab:focus-visible, .sidebar__link:focus-
   color: var(--color-ink-secondary);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  line-height: 14px;
+  line-height: 16px;
   text-align: center;
 }
 
