@@ -132,7 +132,7 @@ input, select, textarea { font: inherit; color: inherit; }
   border-radius: var(--radius-sm);
   color: var(--color-ink-secondary);
   font-size: 13px;
-  line-height: 16px;
+  line-height: 18px;
 }
 
 .sidebar__link:hover { background: var(--color-surface); color: var(--color-ink); }
@@ -297,7 +297,7 @@ a:focus-visible, button:focus-visible, .tab:focus-visible, .sidebar__link:focus-
   line-height: 16px;
 }
 
-.field__hint { color: var(--color-ink-muted); font-size: 11px; line-height: 14px; }
+.field__hint { color: var(--color-ink-muted); font-size: 11px; line-height: 15px; }
 
 .input, .select, .textarea {
   width: 100%;
@@ -481,7 +481,7 @@ a:focus-visible, button:focus-visible, .tab:focus-visible, .sidebar__link:focus-
   font-variant-numeric: tabular-nums;
 }
 
-.metric__sub { color: var(--color-ink-muted); font-size: 11px; line-height: 14px; }
+.metric__sub { color: var(--color-ink-muted); font-size: 11px; line-height: 15px; }
 
 /* ---------- Progress ---------- */
 
@@ -509,7 +509,7 @@ a:focus-visible, button:focus-visible, .tab:focus-visible, .sidebar__link:focus-
   background: var(--color-accent);
 }
 
-.quota__note { color: var(--color-ink-muted); font-size: 11px; line-height: 14px; }
+.quota__note { color: var(--color-ink-muted); font-size: 11px; line-height: 15px; }
 
 /* ---------- Tabs / steps ---------- */
 
@@ -684,7 +684,7 @@ a:focus-visible, button:focus-visible, .tab:focus-visible, .sidebar__link:focus-
 .onboard__side-item--done { color: var(--color-ink-muted); }
 
 .onboard__side-name { font-size: 13px; font-weight: 600; line-height: 16px; }
-.onboard__side-text { color: var(--color-ink-muted); font-size: 11px; line-height: 14px; }
+.onboard__side-text { color: var(--color-ink-muted); font-size: 11px; line-height: 15px; }
 
 .onboard__side-note {
   margin-top: auto;
