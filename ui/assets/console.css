@@ -937,3 +937,10 @@ a:focus-visible, button:focus-visible, .tab:focus-visible, .sidebar__link:focus-
   font-family: var(--font-mono);
   font-size: 11px;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
