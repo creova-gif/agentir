@@ -445,7 +445,7 @@ a:focus-visible, button:focus-visible, .tab:focus-visible, .sidebar__link:focus-
 .mask-cell {
   width: 14px;
   height: 14px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   flex-shrink: 0;
 }
 
@@ -857,7 +857,7 @@ a:focus-visible, button:focus-visible, .tab:focus-visible, .sidebar__link:focus-
 
 .tok {
   padding: 0 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
 }

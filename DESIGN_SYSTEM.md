@@ -72,7 +72,7 @@ Section gaps: 48–96.
 - Max content width: ~1200px marketing, 1440px console.
 - Grid: console uses fixed ~220px sidebar + fluid main; marketing centered
   single column.
-- Radius tokens: sm 6, md 10, lg 14, full 999.
+- Radius tokens: xs 3, sm 6, md 10, lg 14, full 999.
 - Borders: 1px hairline `--color-border`; elevation via surface step +
   subtle shadow `0 1px 2px rgba(18,21,26,.06)`.
 

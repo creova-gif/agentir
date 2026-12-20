@@ -58,14 +58,14 @@
             <span class="pane__label">SCHEMA · agentir-schema/0.1</span>
             <span class="pane__stat" id="schema-status"></span>
           </div>
-          <textarea id="schema-input" spellcheck="false" aria-label="Schema JSON" style="width:100%;min-height:180px;background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:8px;padding:12px;font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.5;resize:vertical"></textarea>
+          <textarea id="schema-input" spellcheck="false" aria-label="Schema JSON" style="width:100%;min-height:180px;background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:12px;font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.5;resize:vertical"></textarea>
           <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
-            <input id="tok-input" placeholder="/path/to/tokenizer.json" aria-label="Tokenizer path" style="flex:1;min-width:220px;background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:8px;padding:8px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">
-            <select id="policy-select" aria-label="Decode policy" style="background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:8px;padding:8px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">
+            <input id="tok-input" placeholder="/path/to/tokenizer.json" aria-label="Tokenizer path" style="flex:1;min-width:220px;background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:8px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">
+            <select id="policy-select" aria-label="Decode policy" style="background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:8px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">
               <option value="greedy">greedy (completion-seeking)</option>
               <option value="walk">walk (adversarial coverage probe)</option>
             </select>
-            <input id="steps-input" type="number" value="512" min="1" max="4096" aria-label="Max steps" style="width:90px;background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:8px;padding:8px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">
+            <input id="steps-input" type="number" value="512" min="1" max="4096" aria-label="Max steps" style="width:90px;background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:8px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">
           </div>
         </section>
 

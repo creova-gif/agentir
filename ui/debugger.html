@@ -47,14 +47,14 @@
 
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
         <input id="tok-input" placeholder="/path/to/tokenizer.json" aria-label="Tokenizer path"
-          style="flex:1;min-width:220px;background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:8px;padding:8px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">
+          style="flex:1;min-width:220px;background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:8px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">
         <select id="policy-select" aria-label="Decode policy"
-          style="background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:8px;padding:8px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">
+          style="background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:8px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">
           <option value="greedy">greedy</option>
           <option value="walk">walk</option>
         </select>
         <input id="steps-input" type="number" value="64" min="1" max="512" aria-label="Max steps"
-          style="width:90px;background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:8px;padding:8px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">
+          style="width:90px;background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:8px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">
         <button class="btn btn--primary btn--sm" id="btn-trace" type="button">Run trace</button>
       </div>
       <p class="faint small" id="trace-status" style="margin-bottom:10px"></p>
