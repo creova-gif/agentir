@@ -49,6 +49,7 @@ input, select, textarea { font: inherit; color: inherit; }
 }
 
 .topbar__brand .sep { color: var(--color-ink-faint); }
+.topbar__wordmark { font-family: var(--font-display); font-weight: 700; font-size: 15px; }
 .topbar__brand .ws { color: var(--color-ink-secondary); font-weight: 500; }
 
 .topbar__right {
