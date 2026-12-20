@@ -15,10 +15,10 @@
   <header class="topbar">
     <div class="topbar__brand">
       <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="2" y="2" width="9" height="9" rx="2" style="fill:var(--color-accent)"/>
-        <rect x="13" y="2" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
-        <rect x="2" y="13" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
-        <rect x="13" y="13" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
+        <rect x="2" y="2" width="9" height="9" rx="2"/ class="mark-a">
+        <rect x="13" y="2" width="9" height="9" rx="2"/ class="mark-m">
+        <rect x="2" y="13" width="9" height="9" rx="2"/ class="mark-m">
+        <rect x="13" y="13" width="9" height="9" rx="2"/ class="mark-m">
       </svg>
       <span class="topbar__wordmark">AgentIR</span>
       <span class="sep faint">/</span>
@@ -33,7 +33,7 @@
       <a class="tab tab--active" href="billing.html">Billing</a>
     </nav>
     <div class="topbar__right">
-      <span class="endpoint-chip"><span class="endpoint-chip__dot" style="background:var(--color-warning)"></span>preview</span>
+      <span class="endpoint-chip"><span class="endpoint-chip__dot endpoint-chip__dot--warn"></span>preview</span>
       <span class="avatar">JD</span>
     </div>
   </header>
@@ -64,8 +64,8 @@
             <span class="badge badge--verified"><span class="glyph">✓</span>pro</span>
           </div>
           <div>
-            <span style="font-family:var(--font-display);font-size:30px;font-weight:700">$49<span class="faint" style="font-size:14px;font-weight:400">/mo</span></span>
-            <p class="muted small" style="margin-top:4px">2M constrained decodes · 5 endpoints · SSO</p>
+            <span class="price-figure">$49<span class="faint price-per">/mo</span></span>
+            <p class="muted small u-mt-1">2M constrained decodes · 5 endpoints · SSO</p>
           </div>
           <div class="btn-row">
             <button disabled class="btn btn--primary btn--sm" type="button">Manage plan</button>
@@ -87,14 +87,14 @@
               <span class="panel__title">Debugger sessions</span>
               <span class="pct">312 / ∞</span>
             </div>
-            <div class="quota__bar"><div class="quota__fill" style="width:18%;background:var(--color-info)"></div></div>
+            <div class="quota__bar"><div class="quota__fill quota__fill--info" style="width:18%"></div></div>
             <p class="quota__note">Unlimited on Pro · rate-limited 60/min</p>
           </div>
         </section>
       </div>
 
       <section class="card">
-        <div class="row-between" style="padding:16px 20px;border-bottom:1px solid var(--color-border)">
+        <div class="row-between card__head">
           <h2 class="panel__title">Invoices</h2>
           <button disabled class="btn btn--ghost btn--sm" type="button">Download all (CSV)</button>
         </div>
@@ -104,21 +104,21 @@
           </thead>
           <tbody>
             <tr>
-              <td class="mono faint" style="font-size:12px">Oct 1, 2025</td>
+              <td class="mono faint small">Oct 1, 2025</td>
               <td>Pro plan — monthly</td>
               <td class="num mono">$49.00</td>
               <td><span class="badge badge--verified"><span class="glyph">✓</span>paid</span></td>
               <td class="num"><button disabled class="btn btn--ghost btn--sm" type="button">PDF</button></td>
             </tr>
             <tr>
-              <td class="mono faint" style="font-size:12px">Sep 1, 2025</td>
+              <td class="mono faint small">Sep 1, 2025</td>
               <td>Pro plan — monthly</td>
               <td class="num mono">$49.00</td>
               <td><span class="badge badge--verified"><span class="glyph">✓</span>paid</span></td>
               <td class="num"><button disabled class="btn btn--ghost btn--sm" type="button">PDF</button></td>
             </tr>
             <tr>
-              <td class="mono faint" style="font-size:12px">Aug 1, 2025</td>
+              <td class="mono faint small">Aug 1, 2025</td>
               <td>Starter → Pro upgrade</td>
               <td class="num mono">$19.00</td>
               <td><span class="badge badge--verified"><span class="glyph">✓</span>paid</span></td>

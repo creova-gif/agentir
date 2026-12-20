@@ -15,10 +15,10 @@
   <header class="topbar">
     <div class="topbar__brand">
       <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="2" y="2" width="9" height="9" rx="2" style="fill:var(--color-accent)"/>
-        <rect x="13" y="2" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
-        <rect x="2" y="13" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
-        <rect x="13" y="13" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
+        <rect x="2" y="2" width="9" height="9" rx="2"/ class="mark-a">
+        <rect x="13" y="2" width="9" height="9" rx="2"/ class="mark-m">
+        <rect x="2" y="13" width="9" height="9" rx="2"/ class="mark-m">
+        <rect x="13" y="13" width="9" height="9" rx="2"/ class="mark-m">
       </svg>
       <span class="topbar__wordmark">AgentIR</span>
       <span class="muted small">Console</span>
@@ -31,14 +31,14 @@
       <a class="tab" href="settings.html">Settings</a>
       <a class="tab" href="billing.html">Billing</a>
     </nav>
-    <span class="faint mono" style="font-size:var(--text-xs)">dev@agentir.dev</span>
+    <span class="faint mono small">dev@agentir.dev</span>
   </header>
 
   <div class="shell">
     <aside class="sidebar">
       <p class="sidebar__label">Benchmarks</p>
       <a class="sidebar__link sidebar__link--active" href="benchmarks.html">My runs</a>
-      <p class="sidebar__label" style="margin-top:16px">Filter</p>
+      <p class="sidebar__label u-mt-4">Filter</p>
       <a class="sidebar__link" href="benchmarks.html">All artifacts</a>
       <div id="art-filter"></div>
     </aside>
@@ -119,7 +119,7 @@
       const res = latest.error ? '<span class="badge badge--failed"><span class="glyph">✗</span>error</span>'
         : latest.finished ? '<span class="badge badge--verified"><span class="glyph">✓</span>finished</span>'
         : '<span class="badge badge--stale"><span class="glyph">!</span>partial</span>';
-      return `<tr><td class="mono" style="font-size:12px">${art}</td>` +
+      return `<tr><td class="mono small">${art}</td>` +
         `<td class="num mono">${xs.length}</td><td class="num mono">${fin}</td>` +
         `<td class="num mono">${num(mSteps)}</td>` +
         `<td class="num mono">${fmtUs(mUs)}</td>` +
@@ -127,9 +127,9 @@
     }).join("") || '<tr><td colspan="6" class="faint">no runs yet — decode in the playground</td></tr>';
 
     $("runs-body").innerHTML = runs.slice(0, 50).map(x =>
-      `<tr><td class="mono" style="font-size:12px">${x.run_id}</td>` +
-      `<td class="mono faint" style="font-size:var(--text-xs)">${x.artifact}</td>` +
-      `<td class="mono faint" style="font-size:var(--text-xs)">${x.kind}</td>` +
+      `<tr><td class="mono small">${x.run_id}</td>` +
+      `<td class="mono faint small">${x.artifact}</td>` +
+      `<td class="mono faint small">${x.kind}</td>` +
       `<td class="num mono">${num(x.steps)}</td>` +
       `<td class="num mono">${fmtUs(x.mean_us)}</td>` +
       `<td>${x.error ? '<span class="badge badge--failed"><span class="glyph">✗</span>error</span>' : x.finished ? '<span class="badge badge--verified"><span class="glyph">✓</span>finished</span>' : '<span class="badge badge--stale"><span class="glyph">!</span>partial</span>'}</td>` +

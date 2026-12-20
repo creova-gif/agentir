@@ -15,10 +15,10 @@
   <header class="topbar">
     <div class="topbar__brand">
       <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="2" y="2" width="9" height="9" rx="2" style="fill:var(--color-accent)"/>
-        <rect x="13" y="2" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
-        <rect x="2" y="13" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
-        <rect x="13" y="13" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
+        <rect x="2" y="2" width="9" height="9" rx="2"/ class="mark-a">
+        <rect x="13" y="2" width="9" height="9" rx="2"/ class="mark-m">
+        <rect x="2" y="13" width="9" height="9" rx="2"/ class="mark-m">
+        <rect x="13" y="13" width="9" height="9" rx="2"/ class="mark-m">
       </svg>
       <span class="topbar__wordmark">AgentIR</span>
       <span class="sep faint">/</span>
@@ -33,7 +33,7 @@
       <a class="tab" href="billing.html">Billing</a>
     </nav>
     <div class="topbar__right">
-      <span class="endpoint-chip"><span class="endpoint-chip__dot" style="background:var(--color-warning)"></span>preview</span>
+      <span class="endpoint-chip"><span class="endpoint-chip__dot endpoint-chip__dot--warn"></span>preview</span>
       <span class="avatar">JD</span>
     </div>
   </header>
@@ -60,7 +60,7 @@
         <div class="row-between">
           <div>
             <h2 class="panel__title">General</h2>
-            <p class="faint small" style="margin-top:2px">org.yaml</p>
+            <p class="faint small u-mt-1">org.yaml</p>
           </div>
           <button disabled class="btn btn--ghost btn--sm" type="button">Edit org.yaml</button>
         </div>
@@ -88,7 +88,7 @@
         <div class="grid-2">
           <div class="panel">
             <div class="row-between">
-              <span class="mono" style="font-size:12px;font-weight:600">gpu-01.internal:8000</span>
+              <span class="mono endpoint-name">gpu-01.internal:8000</span>
               <span class="endpoint-chip"><span class="endpoint-chip__dot"></span>connected</span>
             </div>
             <dl class="kv">
@@ -104,8 +104,8 @@
           </div>
           <div class="panel">
             <div class="row-between">
-              <span class="mono" style="font-size:12px;font-weight:600">sglang.prod.internal:30000</span>
-              <span class="endpoint-chip"><span class="endpoint-chip__dot" style="background:var(--color-warning)"></span>degraded</span>
+              <span class="mono endpoint-name">sglang.prod.internal:30000</span>
+              <span class="endpoint-chip"><span class="endpoint-chip__dot endpoint-chip__dot--warn"></span>degraded</span>
             </div>
             <dl class="kv">
               <dt>provider</dt><dd class="mono">SGLang · radix + grammar</dd>
@@ -129,15 +129,15 @@
         <table class="table">
           <thead><tr><th>Member</th><th>Role</th><th>Endpoints</th><th>Last active</th></tr></thead>
           <tbody>
-            <tr><td><span class="avatar" style="width:24px;height:24px;font-size:var(--text-xs);display:inline-flex;vertical-align:-5px;margin-right:8px">JD</span>j.doe@acme.dev</td><td><span class="badge">owner</span></td><td class="mono faint" style="font-size:var(--text-xs)">all</td><td class="faint small">now</td></tr>
-            <tr><td><span class="avatar" style="width:24px;height:24px;font-size:var(--text-xs);display:inline-flex;vertical-align:-5px;margin-right:8px;background:var(--color-ink-secondary)">MK</span>m.kim@acme.dev</td><td><span class="badge">admin</span></td><td class="mono faint" style="font-size:var(--text-xs)">gpu-01</td><td class="faint small">1h ago</td></tr>
-            <tr><td><span class="avatar" style="width:24px;height:24px;font-size:var(--text-xs);display:inline-flex;vertical-align:-5px;margin-right:8px;background:var(--color-ink-secondary)">AS</span>a.silva@acme.dev</td><td><span class="badge">member</span></td><td class="mono faint" style="font-size:var(--text-xs)">—</td><td class="faint small">Nov 29</td></tr>
+            <tr><td><span class="avatar avatar--sm">JD</span>j.doe@acme.dev</td><td><span class="badge">owner</span></td><td class="mono faint small">all</td><td class="faint small">now</td></tr>
+            <tr><td><span class="avatar avatar--sm avatar--alt">MK</span>m.kim@acme.dev</td><td><span class="badge">admin</span></td><td class="mono faint small">gpu-01</td><td class="faint small">1h ago</td></tr>
+            <tr><td><span class="avatar avatar--sm avatar--alt">AS</span>a.silva@acme.dev</td><td><span class="badge">member</span></td><td class="mono faint small">—</td><td class="faint small">Nov 29</td></tr>
           </tbody>
         </table>
       </section>
 
-      <section class="card card--pad-lg section-gap" style="border-color:var(--color-error)">
-        <h2 class="panel__title" style="color:var(--color-error)">Danger zone</h2>
+      <section class="card card--pad-lg section-gap card--danger">
+        <h2 class="panel__title text-error">Danger zone</h2>
         <div class="row-between">
           <p class="muted small">Delete workspace and all compiled artifacts. This revokes 3 API keys and 2 endpoints. Cannot be undone.</p>
           <button disabled class="btn btn--danger btn--sm" type="button">Delete workspace</button>

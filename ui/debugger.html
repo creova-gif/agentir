@@ -15,10 +15,10 @@
   <header class="topbar">
     <div class="topbar__brand">
       <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="2" y="2" width="9" height="9" rx="2" style="fill:var(--color-accent)"/>
-        <rect x="13" y="2" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
-        <rect x="2" y="13" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
-        <rect x="13" y="13" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
+        <rect x="2" y="2" width="9" height="9" rx="2"/ class="mark-a">
+        <rect x="13" y="2" width="9" height="9" rx="2"/ class="mark-m">
+        <rect x="2" y="13" width="9" height="9" rx="2"/ class="mark-m">
+        <rect x="13" y="13" width="9" height="9" rx="2"/ class="mark-m">
       </svg>
       <span class="topbar__wordmark">AgentIR</span>
       <span class="muted small">Console</span>
@@ -31,7 +31,7 @@
       <a class="tab" href="settings.html">Settings</a>
       <a class="tab" href="billing.html">Billing</a>
     </nav>
-    <span class="faint mono" style="font-size:var(--text-xs)">dev@agentir.dev</span>
+    <span class="faint mono small">dev@agentir.dev</span>
   </header>
 
   <div class="shell">
@@ -46,19 +46,19 @@
         <p class="page-head__sub" id="dbg-sub">trace a compiled artifact, step through the real masks</p>
       </div>
 
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+      <div class="chip-row u-mb-3">
         <input id="tok-input" placeholder="/path/to/tokenizer.json" aria-label="Tokenizer path"
-          style="flex:1;min-width:220px;background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:8px 10px;font-family:var(--font-mono);font-size:12px">
+          class="field-code field-grow">
         <select id="policy-select" aria-label="Decode policy"
-          style="background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:8px 10px;font-family:var(--font-mono);font-size:12px">
+          class="field-code">
           <option value="greedy">greedy</option>
           <option value="walk">walk</option>
         </select>
         <input id="steps-input" type="number" value="64" min="1" max="512" aria-label="Max steps"
-          style="width:90px;background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:8px 10px;font-family:var(--font-mono);font-size:12px">
+          class="field-code field-num">
         <button class="btn btn--primary btn--sm" id="btn-trace" type="button">Run trace</button>
       </div>
-      <p class="faint small" id="trace-status" style="margin-bottom:10px"></p>
+      <p class="faint small u-mb-3" id="trace-status"></p>
 
       <div class="dbg">
         <section class="panel" aria-label="Token stream">
@@ -67,10 +67,10 @@
             <span class="panel__label" id="stream-label"></span>
           </div>
           <div id="stream"><span class="faint small">run a trace to inspect real steps</span></div>
-          <div style="border-top:1px solid var(--color-border);padding-top:14px;margin-top:8px">
-            <p class="panel__label" style="margin-bottom:8px">FSM state</p>
-            <p class="mono" style="font-size:12px" id="fsm-state">—</p>
-            <p class="faint small" style="margin-top:4px" id="fsm-detail"></p>
+          <div class="panel-foot">
+            <p class="panel__label u-mb-2">FSM state</p>
+            <p class="mono small" id="fsm-state">—</p>
+            <p class="faint small u-mt-1" id="fsm-detail"></p>
           </div>
         </section>
 
@@ -80,12 +80,12 @@
             <span class="panel__label" id="mask-label"></span>
           </div>
           <div id="mask-rows"><span class="faint small">select a step</span></div>
-          <div class="mask-row" aria-hidden="true" id="mask-cells" style="gap:3px;margin-top:12px"></div>
+          <div class="mask-row" aria-hidden="true" id="mask-cells"></div>
           <p class="cli-footer" id="cli-line">$ agentir explain &lt;artifact&gt; --step N</p>
         </section>
       </div>
 
-      <p class="faint small">Mask legend: <span class="mono">blue</span> = allowed · <span class="mono" style="color:var(--color-accent-ink)">amber</span> = active · <span class="mono">gray</span> = blocked. State is never color-only — verdicts carry ALLOW/BLOCK text.</p>
+      <p class="faint small">Mask legend: <span class="mono">blue</span> = allowed · <span class="mono text-accent">amber</span> = active · <span class="mono">gray</span> = blocked. State is never color-only — verdicts carry ALLOW/BLOCK text.</p>
     </main>
   </div>
 
@@ -200,7 +200,8 @@
     const tok = $("tok-input").value.trim();
     if (!tok) {
       $("trace-status").textContent = "set a tokenizer.json path first";
-      $("trace-status").style.color = "var(--color-warning)";
+      $("trace-status").classList.remove("is-ok","is-err","is-warn");
+      $("trace-status").classList.add("is-warn");
       return;
     }
     if (!selectedAir) {
@@ -208,7 +209,7 @@
       return;
     }
     $("trace-status").textContent = "tracing…";
-    $("trace-status").style.color = "";
+    $("trace-status").classList.remove("is-ok","is-err","is-warn");
     $("btn-trace").disabled = true;
     try {
       const r = await api("/api/trace", {
@@ -225,10 +226,12 @@
       $("trace-status").textContent = r.error
         ? `stopped: ${r.error}`
         : `${steps.length} steps · ${r.elapsed_ms} ms${r.finished ? " · finished" : ""}`;
-      $("trace-status").style.color = r.error ? "var(--color-warning)" : "var(--color-success)";
+      $("trace-status").classList.remove("is-ok","is-err","is-warn");
+      $("trace-status").classList.add(r.error ? "is-warn" : "is-ok");
     } catch (e) {
       $("trace-status").textContent = "error: " + e.message;
-      $("trace-status").style.color = "var(--color-error)";
+      $("trace-status").classList.remove("is-ok","is-err","is-warn");
+      $("trace-status").classList.add("is-err");
     } finally {
       $("btn-trace").disabled = false;
     }

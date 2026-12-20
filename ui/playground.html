@@ -15,10 +15,10 @@
   <header class="topbar">
     <div class="topbar__brand">
       <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="2" y="2" width="9" height="9" rx="2" style="fill:var(--color-accent)"/>
-        <rect x="13" y="2" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
-        <rect x="2" y="13" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
-        <rect x="13" y="13" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
+        <rect x="2" y="2" width="9" height="9" rx="2"/ class="mark-a">
+        <rect x="13" y="2" width="9" height="9" rx="2"/ class="mark-m">
+        <rect x="2" y="13" width="9" height="9" rx="2"/ class="mark-m">
+        <rect x="13" y="13" width="9" height="9" rx="2"/ class="mark-m">
       </svg>
       <span class="topbar__wordmark">AgentIR</span>
       <span class="muted small">Console</span>
@@ -31,15 +31,15 @@
       <a class="tab" href="settings.html">Settings</a>
       <a class="tab" href="billing.html">Billing</a>
     </nav>
-    <span class="faint mono" style="font-size:var(--text-xs)" id="server-status">local</span>
+    <span class="faint mono small" id="server-status">local</span>
   </header>
 
   <div class="shell">
     <aside class="sidebar">
       <p class="sidebar__label">Schema</p>
-      <button class="sidebar__link" type="button" style="width:100%;text-align:left" data-schema="toolcall">tool-call.json</button>
-      <button class="sidebar__link" type="button" style="width:100%;text-align:left" data-schema="order">order.schema.json</button>
-      <p class="sidebar__label" style="margin-top:16px">Artifacts</p>
+      <button class="sidebar__link" type="button" data-schema="toolcall">tool-call.json</button>
+      <button class="sidebar__link" type="button" data-schema="order">order.schema.json</button>
+      <p class="sidebar__label u-mt-4">Artifacts</p>
       <div id="artifact-list"><span class="faint small">loading…</span></div>
     </aside>
 
@@ -53,20 +53,20 @@
         </div>
       </div>
 
-      <div class="panes" style="grid-template-columns: 1fr;">
+      <div class="panes panes--stack">
         <section class="pane" aria-label="Schema input">
           <div class="pane__head">
             <span class="pane__label">SCHEMA · agentir-schema/0.1</span>
             <span class="pane__stat" id="schema-status"></span>
           </div>
-          <textarea id="schema-input" spellcheck="false" aria-label="Schema JSON" style="width:100%;min-height:180px;background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:12px;font-family:var(--font-mono);font-size:12px;line-height:1.5;resize:vertical"></textarea>
-          <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
-            <input id="tok-input" placeholder="/path/to/tokenizer.json" aria-label="Tokenizer path" style="flex:1;min-width:220px;background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:8px 10px;font-family:var(--font-mono);font-size:12px">
-            <select id="policy-select" aria-label="Decode policy" style="background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:8px 10px;font-family:var(--font-mono);font-size:12px">
+          <textarea id="schema-input" spellcheck="false" aria-label="Schema JSON" class="field-code field-code--area"></textarea>
+          <div class="chip-row u-mt-2">
+            <input id="tok-input" placeholder="/path/to/tokenizer.json" aria-label="Tokenizer path" class="field-code field-grow">
+            <select id="policy-select" aria-label="Decode policy" class="field-code">
               <option value="greedy">greedy (completion-seeking)</option>
               <option value="walk">walk (adversarial coverage probe)</option>
             </select>
-            <input id="steps-input" type="number" value="512" min="1" max="4096" aria-label="Max steps" style="width:90px;background:var(--color-surface);color:var(--color-ink);border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:8px 10px;font-family:var(--font-mono);font-size:12px">
+            <input id="steps-input" type="number" value="512" min="1" max="4096" aria-label="Max steps" class="field-code field-num">
           </div>
         </section>
 
@@ -137,7 +137,8 @@
 
   function setStatus(el, text, ok) {
     el.textContent = text;
-    el.style.color = ok === false ? "var(--color-error)" : "var(--color-success-ink)";
+    el.classList.remove("is-ok", "is-err", "is-warn");
+    el.classList.add(ok === false ? "is-err" : "is-ok");
   }
 
   $("btn-validate").onclick = async () => {
@@ -179,7 +180,8 @@
     const tok = $("tok-input").value.trim();
     if (!tok) {
       $("decode-status").textContent = "set a tokenizer.json path first";
-      $("decode-status").style.color = "var(--color-warning)";
+      $("decode-status").classList.remove("is-ok","is-err","is-warn");
+      $("decode-status").classList.add("is-warn");
       return;
     }
     $("decode-status").textContent = "decoding…";
@@ -208,11 +210,12 @@
       $("decode-status").textContent = r.finished
         ? `complete in ${r.elapsed_ms} ms`
         : (r.error ? `incomplete: ${r.error}` : `stopped at ${r.max_steps} steps`);
-      $("decode-status").style.color = r.finished
-        ? "var(--color-success-ink)" : "var(--color-accent-ink)";
+      $("decode-status").classList.remove("is-ok","is-err","is-warn");
+      $("decode-status").classList.add(r.finished ? "is-ok" : "is-warn");
     } catch (e) {
       $("decode-status").textContent = "error: " + e.message;
-      $("decode-status").style.color = "var(--color-error)";
+      $("decode-status").classList.remove("is-ok","is-err","is-warn");
+      $("decode-status").classList.add("is-err");
     } finally {
       $("btn-run").disabled = false;
     }

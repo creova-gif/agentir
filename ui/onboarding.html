@@ -15,17 +15,17 @@
   <header class="topbar">
     <div class="topbar__brand">
       <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="2" y="2" width="9" height="9" rx="2" style="fill:var(--color-accent)"/>
-        <rect x="13" y="2" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
-        <rect x="2" y="13" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
-        <rect x="13" y="13" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
+        <rect x="2" y="2" width="9" height="9" rx="2"/ class="mark-a">
+        <rect x="13" y="2" width="9" height="9" rx="2"/ class="mark-m">
+        <rect x="2" y="13" width="9" height="9" rx="2"/ class="mark-m">
+        <rect x="13" y="13" width="9" height="9" rx="2"/ class="mark-m">
       </svg>
-      <span style="font-family:var(--font-display);font-weight:700">AgentIR</span>
+      <span class="brand-wordmark">AgentIR</span>
       <span class="sep">/</span>
       <span class="ws">Workspace setup</span>
     </div>
     <div class="topbar__right">
-      <span class="mono faint" style="font-size:var(--text-xs)">Step 2 of 3 · Connect inference</span>
+      <span class="mono faint small">Step 2 of 3 · Connect inference</span>
     </div>
   </header>
 
@@ -45,13 +45,13 @@
         <span class="onboard__side-text">Compile a schema, run it in the playground</span>
       </div>
       <p class="onboard__side-note">AgentIR sits between your agent framework and your inference server. Nothing leaves your endpoint unless you say so.</p>
-      <code class="mono" style="font-size:var(--text-xs);color:var(--color-ink-secondary)">$ pip install agentir
+      <code class="mono cli-sample">$ pip install agentir
 $ agentir doctor</code>
     </aside>
 
     <main class="onboard__main">
       <div class="onboard__card">
-        <div class="notice notice--warn" style="text-align:left">
+        <div class="notice notice--warn u-ta-left">
           <span><strong>Design preview.</strong> Endpoint management ships in a later
           phase — controls are disabled and the check below is illustrative.</span>
         </div>
@@ -80,9 +80,9 @@ $ agentir doctor</code>
           <input disabled class="input mono" id="endpoint" type="url" value="http://gpu-01.internal:8000/v1">
         </div>
 
-        <div class="section-gap" style="gap:10px">
-          <div class="verify" style="opacity:.6">
-            <span class="verify__dot" aria-hidden="true" style="background:var(--color-ink-faint)"></span>
+        <div class="section-gap u-gap-3">
+          <div class="verify u-dim">
+            <span class="verify__dot verify__dot--off" aria-hidden="true"></span>
             Endpoint check not run — preview only
           </div>
           <p class="mask-preview-label">token mask preview — blue = allowed · amber = active · gray = blocked</p>

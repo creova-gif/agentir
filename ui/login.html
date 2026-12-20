@@ -16,12 +16,12 @@
     <div class="auth__card">
       <div class="auth__brand">
         <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="2" y="2" width="9" height="9" rx="2" style="fill:var(--color-accent)"/>
-          <rect x="13" y="2" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
-          <rect x="2" y="13" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
-          <rect x="13" y="13" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
+          <rect x="2" y="2" width="9" height="9" rx="2"/ class="mark-a">
+          <rect x="13" y="2" width="9" height="9" rx="2"/ class="mark-m">
+          <rect x="2" y="13" width="9" height="9" rx="2"/ class="mark-m">
+          <rect x="13" y="13" width="9" height="9" rx="2"/ class="mark-m">
         </svg>
-        <span style="font-family:var(--font-display);font-weight:700;font-size:20px">AgentIR</span>
+        <span class="brand-wordmark--lg">AgentIR</span>
       </div>
 
       <div>
@@ -29,13 +29,13 @@
         <p class="auth__sub">Grammar-constrained inference, compiled.</p>
       </div>
 
-      <div class="notice notice--warn" style="text-align:left">
+      <div class="notice notice--warn u-ta-left">
         <span><strong>Design preview.</strong> The local console has no accounts — this
         screen shows the intended auth flow with controls disabled.
         <a href="playground.html">Enter the playground</a>.</span>
       </div>
 
-      <form class="section-gap" style="gap:14px" onsubmit="return false">
+      <form class="section-gap u-gap-4" onsubmit="return false">
         <div class="field">
           <label class="field__label" for="email">Work email</label>
           <input disabled class="input" id="email" type="email" placeholder="you@company.com" autocomplete="email">
@@ -43,11 +43,11 @@
         <div class="field">
           <div class="row-between">
             <label class="field__label" for="password">Password</label>
-            <span class="faint small" style="font-size:var(--text-xs)">Forgot password?</span>
+            <span class="faint small small">Forgot password?</span>
           </div>
           <input disabled class="input" id="password" type="password" placeholder="••••••••••" autocomplete="current-password">
         </div>
-        <button disabled class="btn btn--primary" type="submit" style="width:100%">Sign in</button>
+        <button disabled class="btn btn--primary u-w-full" type="submit">Sign in</button>
       </form>
 
       <div class="divider">or continue with</div>

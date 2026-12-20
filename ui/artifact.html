@@ -15,10 +15,10 @@
   <header class="topbar">
     <div class="topbar__brand">
       <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="2" y="2" width="9" height="9" rx="2" style="fill:var(--color-accent)"/>
-        <rect x="13" y="2" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
-        <rect x="2" y="13" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
-        <rect x="13" y="13" width="9" height="9" rx="2" style="fill:var(--color-mask-blocked)"/>
+        <rect x="2" y="2" width="9" height="9" rx="2"/ class="mark-a">
+        <rect x="13" y="2" width="9" height="9" rx="2"/ class="mark-m">
+        <rect x="2" y="13" width="9" height="9" rx="2"/ class="mark-m">
+        <rect x="13" y="13" width="9" height="9" rx="2"/ class="mark-m">
       </svg>
       <span class="topbar__wordmark">AgentIR</span>
       <span class="muted small">Console</span>
@@ -31,14 +31,14 @@
       <a class="tab" href="settings.html">Settings</a>
       <a class="tab" href="billing.html">Billing</a>
     </nav>
-    <span class="faint mono" style="font-size:var(--text-xs)">dev@agentir.dev</span>
+    <span class="faint mono small">dev@agentir.dev</span>
   </header>
 
   <div class="shell">
     <aside class="sidebar">
       <p class="sidebar__label">Artifacts</p>
       <a class="sidebar__link" href="artifacts.html">All artifacts</a>
-      <p class="sidebar__label" style="margin-top:16px">This artifact</p>
+      <p class="sidebar__label u-mt-4">This artifact</p>
       <a class="sidebar__link sidebar__link--active" href="#" id="nav-overview">Overview</a>
       <a class="sidebar__link" href="#" id="nav-debug">Mask debugger</a>
       <a class="sidebar__link" href="#" id="nav-download">Export bundle</a>
@@ -47,11 +47,11 @@
     <main class="main section-gap" id="main" hidden>
       <div class="page-head row-between">
         <div>
-          <div class="row-between" style="gap:12px">
-            <h1 class="page-head__title mono" style="font-size:22px" id="a-name"></h1>
+          <div class="row-between u-gap-3">
+            <h1 class="page-head__title mono artifact-id" id="a-name"></h1>
             <span id="a-badge"></span>
           </div>
-          <p class="page-head__sub mono" style="font-size:var(--text-xs)" id="a-sub"></p>
+          <p class="page-head__sub mono small" id="a-sub"></p>
         </div>
         <div class="btn-row">
           <a class="btn btn--ghost btn--sm" href="#" id="btn-debug">Open in debugger</a>
@@ -62,16 +62,16 @@
       <div class="grid-3">
         <section class="panel">
           <p class="panel__label">Artifact</p>
-          <dl class="kv" style="margin-top:8px">
+          <dl class="kv u-mt-2">
             <dt>dialect</dt><dd class="mono" id="k-dialect"></dd>
             <dt>air version</dt><dd class="mono" id="k-airv"></dd>
             <dt>tokenizer</dt><dd class="mono" id="k-tok"></dd>
-            <dt>sha256</dt><dd class="mono" id="k-sha" style="font-size:var(--text-xs);word-break:break-all"></dd>
+            <dt>sha256</dt><dd class="mono sha" id="k-sha"></dd>
           </dl>
         </section>
         <section class="panel">
           <p class="panel__label">Mask table</p>
-          <dl class="kv" style="margin-top:8px">
+          <dl class="kv u-mt-2">
             <dt>states</dt><dd class="mono" id="k-states"></dd>
             <dt>unique masks</dt><dd class="mono" id="k-masks"></dd>
             <dt>vocab</dt><dd class="mono" id="k-vocab"></dd>
@@ -81,7 +81,7 @@
         </section>
         <section class="panel">
           <p class="panel__label">Schema coverage</p>
-          <dl class="kv" style="margin-top:8px">
+          <dl class="kv u-mt-2">
             <dt>fields</dt><dd class="mono" id="k-fields"></dd>
             <dt>required</dt><dd class="mono" id="k-required"></dd>
             <dt>enums</dt><dd class="mono" id="k-enums"></dd>
@@ -187,15 +187,15 @@
 
     $("f-count").textContent = d.fields.length + " top-level";
     $("f-body").innerHTML = d.fields.map(f =>
-      `<tr><td class="mono" style="font-size:12px">${f.name}</td>` +
-      `<td>${f.required ? '<span class="badge badge--verified" style="height:18px;padding:0 6px">required</span>' : '<span class="badge badge--draft" style="height:18px;padding:0 6px">optional</span>'}</td>` +
-      `<td class="mono faint" style="font-size:var(--text-xs)">${f.kind || "?"}</td></tr>`
+      `<tr><td class="mono small">${f.name}</td>` +
+      `<td>${f.required ? '<span class="badge badge--verified badge--sm">required</span>' : '<span class="badge badge--draft badge--sm">optional</span>'}</td>` +
+      `<td class="mono faint small">${f.kind || "?"}</td></tr>`
     ).join("") || '<tr><td colspan="3" class="faint">no fields</td></tr>';
 
     $("r-body").innerHTML = d.runs.map(r =>
-      `<tr><td class="mono" style="font-size:12px">${r.run_id}</td>` +
-      `<td class="mono faint" style="font-size:var(--text-xs)">${r.kind}</td>` +
-      `<td class="mono faint" style="font-size:var(--text-xs)">${r.policy || "—"}</td>` +
+      `<tr><td class="mono small">${r.run_id}</td>` +
+      `<td class="mono faint small">${r.kind}</td>` +
+      `<td class="mono faint small">${r.policy || "—"}</td>` +
       `<td class="num mono">${num(r.steps)}</td>` +
       `<td class="num mono">${fmtUs(r.mean_us)}</td>` +
       `<td>${r.error ? '<span class="badge badge--failed"><span class="glyph">✗</span>error</span>' : r.finished ? '<span class="badge badge--verified"><span class="glyph">✓</span>finished</span>' : '<span class="badge badge--stale"><span class="glyph">!</span>partial</span>'}</td>` +
