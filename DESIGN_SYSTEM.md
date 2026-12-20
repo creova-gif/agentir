@@ -1,7 +1,7 @@
 # DESIGN_SYSTEM.md — AgentIR Tokens & Foundations
 
 Source of truth: Paper file `01M8Z5D67VTMGF3165992C5KHR`, tokens collection
-(74 tokens). This file is the human-readable mirror; generated code tokens
+(76 tokens). This file is the human-readable mirror; generated code tokens
 live in `src/design/tokens.*` once the frontend lands (see
 `docs/design/IMPLEMENTATION_MAPPING.md`).
 

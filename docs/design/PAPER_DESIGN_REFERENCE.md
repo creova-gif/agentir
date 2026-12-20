@@ -5,7 +5,7 @@
 - **Paper file:** "AgentIR — Brand & Product Design"
 - **File ID:** `01M8Z5D67VTMGF3165992C5KHR`
 - **URL:** https://app.paper.design/file/01M8Z5D67VTMGF3165992C5KHR
-- **Tokens:** 74 design tokens (32 color + 42 type/spacing/layout) in the
+- **Tokens:** 76 design tokens (33 color + 43 type/spacing/layout) in the
   file's tokens collection.
 - **Design version:** v1.0 — initial complete pass, 2025-06.
 

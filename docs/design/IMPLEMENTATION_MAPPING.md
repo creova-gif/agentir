@@ -5,7 +5,7 @@ screen. `design_version` = Paper file version/date; `impl_version` = code.
 
 ## Token pipeline
 
-Paper tokens (74) → export CSS custom properties + JSON →
+Paper tokens (76) → export CSS custom properties + JSON →
 `src/design/tokens.css`, `src/design/tokens.json` (frontend TBD — see
 SCREEN_INVENTORY for stack decision) → Tailwind/CSS-var mapping per
 `DESIGN_SYSTEM.md`.
@@ -54,7 +54,7 @@ cli/src/output/  theme.rs (ANSI), render.rs (ResultLine/FixHint)
 
 | Surface | design_version | impl_version | discrepancies |
 |---|---|---|---|
-| Tokens | Paper v1.0 (74) | — | none yet |
+| Tokens | Paper v1.0 (76) | — | none yet |
 | Playground | Paper v1.0 | — | — |
 | Debugger | Paper v1.0 | — | — |
 | CLI theme | Paper v1.0 | — | — |
