@@ -1,0 +1,70 @@
+{
+  "benchmark": "mask_compare_greedy",
+  "schema": "examples/tool_call.schema.json",
+  "tokenizer": "/tmp/qwen-tokenizer.json",
+  "vocab_size": 151665,
+  "max_steps": 512,
+  "repeats": 5,
+  "agentir": {
+    "init_s": 0.23045854100200813,
+    "vocab": 151665,
+    "mask_api": "mask_words",
+    "artifact": "/tmp/tool-call.air",
+    "policy": "walk",
+    "steps_completed": 512,
+    "finish_ok": false,
+    "cliff_steps_over_1ms": 204,
+    "step_latency": {
+      "n": 2560,
+      "mean_us": 2106.182,
+      "p50_us": 129.041,
+      "p95_us": 21380.916,
+      "p99_us": 32201.75,
+      "max_us": 93013.25
+    },
+    "error": "IncompleteOutputError: partial lexeme pending at end of generation",
+    "table_hits": 2360,
+    "live_computes": 200,
+    "table_hit_rate": 0.9219,
+    "miss_classes": {
+      "str-prefix": 200
+    }
+  },
+  "xgrammar": {
+    "compile_s": 0.007873041002312675,
+    "tokenizer_info_s": 0.2790162499950384,
+    "vocab": 151665,
+    "steps_completed": 449,
+    "finish_ok": true,
+    "step_latency": {
+      "n": 2245,
+      "mean_us": 126.967,
+      "p50_us": 123.417,
+      "p95_us": 136.416,
+      "p99_us": 199.208,
+      "max_us": 977.542
+    },
+    "error": null
+  },
+  "llguidance": {
+    "compile_s": 1.4874996850267053e-05,
+    "tokenizer_info_s": 0.6962469999998575,
+    "vocab": 151665,
+    "steps_completed": 448,
+    "finish_ok": true,
+    "step_latency": {
+      "n": 2240,
+      "mean_us": 143.054,
+      "p50_us": 137.041,
+      "p95_us": 187.25,
+      "p99_us": 239.584,
+      "max_us": 1423.333
+    },
+    "error": null
+  },
+  "agentir_mean_us": 2106.182,
+  "xgrammar_mean_us": 126.967,
+  "ratio_agentir_over_xgrammar": 16.59,
+  "llguidance_mean_us": 143.054,
+  "ratio_agentir_over_llguidance": 14.72
+}

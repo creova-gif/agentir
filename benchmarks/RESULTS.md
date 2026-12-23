@@ -566,3 +566,55 @@ review's ~6–10min estimate (that assumed slower hardware + cold
 registry). The wheel/binary publish path remains the multi-second
 target; `cargo install --path crates/agentir-cli --locked` is the
 documented install route today.
+
+## Second external baseline — LLGuidance three-way (2026-12-23)
+
+`mask_compare.py` now benches **agentir vs xgrammar vs llguidance**
+(1.11.0) on the same schema/tokenizer/policy — the first
+two-baseline comparison. Schema `examples/tool_call.schema.json`,
+Qwen2.5-0.5B tokenizer (151,665 vocab, sha256-pinned), 512 steps ×
+5 repeats per engine, Apple Silicon, Python 3.11.
+
+Raw JSON: `results/mask_compare_qwen151k_{walk_r1,walk_table_r1,greedy_table_r1}.json`.
+
+### Walk policy (adversarial pseudo-random — worst case)
+
+| engine | path | mean µs/step | p50 | p95 | p99 | ratio vs agentir |
+|---|---|---|---|---|---|---|
+| agentir | live compile, no table | 5,944 | 188 | 35,349 | 100,201 | 1.00 |
+| agentir | `.air` + mask table (197 states, 92.2% hits) | 2,106 | 129 | 21,381 | 32,202 | 1.00 |
+| xgrammar | GrammarMatcher | 186 / 127 | 144 / 123 | 318 / 136 | 595 / 199 | ~16–32× faster on mean |
+| llguidance | LLMatcher | 209 / 143 | 178 / 137 | 390 / 187 | 660 / 240 | ~15–28× faster on mean |
+
+(two agentir rows = live vs table runs; baseline cols = same runs.)
+
+The walk result is an **honest negative**: on adversarial trajectories
+agentir's `str-prefix` escape states miss the 2M-budget table (200 of
+2,560 steps, p95 21ms) and live `compute_mask` is ~30× the baselines.
+**The p50 stays at parity** (129µs vs 123–137µs) — the tail, not the
+typical step, is the gap.
+
+### Greedy policy (realistic trajectory) — table path
+
+| engine | mean µs/step | p50 | p95 | p99 | notes |
+|---|---|---|---|---|---|
+| agentir | 683 | **250** | 579 | 14,940 | 100% table hits; 88 steps >1ms |
+| xgrammar | 325 | 263 | 537 | 735 | tight tail |
+| llguidance | 379 | 276 | 578 | 954 | tight tail |
+
+**On the realistic trajectory agentir's median beats both baselines**
+(250 vs 263/276µs at 100% table-hit rate) while its mean loses on a
+sparse >1ms tail (p99 15ms, max 76ms — decode-path overhead on dense
+allowed sets, not live computes: `live_computes = 0`).
+
+### Honest read
+
+- Quotable: **p50 parity-to-advantage vs both baselines** on
+  realistic trajectories; 100% table-hit rate at 151k vocab.
+- Not quotable: mean-latency wins — the tail (escape states on walk,
+  dense-mask steps on greedy) keeps agentir 1.8–32× slower on mean
+  depending on policy. The gap is the *variance*, not the median.
+- Fixes that would move the mean: str-prefix/escape table coverage
+  (bigger budget or coverage-directed states), and the dense-mask
+  fast path (numpy unpack dominates table-hit steps at large
+  allowed sets).
