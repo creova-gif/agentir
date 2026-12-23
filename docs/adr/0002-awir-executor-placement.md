@@ -52,3 +52,15 @@ exists.
 - Failure mode: consumers treat the reference executor as the
   production runtime → mitigate via docs wording ("reference") and
   keeping execution behind traits so swapping is non-breaking.
+
+## Amendment — 2026-12-22
+
+`branch` now executes when it declares `cases` (literal `eq` matching
+on a JSON-pointer `condition` resolved against the predecessor's
+output, plus an optional `default` arm; case targets must be declared
+control successors). This is consistent with the original decision:
+single-successor routing is still an executor concern, while
+`parallel_join` — the part that genuinely requires a scheduler — stays
+`IRUnsupported`. Imported `router:*` conditions carry no cases and
+still reject honestly. See `docs/architecture/AW_IR.md` §Branch
+semantics.

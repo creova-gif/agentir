@@ -60,9 +60,32 @@ them.
 | `terminate`    | Workflow end; emits final output                   | `output_from` |
 
 v0 executor supports the **sequential chain** `llm_step → tool_call → … →
-terminate`. `branch` and `parallel_join` parse and validate but the
-executor rejects them with `IRUnsupported` — the format reserves them;
-the executor grows into them in Phase 2b.
+terminate` plus **`branch` routing with declared cases** (below).
+`parallel_join` parses and validates but the executor rejects it with
+`IRUnsupported` — fan-out is a scheduler decision (ADR-0002), not an
+executor one.
+
+### Branch semantics
+
+`{"type":"branch","condition":"<ptr>","cases":[{"eq":<lit>,"to":<node>} |
+{"default":true,"to":<node>}]}`. `condition` is a JSON pointer
+(`"/severity"`; a bare `"severity"` is treated as `"/severity"`) resolved
+against the **sole control predecessor's output**, which must be JSON.
+Cases evaluate in order: first `eq` equal to the resolved value wins; a
+`default` case is the fallback. Guarantees, all checked loudly:
+
+- every `cases[].to` must be a declared **control successor** of the
+  branch (load-time `IRInvalid`) — edges remain the honest control
+  graph; cases only select among it;
+- a control successor no case reaches is a load-time **warning**
+  (dead path, visible not silent);
+- resolved value matches no case and no `default` exists →
+  runtime `IRInvalid` dead-end — never a guessed route;
+- a branch with **no cases** (e.g. an imported `router:*` condition)
+  still parses but fails `IRUnsupported` at execution — the import is
+  lossless, the semantics aren't fabricatable;
+- the routing decision (`resolved` + `took`) is recorded as a `branch`
+  trace event, so evidence capture shows *which* arm ran and *why*.
 
 ## Edges
 
@@ -80,7 +103,9 @@ the executor grows into them in Phase 2b.
 | Edge endpoint not in `nodes`   | `IRInvalid`        |
 | `schema_artifact`/`kv_prefix` ref missing | `ArtifactMissing` / `PrefixInvalid` |
 | Artifact content-hash mismatch | `ArtifactCorrupt`  |
-| Executor hits `branch`/`parallel_join` | `IRUnsupported` |
+| Branch case targets a non-successor | `IRInvalid` (load) |
+| Executor hits `parallel_join`, or a case-less `branch` | `IRUnsupported` |
+| Branch resolves to no case and has no default | `IRInvalid` (runtime) |
 | llm_steps share `kv_prefix` id with different prompts | `PrefixConflict` (load) |
 | `kv_prefix` content diverges across runs sharing a `PrefixCache` | `StalePrefix` (runtime) |
 | Declared `fnv1a:` prefix hash ≠ prompt hash | warning (non-fatal) |
@@ -132,12 +157,15 @@ AW-IR the exchange format (moat-B). `agentir awir import FILE
   object, or a bare `{"name",…,"parameters"}` function). Each function
   becomes `llm_step` (its `parameters` schema) → `tool_call` named after
   the function, chained sequentially to `terminate`. Sequential import
-  is the v0 model — `branch`/`parallel` remain unexecuted.
+  is the v0 model — `parallel` remains unexecuted; `branch` executes
+  when the imported or authored doc declares `cases` (router imports
+  don't, so they still reject honestly).
 - `langgraph` — a `get_graph().to_json()` dump (`{"nodes":[…],
   "edges":[…]}`). `__start__`/`__end__` map to implicit entry +
   `terminate`; plain edges become `control` edges; conditional edges
-  group into a synthetic `branch-<src>` node (parses; the v0 executor
-  rejects it honestly). An optional top-level `schemas` object binds
+  group into a synthetic `branch-<src>` node (parses; since router
+  conditions carry no evaluable `cases`, the executor still rejects
+  it honestly). An optional top-level `schemas` object binds
   `{node_id: schema}` → `llm_step`; unmarked nodes import as
   `tool_call`s (prompts/tool impls live in user code — the dump carries
   none). Cyclic graphs fail DAG validation: v0 has no loop construct.

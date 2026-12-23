@@ -2052,8 +2052,9 @@ fn sequential_plan(
 /// only — llm/tool classification comes from an optional top-level
 /// `schemas` object ({node_id: <json-schema>}); nodes without a schema
 /// import as tool_calls. Conditional edges group into synthetic
-/// `branch-<src>` nodes (v0 parses them, the executor rejects them —
-/// honest non-execution, never silent loss); the raw conditional edge
+/// `branch-<src>` nodes (router conditions carry no evaluable cases,
+/// so the executor still rejects them — honest non-execution, never
+/// silent loss); the raw conditional edge
 /// list is preserved verbatim in meta.imports.langgraph_conditional_edges.
 fn langgraph_plan(input: &serde_json::Value, prompt: &str) -> Result<ImportPlan, String> {
     const START: &str = "__start__";

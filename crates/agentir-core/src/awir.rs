@@ -145,12 +145,27 @@ pub enum AwNodeKind {
         args_schema_artifact: Option<String>,
         input_from: Option<String>,
     },
-    /// Conditional control flow (v0: parses, executor rejects).
-    Branch { condition: String },
+    /// Conditional control flow: `condition` is a JSON pointer into the
+    /// sole control predecessor's output; `cases` route on equality
+    /// (`eq`) or serve as fallback (`default`). A branch with no cases
+    /// (e.g. a `router:*` import) still parses — the executor rejects
+    /// it honestly.
+    Branch {
+        condition: String,
+        cases: Vec<AwBranchCase>,
+    },
     /// Fan-out/fan-in (v0: parses, executor rejects).
     ParallelJoin,
     /// Workflow end; emits the final output.
     Terminate { output_from: Option<String> },
+}
+
+/// One route out of a branch node. `eq = Some(v)` matches when the
+/// resolved condition equals `v`; `eq = None` is the default arm.
+#[derive(Debug)]
+pub struct AwBranchCase {
+    pub eq: Option<serde_json::Value>,
+    pub to: String,
 }
 
 #[derive(Debug)]
@@ -208,11 +223,22 @@ enum RawNodeKind {
     },
     Branch {
         condition: String,
+        #[serde(default)]
+        cases: Vec<RawBranchCase>,
     },
     ParallelJoin,
     Terminate {
         output_from: Option<String>,
     },
+}
+
+/// `{"eq": <literal>, "to": <node>}` or `{"default": true, "to": <node>}`.
+#[derive(Deserialize)]
+struct RawBranchCase {
+    eq: Option<serde_json::Value>,
+    #[serde(default)]
+    default: Option<bool>,
+    to: String,
 }
 
 #[derive(Deserialize)]
@@ -275,7 +301,20 @@ pub fn parse_awir(source: &str) -> Result<AwDoc, AwError> {
                 args_schema_artifact,
                 input_from,
             },
-            RawNodeKind::Branch { condition } => AwNodeKind::Branch { condition },
+            RawNodeKind::Branch { condition, cases } => AwNodeKind::Branch {
+                condition,
+                cases: cases
+                    .into_iter()
+                    .map(|c| AwBranchCase {
+                        eq: if c.default.unwrap_or(false) {
+                            None
+                        } else {
+                            c.eq
+                        },
+                        to: c.to,
+                    })
+                    .collect(),
+            },
             RawNodeKind::ParallelJoin => AwNodeKind::ParallelJoin,
             RawNodeKind::Terminate { output_from } => AwNodeKind::Terminate { output_from },
         };
@@ -402,6 +441,36 @@ pub fn parse_awir(source: &str) -> Result<AwDoc, AwError> {
             to: e.to,
             kind,
         });
+    }
+
+    // Branch cases must route to declared control successors — the edge
+    // set is the honest control graph; cases only select among it.
+    for n in &nodes {
+        if let AwNodeKind::Branch { cases, .. } = &n.kind {
+            let succs: HashSet<&str> = edges
+                .iter()
+                .filter(|e| e.kind == EdgeKind::Control && e.from == n.id)
+                .map(|e| e.to.as_str())
+                .collect();
+            for c in cases {
+                if !succs.contains(c.to.as_str()) {
+                    return Err(AwError::IRInvalid(format!(
+                        "branch `{}` case targets `{}`, which is not a control successor",
+                        n.id, c.to
+                    )));
+                }
+            }
+            if !cases.is_empty() {
+                for s in succs {
+                    if !cases.iter().any(|c| c.to == s) {
+                        warnings.push(format!(
+                            "branch `{}` has control edge to `{s}` no case reaches — dead path",
+                            n.id
+                        ));
+                    }
+                }
+            }
+        }
     }
 
     // Iterative DFS three-color cycle check on control edges.

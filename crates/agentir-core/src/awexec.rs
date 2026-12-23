@@ -391,11 +391,69 @@ impl<'a, V: Vocab + 'static> Executor<'a, V> {
                         generator: self.generator.describe(),
                     });
                 }
-                AwNodeKind::Branch { condition } => {
-                    return Err(AwError::IRUnsupported {
-                        ty: format!("branch ({condition})"),
-                        path: node.id.clone(),
-                    })
+                AwNodeKind::Branch { condition, cases } => {
+                    let preds: Vec<&str> = self
+                        .doc
+                        .edges
+                        .iter()
+                        .filter(|e| e.kind == EdgeKind::Control && e.to == node.id)
+                        .map(|e| e.from.as_str())
+                        .collect();
+                    if preds.len() != 1 {
+                        return Err(AwError::IRInvalid(format!(
+                            "branch `{}` has {} control predecessors — exactly one required",
+                            node.id,
+                            preds.len()
+                        )));
+                    }
+                    if cases.is_empty() {
+                        return Err(AwError::IRUnsupported {
+                            ty: format!(
+                                "branch ({condition}) — no cases declared; imported `router:*` conditions cannot execute"
+                            ),
+                            path: node.id.clone(),
+                        });
+                    }
+                    let input_str = outputs.get(preds[0]).cloned().unwrap_or_default();
+                    let input: serde_json::Value =
+                        serde_json::from_str(&input_str).map_err(|_| {
+                            AwError::IRInvalid(format!(
+                                "branch `{}` input is not JSON — cannot evaluate `{condition}`",
+                                node.id
+                            ))
+                        })?;
+                    let ptr = if condition.starts_with('/') {
+                        condition.clone()
+                    } else {
+                        format!("/{condition}")
+                    };
+                    let resolved = input
+                        .pointer(&ptr)
+                        .cloned()
+                        .unwrap_or(serde_json::Value::Null);
+                    let took = cases
+                        .iter()
+                        .find(|c| c.eq.as_ref() == Some(&resolved))
+                        .or_else(|| cases.iter().find(|c| c.eq.is_none()))
+                        .map(|c| c.to.clone())
+                        .ok_or_else(|| {
+                            AwError::IRInvalid(format!(
+                                "branch `{}` matched no case at `{condition}` (resolved {resolved}) and has no default",
+                                node.id
+                            ))
+                        })?;
+                    self.trace.push(TraceEvent {
+                        node: node.id.clone(),
+                        kind: "branch",
+                        token_ids: vec![],
+                        output: serde_json::json!({"resolved": resolved, "took": took}).to_string(),
+                        tool: None,
+                        kv_prefix: None,
+                        prefix_reused: false,
+                    });
+                    outputs.insert(node.id.clone(), resolved.to_string());
+                    current = took;
+                    continue;
                 }
                 AwNodeKind::ParallelJoin => {
                     return Err(AwError::IRUnsupported {
@@ -637,20 +695,100 @@ mod tests {
         assert_eq!(doc.verification, "verified");
     }
 
-    #[test]
-    fn branch_is_unsupported_at_exec_time() {
-        let air = air_value(r#"{"type":"string"}"#);
-        let d = format!(
+    /// Tool runner that emits fixed JSON — gives a branch real input
+    /// to resolve its condition against.
+    struct JsonTools;
+    impl ToolRunner for JsonTools {
+        fn call(&mut self, _tool: &str, _args_json: &str) -> Result<String, AwError> {
+            Ok(r#"{"severity":"high"}"#.into())
+        }
+    }
+
+    /// gen(tool_call) → b(branch on `severity`) → {hi,lo} → end.
+    fn branch_doc(cases: &str) -> String {
+        format!(
             r#"{{"awir_version":"0.1","workflow_id":"t","version":"0.1.0",
-            "schema_artifacts":[{{"id":"sa1","artifact":{}}}],
-            "nodes":[{{"id":"b","type":"branch","condition":"x"}},
-                     {{"id":"e","type":"terminate"}}],
-            "edges":[{{"from":"b","to":"e"}}]}}"#,
-            serde_json::to_string(&air).unwrap()
-        );
-        let doc = parse_awir(&d).unwrap();
-        let mut ex = Executor::new(&doc, TOY, Box::new(FirstAllowed), Box::new(EchoTools));
+            "nodes":[
+              {{"id":"gen","type":"tool_call","tool":"triage"}},
+              {{"id":"b","type":"branch","condition":"severity","cases":{cases}}},
+              {{"id":"hi","type":"tool_call","tool":"escalate","input_from":"gen"}},
+              {{"id":"lo","type":"tool_call","tool":"log","input_from":"gen"}},
+              {{"id":"end","type":"terminate"}}
+            ],
+            "edges":[
+              {{"from":"gen","to":"b"}},
+              {{"from":"b","to":"hi"}},
+              {{"from":"b","to":"lo"}},
+              {{"from":"hi","to":"end"}},
+              {{"from":"lo","to":"end"}}
+            ]}}"#
+        )
+    }
+
+    #[test]
+    fn branch_without_cases_is_unsupported() {
+        // Imported `router:*` conditions carry no cases — structure parses,
+        // the executor refuses rather than guessing a route.
+        let doc = parse_awir(&branch_doc("[]")).unwrap();
+        let mut ex = Executor::new(&doc, TOY, Box::new(FirstAllowed), Box::new(JsonTools));
         assert!(matches!(ex.run(), Err(AwError::IRUnsupported { .. })));
+    }
+
+    #[test]
+    fn branch_routes_on_eq() {
+        let doc = parse_awir(&branch_doc(
+            r#"[{"eq":"high","to":"hi"},{"default":true,"to":"lo"}]"#,
+        ))
+        .unwrap();
+        let mut ex = Executor::new(&doc, TOY, Box::new(FirstAllowed), Box::new(JsonTools));
+        let res = ex.run().unwrap();
+        assert_eq!(res.executed, vec!["gen", "b", "hi", "end"]);
+        // The routing decision lands in the trace as evidence.
+        let ev = res.trace.iter().find(|e| e.kind == "branch").unwrap();
+        let routing: serde_json::Value = serde_json::from_str(&ev.output).unwrap();
+        assert_eq!(routing["resolved"], "high");
+        assert_eq!(routing["took"], "hi");
+    }
+
+    #[test]
+    fn branch_falls_to_default() {
+        // Resolved "high" matches no `eq` — the default arm wins.
+        let doc = parse_awir(&branch_doc(
+            r#"[{"eq":"low","to":"hi"},{"default":true,"to":"lo"}]"#,
+        ))
+        .unwrap();
+        let mut ex = Executor::new(&doc, TOY, Box::new(FirstAllowed), Box::new(JsonTools));
+        let res = ex.run().unwrap();
+        assert_eq!(res.executed, vec!["gen", "b", "lo", "end"]);
+    }
+
+    #[test]
+    fn branch_dead_end_is_an_honest_error() {
+        // No match and no default → IRInvalid, never a guessed route.
+        let doc = parse_awir(&branch_doc(r#"[{"eq":"low","to":"lo"}]"#)).unwrap();
+        let mut ex = Executor::new(&doc, TOY, Box::new(FirstAllowed), Box::new(JsonTools));
+        assert!(matches!(ex.run(), Err(AwError::IRInvalid(_))));
+    }
+
+    #[test]
+    fn branch_case_must_target_a_control_successor() {
+        // Edges are the truth — a case pointing outside the branch's
+        // declared successors fails at parse time.
+        let d = r#"{"awir_version":"0.1","workflow_id":"t","version":"0.1.0",
+            "nodes":[
+              {"id":"gen","type":"tool_call","tool":"triage"},
+              {"id":"b","type":"branch","condition":"severity",
+               "cases":[{"eq":"high","to":"lo"}]},
+              {"id":"hi","type":"tool_call","tool":"escalate"},
+              {"id":"lo","type":"tool_call","tool":"log"},
+              {"id":"end","type":"terminate"}
+            ],
+            "edges":[
+              {"from":"gen","to":"b"},
+              {"from":"b","to":"hi"},
+              {"from":"hi","to":"end"}
+            ]}"#;
+        assert!(matches!(parse_awir(d), Err(AwError::IRInvalid(_))));
     }
 
     #[test]
