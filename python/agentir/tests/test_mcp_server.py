@@ -58,5 +58,53 @@ class TestMcpErrorChannels(unittest.TestCase):
         self.assertIn("path", r)
 
 
+@unittest.skipUnless(srv is not None, "mcp package or agentir native module not installed")
+class TestMcpInstall(unittest.TestCase):
+    def test_install_merges_preserving_other_servers(self):
+        import json
+        import pathlib
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = pathlib.Path(td) / "mcp.json"
+            cfg_path.write_text(
+                json.dumps({"mcpServers": {"other": {"command": "other-tool"}}})
+            )
+            out_path, cfg, changed = srv.install_client_config(
+                "cursor", path=cfg_path
+            )
+            self.assertTrue(changed)
+            self.assertEqual(out_path, cfg_path)
+            self.assertEqual(
+                cfg["mcpServers"]["other"], {"command": "other-tool"}
+            )
+            entry = cfg["mcpServers"]["agentir"]
+            self.assertTrue(
+                entry["command"].endswith("agentir-mcp")
+                or entry["args"] == ["-m", "agentir.mcp_server"]
+            )
+
+    def test_install_is_idempotent(self):
+        import json
+        import pathlib
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = pathlib.Path(td) / "mcp.json"
+            _, cfg1, changed1 = srv.install_client_config("cursor", path=cfg_path)
+            cfg_path.write_text(json.dumps(cfg1))
+            _, cfg2, changed2 = srv.install_client_config("cursor", path=cfg_path)
+            self.assertTrue(changed1)
+            self.assertFalse(changed2)
+            self.assertIn("agentir", cfg2["mcpServers"])
+
+    def test_install_creates_missing_config(self):
+        import pathlib
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = pathlib.Path(td) / "sub" / "mcp.json"
+            _, cfg, changed = srv.install_client_config("cursor", path=cfg_path)
+            self.assertTrue(changed)
+            self.assertEqual(list(cfg), ["mcpServers"])
+
+
 if __name__ == "__main__":
     unittest.main()

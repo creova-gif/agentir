@@ -25,10 +25,24 @@ path per call — the server holds no tokenizer state.
 | `agentir_inspect_artifact` | `agentir inspect` | `.air` path → IR tree + meta |
 | `agentir_mask_preview` | `MaskSession` | schema + tokenizer.json → live mask sample |
 
-## Claude Desktop
+## One-command client setup
 
+```bash
+agentir-mcp install --client claude   # Claude Desktop
+agentir-mcp install --client cursor   # global ~/.cursor/mcp.json
+```
+
+`install` resolves the absolute `agentir-mcp` entry-point path (desktop
+clients start with a bare `PATH`), merges the `agentir` entry into
+`mcpServers` preserving every other configured server, and is
+idempotent — a second run reports "already configured". `--dry-run`
+prints the merged config without writing. Config paths:
 `~/Library/Application Support/Claude/claude_desktop_config.json`
-(macOS) / `%APPDATA%\Claude\claude_desktop_config.json` (Windows):
+(macOS), `%APPDATA%\Claude\claude_desktop_config.json` (Windows),
+`~/.config/Claude/claude_desktop_config.json` (Linux); Cursor:
+`~/.cursor/mcp.json`. Restart the client after installing.
+
+## Manual config (if not using `install`)
 
 ```json
 {
@@ -40,26 +54,7 @@ path per call — the server holds no tokenizer state.
 }
 ```
 
-If `agentir-mcp` is not on Claude's `PATH` (launched outside a shell),
-use the absolute path — e.g.
-`"command": "/Users/you/.local/bin/agentir-mcp"` or the venv's
-`bin/agentir-mcp`. Restart Claude Desktop after editing.
-
-## Cursor
-
-Project-scoped `.cursor/mcp.json` or global `~/.cursor/mcp.json`:
-
-```json
-{
-  "mcpServers": {
-    "agentir": {
-      "command": "agentir-mcp"
-    }
-  }
-}
-```
-
-Enable under Settings → MCP. Same `PATH` caveat applies.
+For Cursor, enable under Settings → MCP.
 
 ## Generic MCP client
 
@@ -88,8 +83,11 @@ printf '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}\n' | agentir-
   `PYTHON=<py> TOKENIZER=<tokenizer.json> bash scripts/mcp_inspector.sh`.
 - **Verified:** SDK-level protocol loop —
   `scripts/mcp_e2e.py` (official `mcp` Python client, wired into CI).
-- **Not yet verified:** Claude Desktop / Cursor in-client runs with
-  the packaged `agentir-mcp` entry point — that check exercises
-  install + config ergonomics, not the protocol. The config shapes
-  above are the standard ones for those clients; until then treat
-  them as expected-to-work, not proven.
+- **Verified:** `agentir-mcp install --client cursor --dry-run` merges
+  into a real populated `~/.cursor/mcp.json` preserving existing
+  servers (2026-12-23); merge/preserve/idempotency covered by
+  `test_mcp_server.py::TestMcpInstall`.
+- **Not yet verified:** Claude Desktop / Cursor in-client runs —
+  that check exercises the client's own stdio launch, not our code.
+  The emitted config shapes are the standard ones for those clients;
+  until an in-client run lands, treat as expected-to-work, not proven.

@@ -9,7 +9,11 @@ vocab-bound tools, a HuggingFace ``tokenizer.json`` path.
 
 from __future__ import annotations
 
+import argparse
 import json
+import os
+import shutil
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -165,8 +169,82 @@ def agentir_mask_preview(schema_json: str, tokenizer_json_path: str) -> dict:
         return {"ok": False, "error": str(e), **_err_fields(e)}
 
 
+def _client_config_path(client: str) -> Path:
+    if client == "claude":
+        if sys.platform == "darwin":
+            return (
+                Path.home()
+                / "Library/Application Support/Claude/claude_desktop_config.json"
+            )
+        if sys.platform == "win32":
+            return Path(os.environ["APPDATA"]) / "Claude" / "claude_desktop_config.json"
+        return Path.home() / ".config/Claude/claude_desktop_config.json"
+    if client == "cursor":
+        return Path.home() / ".cursor" / "mcp.json"
+    raise ValueError(f"unknown client {client!r}")
+
+
+def _server_entry() -> dict:
+    """Absolute-path launch spec — desktop clients start with a bare
+    PATH, so the resolved entry-point path is baked in."""
+    exe = shutil.which("agentir-mcp")
+    if exe:
+        return {"command": exe}
+    return {"command": sys.executable, "args": ["-m", "agentir.mcp_server"]}
+
+
+def install_client_config(client: str, path: Path | None = None) -> tuple[Path, dict, bool]:
+    """Merge the agentir entry into a desktop client's MCP config.
+
+    Returns (config_path, written_config, changed). Preserves every
+    other server already in mcpServers; idempotent."""
+    cfg_path = path if path is not None else _client_config_path(client)
+    cfg: dict = {}
+    if cfg_path.exists():
+        cfg = json.loads(cfg_path.read_text())
+    servers = cfg.setdefault("mcpServers", {})
+    entry = _server_entry()
+    changed = servers.get("agentir") != entry
+    servers["agentir"] = entry
+    return cfg_path, cfg, changed
+
+
+def _install(client: str, dry_run: bool) -> int:
+    cfg_path, cfg, changed = install_client_config(client)
+    if not changed:
+        print(f"agentir already configured in {cfg_path}")
+        return 0
+    if dry_run:
+        print(f"would write {cfg_path}:")
+        print(json.dumps(cfg, indent=2))
+        return 0
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(json.dumps(cfg, indent=2) + "\n")
+    print(f"wrote {cfg_path} — restart the client to pick up agentir-mcp")
+    return 0
+
+
 def main() -> None:
-    mcp.run()
+    if len(sys.argv) == 1:
+        mcp.run()
+        return
+    parser = argparse.ArgumentParser(prog="agentir-mcp")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    inst = sub.add_parser(
+        "install", help="write this server into a desktop client's MCP config"
+    )
+    inst.add_argument(
+        "--client",
+        choices=["claude", "cursor"],
+        required=True,
+        help="claude = Claude Desktop, cursor = global ~/.cursor/mcp.json",
+    )
+    inst.add_argument(
+        "--dry-run", action="store_true", help="print the merged config, write nothing"
+    )
+    args = parser.parse_args()
+    if args.cmd == "install":
+        sys.exit(_install(args.client, args.dry_run))
 
 
 if __name__ == "__main__":
