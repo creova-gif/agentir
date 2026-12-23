@@ -41,6 +41,10 @@ job_bench() {
     "$AGENTIR" awir run benchmarks/workflows/traces/person-card.awir \
       --tokenizer $T --replay benchmarks/workflows/traces/$t.txt || return 1
   done
+  "$AGENTIR" awir run benchmarks/workflows/metricgate-interpret.awir \
+    --tokenizer $T --replay benchmarks/workflows/traces/metricgate-qwen35-metricquery.txt || return 1
+  "$AGENTIR" awir run benchmarks/workflows/keelway-policy.awir \
+    --tokenizer $T --replay benchmarks/workflows/traces/keelway-policy-qwen35-evidencepolicy.txt || return 1
 }
 
 job_mcp() {

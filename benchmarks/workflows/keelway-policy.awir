@@ -1,0 +1,216 @@
+{
+ "awir_version": "0.1",
+ "edges": [
+  {
+   "from": "gen",
+   "to": "call"
+  },
+  {
+   "from": "call",
+   "to": "done"
+  }
+ ],
+ "meta": {
+  "executions": [
+   {
+    "doc_fingerprint": "debdf89ff7b783f6",
+    "events": [
+     {
+      "artifact_hash": "52a660377a766da0",
+      "kind": "llm_step",
+      "kv_prefix": null,
+      "node": "gen",
+      "output": "{\n  \"bundle_id\": \"evid-bundle-sorvex-labs-v1\",\n  \"org_id\": \"sorvex-labs\",\n  \"version\": 1\n  }",
+      "output_hash": "60e3bfad85bfa2b0",
+      "prefix_reused": false,
+      "schema_artifact": "args-issue_evidence_bundle",
+      "tokens": 42,
+      "tool": null
+     },
+     {
+      "artifact_hash": null,
+      "kind": "tool_call",
+      "kv_prefix": null,
+      "node": "call",
+      "output": "issue_evidence_bundle({\n  \"bundle_id\": \"evid-bundle-sorvex-labs-v1\",\n  \"org_id\": \"sorvex-labs\",\n  \"version\": 1\n  })",
+      "output_hash": "ab2a33be58beb96d",
+      "prefix_reused": false,
+      "schema_artifact": null,
+      "tokens": 0,
+      "tool": "issue_evidence_bundle"
+     },
+     {
+      "artifact_hash": null,
+      "kind": "terminate",
+      "kv_prefix": null,
+      "node": "done",
+      "output": "issue_evidence_bundle({\n  \"bundle_id\": \"evid-bundle-sorvex-labs-v1\",\n  \"org_id\": \"sorvex-labs\",\n  \"version\": 1\n  })",
+      "output_hash": "ab2a33be58beb96d",
+      "prefix_reused": false,
+      "schema_artifact": null,
+      "tokens": 0,
+      "tool": null
+     }
+    ],
+    "executed": [
+     "gen",
+     "call",
+     "done"
+    ],
+    "generator": {
+     "endpoint": "http://localhost:11434/v1",
+     "kind": "openai_chat_completions",
+     "model": "qwen3.5:latest",
+     "response_format": "json_schema"
+    },
+    "output": "issue_evidence_bundle({\n  \"bundle_id\": \"evid-bundle-sorvex-labs-v1\",\n  \"org_id\": \"sorvex-labs\",\n  \"version\": 1\n  })",
+    "output_hash": "ab2a33be58beb96d",
+    "record": "agentir-exec/0.1",
+    "recorded_at": "1798045206",
+    "run_id": "dogfood-keelway-policy-r1",
+    "source_framework": "json-schema",
+    "status": "conformant",
+    "workflow_id": "keelway-evidence-policy",
+    "workflow_version": "0.1.0"
+   }
+  ],
+  "imported_from": "keelway/pkgs/keelway-evidence/keelway_evidence/bundle.py::EvidencePolicy @ 708cfff9",
+  "provenance": "captured real workflow (no PII): EvidencePolicy Pydantic schema exported from keelway_evidence/bundle.py (keelway@708cfff9, evidence-bundle policy surface of the keelway-verify wedge); imported via `agentir awir import`, tokenizer-bound to Qwen 151k, executed live against qwen3.5:latest via Ollama /v1 (response_format=json_schema) \u2014 42 tokens mask-verified, run dogfood-keelway-policy-r1",
+  "purpose": "real Sorvex workflow: Keelway evidence-policy proposer emits an EvidencePolicy consumed by the bundle-issuing path; AW-IR makes the proposal structurally conformant at decode time"
+ },
+ "nodes": [
+  {
+   "id": "gen",
+   "prompt": "You are Keelway's evidence-policy proposer. Map the operator's request to an EvidencePolicy object: 'Issue an evidence bundle for org sorvex-labs at version 1 permitting the shell_exec and file_write tools on the keelway and agent-ir repos, issued 2026-12-23.' Return only the EvidencePolicy object.",
+   "schema_artifact": "args-issue_evidence_bundle",
+   "type": "llm_step"
+  },
+  {
+   "id": "call",
+   "input_from": "gen",
+   "tool": "issue_evidence_bundle",
+   "type": "tool_call"
+  },
+  {
+   "id": "done",
+   "output_from": "call",
+   "type": "terminate"
+  }
+ ],
+ "schema_artifacts": [
+  {
+   "artifact": {
+    "air_version": 1,
+    "dialect": "agentir-schema/0.1",
+    "ir": {
+     "fields": [
+      {
+       "name": "allowed_repos",
+       "required": false,
+       "ty": {
+        "elem": {
+         "kind": "string"
+        },
+        "kind": "array"
+       }
+      },
+      {
+       "name": "allowed_tools",
+       "required": false,
+       "ty": {
+        "elem": {
+         "kind": "string"
+        },
+        "kind": "array"
+       }
+      },
+      {
+       "name": "bundle_id",
+       "required": true,
+       "ty": {
+        "kind": "string"
+       }
+      },
+      {
+       "name": "issued_at",
+       "required": false,
+       "ty": {
+        "kind": "string"
+       }
+      },
+      {
+       "name": "org_id",
+       "required": true,
+       "ty": {
+        "kind": "string"
+       }
+      },
+      {
+       "name": "version",
+       "required": false,
+       "ty": {
+        "kind": "integer"
+       }
+      }
+     ],
+     "kind": "object"
+    },
+    "mask_table": null,
+    "tokenizer": {
+     "fingerprint": 4220434932786877326,
+     "kind": "hf-tokenizer-json",
+     "vocab_size": 151665
+    }
+   },
+   "id": "args-issue_evidence_bundle",
+   "sha256": "52a660377a766da0",
+   "source_schema": {
+    "properties": {
+     "allowed_repos": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Allowed Repos",
+      "type": "array"
+     },
+     "allowed_tools": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Allowed Tools",
+      "type": "array"
+     },
+     "bundle_id": {
+      "title": "Bundle Id",
+      "type": "string"
+     },
+     "issued_at": {
+      "default": "",
+      "title": "Issued At",
+      "type": "string"
+     },
+     "org_id": {
+      "title": "Org Id",
+      "type": "string"
+     },
+     "version": {
+      "default": 1,
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "bundle_id",
+     "org_id"
+    ],
+    "title": "EvidencePolicy",
+    "type": "object"
+   }
+  }
+ ],
+ "source_framework": "json-schema",
+ "version": "0.1.0",
+ "workflow_id": "keelway-evidence-policy"
+}

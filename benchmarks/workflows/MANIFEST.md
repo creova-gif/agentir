@@ -27,6 +27,7 @@ same agentir build.
 | `order-lookup.awir` | llm_step → tool_call → terminate | enum + integer fields; single-step replay conformance | `awir validate` + replay (20 tokens, mask-checked) |
 | `../examples/support-triage.awir` | llm_step → tool_call → terminate | reference workflow (kept in examples) | `awir validate` + `--replay` e2e |
 | `metricgate-interpret.awir` | llm_step → tool_call → terminate | **captured**: real Pydantic `MetricQuery` schema (nested anyOf unions), imported via `awir import`, tokenizer-bound | `awir validate` + live provider run (17 tokens, mask-verified, Ollama qwen3.5) + replay |
+| `keelway-policy.awir` | llm_step → tool_call → terminate | **captured**: real Pydantic `EvidencePolicy` schema (required-key + string-array fields), keelway@708cfff9, imported via `awir import`, tokenizer-bound | `awir validate` + live provider run (42 tokens, mask-verified, Ollama qwen3.5) + replay |
 
 Replays in `replays/` are compact JSON — see the fidelity note below.
 
@@ -35,6 +36,7 @@ Replays in `replays/` are compact JSON — see the fidelity note below.
 | bundle | run | contents |
 |---|---|---|
 | `evidence/dogfood-metricgate-interpret-r1.{md,air,jsonl,explain.txt}` | `dogfood-metricgate-interpret-r1` (2026-12-16, user-zero Sorvex dogfood) | evidence note, standalone `.air` export, `awir export-evidence` JSONL trail, `explain` mask-envelope captures |
+| `evidence/dogfood-keelway-policy-r1.{md,air,jsonl,explain.txt}` | `dogfood-keelway-policy-r1` (2026-12-23, second captured Sorvex workflow) | same bundle shape |
 
 ## `traces/` — real-model decode trajectories
 
@@ -51,6 +53,7 @@ and mask-checks token by token.
 | `qwen-strict.txt` | `--strict` (vacuous-whitespace masked) | 14 |
 | `qwen35-ollama-jsonschema.txt` | live Ollama `/v1` serving path | 26 |
 | `metricgate-qwen35-metricquery.txt` | live Ollama `/v1` serving path, real MetricQuery schema | 17 — pretty-printed JSON |
+| `keelway-policy-qwen35-evidencepolicy.txt` | live Ollama `/v1` serving path, real EvidencePolicy schema | 42 — pretty-printed JSON |
 
 - Provenance (qwen-* traces): Qwen2.5-0.5B-Instruct, greedy, float32,
   M-series CPU, 2026-12-11 (`decode_time.py` docstring pins env).

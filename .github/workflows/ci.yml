@@ -55,6 +55,10 @@ jobs:
             ./target/release/agentir awir run benchmarks/workflows/traces/person-card.awir \
               --tokenizer $T --replay benchmarks/workflows/traces/$t.txt
           done
+          ./target/release/agentir awir run benchmarks/workflows/metricgate-interpret.awir \
+            --tokenizer $T --replay benchmarks/workflows/traces/metricgate-qwen35-metricquery.txt
+          ./target/release/agentir awir run benchmarks/workflows/keelway-policy.awir \
+            --tokenizer $T --replay benchmarks/workflows/traces/keelway-policy-qwen35-evidencepolicy.txt
 
   mcp:
     # Protocol-level MCP verification (moat-F): builds the wheel, then
