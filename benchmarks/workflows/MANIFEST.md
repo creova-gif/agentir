@@ -30,6 +30,12 @@ same agentir build.
 
 Replays in `replays/` are compact JSON — see the fidelity note below.
 
+## `evidence/` — dogfood records
+
+| bundle | run | contents |
+|---|---|---|
+| `evidence/dogfood-metricgate-interpret-r1.{md,air,jsonl,explain.txt}` | `dogfood-metricgate-interpret-r1` (2026-12-16, user-zero Sorvex dogfood) | evidence note, standalone `.air` export, `awir export-evidence` JSONL trail, `explain` mask-envelope captures |
+
 ## `traces/` — real-model decode trajectories
 
 `traces/` holds trajectories emitted by a **real model under live
