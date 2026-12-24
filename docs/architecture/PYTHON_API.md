@@ -84,6 +84,64 @@ v0 constraint: **single sequence** — `stream_generate` is
 single-request; per-request sessions map onto per-request sequences
 the same way as the HF batch processor.
 
+### vLLM custom logits processor — shipped (`agentir.vllm_logits`)
+
+The no-fork path: vLLM V1 loads subclassed
+`vllm.v1.worker.gpu.sample.logits_processor.LogitsProcessor` classes at
+engine init — no patch, no fork:
+
+```python
+from vllm import LLM, SamplingParams
+
+llm = LLM(
+    model="Qwen/Qwen2.5-0.5B-Instruct",
+    logits_processors=["agentir.vllm_logits:AgentIRVllmProcessor"],
+)
+sp = SamplingParams(
+    temperature=0.0,
+    max_tokens=256,
+    extra_args={
+        "agentir_air": "out.air",              # compiled .air artifact
+        "agentir_tokenizer": "tokenizer.json", # or AGENTIR_TOKENIZER env
+    },
+)
+llm.generate([prompt], sp)
+```
+
+Server mode:
+
+```bash
+AGENTIR_TOKENIZER=/abs/tokenizer.json \
+vllm serve MODEL --logits-processors agentir.vllm_logits:AgentIRVllmProcessor
+
+# per request:
+curl .../v1/chat/completions -d '{
+  "model": "MODEL", "messages": [...],
+  "vllm_xargs": {"agentir_air": "/abs/out.air"}
+}'
+```
+
+Contract: each admitted request carrying `agentir_air` (or the
+`AGENTIR_AIR` env default) gets an independent `MaskSession` keyed by
+persistent-batch slot; `add_request` resets its slot unconditionally —
+slots recycle through a free list, so state can't leak between
+requests. `agentir_tokenizer` resolves per request then falls back to
+`AGENTIR_TOKENIZER`; requests with no artifact are left fully unmasked
+(`add_request` → False lets the sampler skip the pipeline). Malformed
+args fail at admission via `validate_params`, never in the sampler.
+`ctx.expanded_idx_mapping` maps logits rows to slots each step;
+generated ids are fed from `req_states.all_token_ids` between
+`prompt_len` and `total_len` — prompt ids never enter the session.
+
+Verified on CPU with fake `req_states`/`ctx`/sessions (10 tests:
+enablement, slot recycling, feed bookkeeping, masking, completion
+unmask); not yet run against a real vLLM engine — the custom-LP API is
+documented as still-evolving, and a `VLLM_TARGET_DEVICE=cpu` e2e in the
+Docker CI replica is the follow-up. Speculative-decoding caveat: a
+request owning several draft rows gets the same pre-sampling mask on
+each — under-constrains later draft positions (drafts may be rejected
+by the FSM anyway); correctness is unaffected.
+
 ## Error mapping (Rust taxonomy → Python exceptions)
 
 | Rust error | Python exception | When |

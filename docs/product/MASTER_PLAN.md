@@ -219,14 +219,18 @@ runtimes (the moat candidate).
 
 ## 11. Integration surface (per target runtime)
 
-- **vLLM:** Python integration via logits-processor-compatible bitmask
-  delivery; exact mechanism (structured-output backend entry point vs
-  maintained patch vs fork) is a Phase-4 spike — vLLM's guided-decoding
-  backend registry is closed in most releases, "no fork" is UNVERIFIED.
-- **SGLang:** `--grammar-backend` accepts a fixed enum
-  (xgrammar/outlines/lm-format-enforcer) in current releases — custom
-  backend likely needs upstream PR or maintained patch; decide in Phase-4
-  spike. AW-IR RadixAttention-aware planning is the differentiator here.
+- **vLLM:** RESOLVED mechanism (2026-12-22) — custom
+  `LogitsProcessor` subclass is a first-class no-fork path
+  (`--logits-processors` / `LLM(logits_processors=[...])`); shipped as
+  `agentir.vllm_logits.AgentIRVllmProcessor` with per-request artifact
+  selection via `extra_args`/`vllm_xargs`. Remaining spike: e2e against
+  a live engine (VLLM_TARGET_DEVICE=cpu in the Docker replica) + a
+  native structured-output backend if upstream RFC
+  (vllm-project/vllm#50966) lands.
+- **SGLang:** grammar-backend registry (`register_grammar_backend`)
+  exists upstream — likely a no-fork path after all; verify the
+  selection enum accepts registered names in the Phase-4 spike. AW-IR
+  RadixAttention-aware planning is the differentiator here.
 - **llama.cpp:** GBNF export path only (lowest priority; research
   comparison, not integration target for v1).
 - **PyO3:** `agentir` Python package exposing compile() + mask provider;

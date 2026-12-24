@@ -30,6 +30,30 @@ def resolve_prompt_length(prompt_length: int | None, *, stacklevel: int = 2) -> 
     return prompt_length
 
 
+def mask_words_bool(session: Any, target_width: int, device: Any) -> Any:
+    """Session `mask_words()` → torch bool tensor, True = token allowed.
+
+    Shared by every mask application site (HF logits processor, vLLM
+    processor). Recomputed per call: the mask is state-dependent and the
+    session mutates as tokens are fed. `mask_words()` is the
+    memcpy-priced binding (vs `bitmask()`'s per-id loop) — ~1ms vs
+    ~0.001ms at 151k vocab, and `frombuffer` avoids the per-byte Python
+    list materialization. Models may pad the LM head beyond the
+    tokenizer's real vocab (Qwen2.5: 151,936 logits vs 151,665 ids) —
+    padding ids are never valid output, so the mask extends with False.
+    """
+    import torch
+
+    raw = session.mask_words()
+    byte_t = torch.frombuffer(bytearray(raw), dtype=torch.uint8)
+    bits = ((byte_t.unsqueeze(-1) >> torch.arange(8, dtype=torch.uint8)) & 1).bool()
+    allowed = bits.flatten()[: session.vocab_size()]
+    if allowed.numel() < target_width:
+        pad = torch.zeros(target_width - allowed.numel(), dtype=torch.bool)
+        allowed = torch.cat([allowed, pad])
+    return allowed.to(device=device)
+
+
 def liveness_decision(
     session: Any,
     progress_bias: float = 0.0,

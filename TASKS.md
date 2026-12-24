@@ -62,8 +62,10 @@ Aligned to `docs/product/MASTER_PLAN.md` §8 phase gates. Status as of
       (`crates/agentir-cli/tests/awir_serving.rs`) and a live provider
       (qwen3.5 via Ollama /v1 strict json_schema, 26 tokens
       mask-verified, CI replay-verified). Residual: a vLLM/SGLang
-      deployment on Linux+GPU — same logits-processor hook shape,
-      untested; needs a served-model environment
+      deployment on Linux+GPU — vLLM side now shipped as
+      `agentir.vllm_logits.AgentIRVllmProcessor` (custom
+      LogitsProcessor, no-fork; CPU-tested, engine e2e pending);
+      SGLang registry path still to verify
 - [x] `agentir-mcp` verified inside a real MCP client end-to-end.
       Two independent verifications: `scripts/mcp_e2e.py` via the
       official mcp SDK client stack (initialize→tools/list→tools/call
