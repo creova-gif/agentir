@@ -649,7 +649,7 @@ See §6: stub → MDP (AW-IR v0 + parity compiler + first benchmark) →
   - Surfaced by: Section 3/9 — artifact integrity + versioning
   - Files: crates/artifact, docs/architecture/MOAT_ARCHITECTURE.md
   - Verify: tampered artifact rejected on load; version skew diagnostic
-- [ ] **T5 (P2, human: ~1d / CC: ~20min)** — bench — batch-size dimension (1/8/64/256) + env manifest (GPU/driver/CUDA/git sha) in results schema
+- [x] **T5 (P2, human: ~1d / CC: ~20min)** — bench — batch-size dimension (1/8/64/256) + env manifest (GPU/driver/CUDA/git sha) in results schema — landed 2026-12-22: `env_manifest.py` shared helper (utc/git_sha/git_dirty/platform/cpu/python/torch/gpu/cuda/driver/device, degrades to null on driverless boxes); `batch_scale.py` defaults → 1/8/64/256; `mask_compare.py` emits `env`
   - Surfaced by: Section 7 — guided-decoding overhead scales with batch; single-bs benchmarks would mislead
   - Files: benchmarks/ (new), evals/
   - Verify: results JSON contains batch_size + env manifest fields

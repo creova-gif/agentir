@@ -28,8 +28,12 @@ transformers, tokenizers, torch, numpy.
 import argparse
 import json
 import statistics
+import sys
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from env_manifest import env_manifest
 
 
 def pct(ts, p):
@@ -289,6 +293,7 @@ def main():
     schema_src = Path(args.schema).read_text()
     schema_obj = json.loads(schema_src)
 
+    import agentir as agentir_mod
     from tokenizers import Tokenizer
     hf_tok = Tokenizer.from_file(args.tokenizer)
 
@@ -303,6 +308,7 @@ def main():
         "fsm_states": None,
         "max_steps": args.max_steps,
         "repeats": args.repeats,
+        "env": env_manifest(agentir=agentir_mod),
         "agentir": bench_agentir(
             schema_src, args.tokenizer, hf_tok, args.max_steps,
             args.repeats, artifact=args.artifact, policy=args.policy),
