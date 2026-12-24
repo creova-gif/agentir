@@ -24,3 +24,7 @@ node_modules/
 .claude/skills/gstack/
 .vercel
 *.so
+
+# Vendored agent skills / machine-local harness config
+.devin/
+.impeccable/config.local.json
