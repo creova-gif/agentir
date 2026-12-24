@@ -881,10 +881,15 @@ the findings were substantive and user-approved (D15: apply all):
     states unenumerated there). `compile_artifact` gained an optional
     `mask_table_budget`+`tokenizer_json_path` so Python can emit
     table-bound artifacts (previously CLI-only).
-- [ ] **ET6 (P2, human: ~2h / CC: ~10min)** — packaging — maturin/wheel build path + FFI error-mapping spec doc
+- [x] **ET6 (P2, human: ~2h / CC: ~10min)** — packaging — maturin/wheel build path + FFI error-mapping spec doc
   - Surfaced by: A-3 + Q-2
   - Files: agentir-py crate, docs/architecture/
   - Verify: `pip install` from wheel works; error mapping table committed
+  - Landed: PYTHON_API.md "Packaging route (A-3)" + error-mapping table
+    (ArtifactError row added; hash_artifact→ValueError corrected); wheel
+    `pip install` verified macOS arm64 + linux aarch64 (Docker agentir-ci);
+    `test_ffi_errors.py` pins the SchemaError/TokenizerError/ArtifactError/
+    ValueError mapping (7 tests).
 
 ## 19. Design-review decisions (plan-design-review, text-only, 2026-12-03)
 

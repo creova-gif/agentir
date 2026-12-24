@@ -169,6 +169,7 @@ Verification status (vllm-cpu 0.35.0, real wheel):
 | `DecodeError::DeadEnd` | `agentir.DeadEndError` | `feed_*` produced text the schema rejects; also all-masked states surface here on next feed |
 | `DecodeError::IncompleteOutput` | `agentir.IncompleteOutputError` | `finish()` when EOS/budget arrived mid-document or mid-lexeme |
 | `DecodeError::BackendFailure` | `RuntimeError` | undecodable token id fed, mask-backend failure |
+| `ArtifactError` | `agentir.ArtifactError` | `session_from_artifact` loading `.air` (`Artifact::load`): `Corrupt{offset,reason}`, `VersionSkew{found,supported}`, `InvalidStructure`; `compile_artifact` on serialize failure |
 
 All AgentIR exceptions subclass `Exception` directly (not `ValueError`) so
 callers can distinguish constraint failures from ordinary bad-input errors;
@@ -187,16 +188,20 @@ callers can distinguish constraint failures from ordinary bad-input errors;
 - `pyproject.toml` at repo root; maturin backend; mixed Rust/Python
   layout — `python-source = "python"`, native module `agentir.agentir`,
   package `agentir/` ships `__init__.py`, `logits.py`, `mlx_logits.py`,
-  `console.py`, `mcp_server.py`.
+  `vllm_logits.py`, `_mask_bias.py`, `console.py`, `mcp_server.py`,
+  `tests/` (in-tree test package).
 - Wheel: `/opt/anaconda3/bin/python3.11 -m maturin build
   --interpreter /opt/anaconda3/bin/python3.11` →
   `target/wheels/agentir-*.whl` (cp311 verified; torch is an optional
-  runtime dep, not a wheel dep).
+  runtime dep, not a wheel dep). `pip install` from the wheel verified
+  locally (macOS arm64) and in Docker (`agentir-ci`, manylinux aarch64
+  — the vLLM contract check ran against an installed wheel).
 - `agentir-py` is cdylib-only + `extension-module`: `cargo build`/`test`
   never link libpython (anaconda @rpath issue avoided); symbols resolve at
   import inside the interpreter — standard wheel configuration.
-- Platform matrix: currently macOS arm64 debug-verified. Release wheels
-  for linux/x86_64+arm64 and macOS x86_64 are a Phase-3/4 CI task
-  (`maturin build --release` + cibuildwheel or manual matrix).
+- Platform matrix: macOS arm64 and linux aarch64 (Docker `agentir-ci`)
+  wheel-verified. Release wheels for linux/x86_64 and macOS x86_64 are a
+  Phase-3/4 CI task (`maturin build --release` + cibuildwheel or manual
+  matrix).
 - crates.io publication of `agentir-core` is optional; the product
   surface is the wheel.
