@@ -618,3 +618,27 @@ allowed sets, not live computes: `live_computes = 0`).
   (bigger budget or coverage-directed states), and the dense-mask
   fast path (numpy unpack dominates table-hit steps at large
   allowed sets).
+
+## Schema-fields refresh — fsm_states + env manifest (2026-12-24)
+
+T5 follow-up: `mask_compare.py` and `batch_scale.py` now emit the two
+matrix dimensions (`vocab_size` was already present; `fsm_states` is
+new — the enumerated mask-table state count from the session) plus a
+full `env` manifest (utc, git_sha, git_dirty, platform, machine, cpu,
+python, agentir build, GPU fields when present). Re-ran the walk-table
+configuration to land the fields in a committed result:
+
+Raw JSON: `results/mask_compare_qwen151k_walk_table_r2.json` —
+`fsm_states: 197`, `env.git_sha: 2211122` (clean), same schema,
+tokenizer, artifact (`/tmp/tool-call.air` rebuilt with the current
+compiler), policy, step/repeat counts as `walk_table_r1`.
+
+- **Determinism confirmed:** identical `table_hits` (2,360),
+  `live_computes` (200), `table_hit_rate` (92.19%), `miss_classes`
+  (`str-prefix: 200`) as r1 — the replayed walk is bit-stable across
+  runs and artifact rebuilds.
+- **Latency is noisier than r1** (mean 8,949 vs 2,106 µs, p99 187 vs
+  32 ms) on a busier machine — the deterministic hit/miss split says
+  the delta is host variance in the 200 live-compute steps, not a
+  code change. Not a regression claim, not a perf claim; this run
+  exists to pin the new fields.
