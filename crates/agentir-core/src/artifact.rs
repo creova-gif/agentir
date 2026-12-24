@@ -760,7 +760,8 @@ impl Artifact {
                 std::sync::Arc::new(self.defs.clone()),
                 vocab,
                 table_index(t),
-            ));
+            )
+            .with_table_states(t.explored));
         }
         Ok(MaskProvider::with_defs(
             &self.ir,
@@ -868,10 +869,21 @@ mod tests {
             Some(table.explored)
         );
         let mut p = b.provider(TinyVocab).unwrap();
+        // Provider carries the enumerated FSM-state count for
+        // observability (bench matrix dimension); live-only providers
+        // report None.
+        assert_eq!(p.table_states(), Some(table.explored));
         // Start state must be table-covered: mask allows "{" (id 0).
         assert!(p.mask().allowed(0));
         p.feed_text("{").unwrap();
         assert!(p.mask().allowed(1)); // "\"a\"" field-name token
+    }
+
+    #[test]
+    fn provider_without_table_reports_no_fsm_states() {
+        let a = Artifact::compile_for_vocab(SCHEMA, &TinyVocab).unwrap();
+        let p = a.provider(TinyVocab).unwrap();
+        assert_eq!(p.table_states(), None);
     }
 
     #[test]

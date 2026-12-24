@@ -154,6 +154,8 @@ def bench_agentir(schema_src, tok_path, hf_tok, max_steps, repeats,
            "steps_completed": steps_done, "finish_ok": finished,
            "cliff_steps_over_1ms": cliff,
            "step_latency": summarize(all_ts), "error": err}
+    fsm = getattr(sess, "fsm_states", None)
+    out["fsm_states"] = fsm() if callable(fsm) else None
     if has_stats:
         out["table_hits"] = table_hits
         out["live_computes"] = live_computes
@@ -295,12 +297,17 @@ def main():
         "schema": str(args.schema),
         "tokenizer": str(args.tokenizer),
         "vocab_size": hf_tok.get_vocab_size(),
+        # FSM-state count of the compiled schema+vocab — matrix dimension
+        # (populated from the agentir artifact run below; null when the
+        # session serves live-only with no enumerated mask table).
+        "fsm_states": None,
         "max_steps": args.max_steps,
         "repeats": args.repeats,
         "agentir": bench_agentir(
             schema_src, args.tokenizer, hf_tok, args.max_steps,
             args.repeats, artifact=args.artifact, policy=args.policy),
     }
+    result["fsm_states"] = result["agentir"].get("fsm_states")
 
     from transformers import PreTrainedTokenizerFast
     tok_hf = PreTrainedTokenizerFast(tokenizer_file=args.tokenizer)

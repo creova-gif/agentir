@@ -870,10 +870,17 @@ the findings were substantive and user-approved (D15: apply all):
   - Surfaced by: Test review T-3 / §10a demo requirement
   - Files: evals/, crates/agentir-core aw-ir executor tests
   - Verify: each §10a semantic has a failing-if-removed test
-- [ ] **ET5 (P2, human: ~2h / CC: ~10min)** — bench — add vocab-size + FSM-state-count dimensions to bench matrix schema
+- [x] **ET5 (P2, human: ~2h / CC: ~10min)** — bench — add vocab-size + FSM-state-count dimensions to bench matrix schema
   - Surfaced by: Performance PF-1
   - Files: benchmarks/ results schema
   - Verify: results JSON carries vocab_size + fsm_states fields
+  - Landed: `MaskProvider::table_states` plumbs `MaskTable::explored`
+    through `Artifact::provider` → `MaskSession.fsm_states()`; results
+    JSON carries `fsm_states` top-level + per-run (197 for the
+    tool_call schema at Qwen 151k vocab; `null` for live-compile —
+    states unenumerated there). `compile_artifact` gained an optional
+    `mask_table_budget`+`tokenizer_json_path` so Python can emit
+    table-bound artifacts (previously CLI-only).
 - [ ] **ET6 (P2, human: ~2h / CC: ~10min)** — packaging — maturin/wheel build path + FFI error-mapping spec doc
   - Surfaced by: A-3 + Q-2
   - Files: agentir-py crate, docs/architecture/
