@@ -56,27 +56,36 @@ them.
 | `llm_step`     | Constrained generation step                        | `schema_artifact` (ref), `prompt`, `kv_prefix` (opt) |
 | `tool_call`    | Deterministic tool invocation                      | `tool`, `args_schema_artifact` (opt), `input_from` |
 | `branch`       | Conditional control flow                           | `condition`, `cases[]` |
+| `repeat`       | Bounded repetition of a single body node           | `body`, `max_iterations`, `until` (opt) |
 | `parallel_join`| Fan-out/fan-in                                     | `branches[]` |
 | `terminate`    | Workflow end; emits final output                   | `output_from` |
 
 v0 executor supports the **sequential chain** `llm_step → tool_call → … →
-terminate` plus **`branch` routing with declared cases** (below).
-`parallel_join` parses and validates but the executor rejects it with
-`IRUnsupported` — fan-out is a scheduler decision (ADR-0002), not an
-executor one.
+terminate`, **`branch` routing with declared cases**, and **bounded
+`repeat` loops** (below). `parallel_join` parses and validates but the
+executor rejects it with `IRUnsupported` — fan-out is a scheduler
+decision (ADR-0002), not an executor one.
 
 ### Branch semantics
 
 `{"type":"branch","condition":"<ptr>","cases":[{"eq":<lit>,"to":<node>} |
-{"default":true,"to":<node>}]}`. `condition` is a JSON pointer
-(`"/severity"`; a bare `"severity"` is treated as `"/severity"`) resolved
-against the **sole control predecessor's output**, which must be JSON.
-Cases evaluate in order: first `eq` equal to the resolved value wins; a
-`default` case is the fallback. Guarantees, all checked loudly:
+{"op":"<op>","value":<lit>,"to":<node>} | {"default":true,"to":<node>}]}`.
+`condition` is a JSON pointer (`"/severity"`; a bare `"severity"` is
+treated as `"/severity"`) resolved against the **sole control
+predecessor's output**, which must be JSON. `{"eq":<lit>}` is sugar for
+`{"op":"eq","value":<lit>}`. The operator set is the §10a contract —
+`eq`, `ne`, `exists` (pointer resolves), `lt`, `gt` — evaluated
+deterministically on scalars, never LLM-in-the-loop. `lt`/`gt` compare
+numbers numerically and strings lexically; mismatched or non-scalar
+operands never match. A pointer that resolves nothing matches only `ne`.
+Cases evaluate in order: first match wins; a `default` case is the
+fallback. Guarantees, all checked loudly:
 
 - every `cases[].to` must be a declared **control successor** of the
   branch (load-time `IRInvalid`) — edges remain the honest control
   graph; cases only select among it;
+- a case with no `eq`, `op`, or `default`, or an `op` outside the set,
+  is a load-time `IRInvalid`;
 - a control successor no case reaches is a load-time **warning**
   (dead path, visible not silent);
 - resolved value matches no case and no `default` exists →
@@ -86,6 +95,54 @@ Cases evaluate in order: first `eq` equal to the resolved value wins; a
   lossless, the semantics aren't fabricatable;
 - the routing decision (`resolved` + `took`) is recorded as a `branch`
   trace event, so evidence capture shows *which* arm ran and *why*.
+
+### Repeat semantics
+
+`{"type":"repeat","body":"<node>","max_iterations":<n>,"until":
+{"condition":"<ptr>","op":"<op>","value":<lit>}}`. The `body` names a
+single-node subroutine — an `llm_step` or `tool_call` — dispatched
+through the same path as a linear step, once per iteration. After each
+iteration the `until` predicate (same operator set as `branch`, minus
+`default`) evaluates against the body's output; the loop exits early on
+a match, else `max_iterations` bounds it. With no `until` the body runs
+exactly `max_iterations` times.
+
+The loop is *internal to the repeat node*: `body` is declared as a
+control successor of the repeat (edges stay the truth — same rule as
+branch cases), the repeat's only other control successor is the **exit
+edge**, and no `body → repeat` edge exists. The control graph therefore
+stays a DAG and "unbounded cycles are a compile error" remains intact.
+This covers the agent self-loop shape: poll/retry a step until its
+output satisfies an exit predicate. Checked loudly:
+
+- `max_iterations` must be ≥ 1 — 0 is not a bound (`IRInvalid`);
+- `body` must be a declared control successor of the repeat and its
+  **sole** entry edge must come from the repeat (`IRInvalid` — a body
+  reachable from two places has ambiguous ownership);
+- `body` must have no outgoing control edges — v0 bodies are single
+  nodes (`IRInvalid`); bodies that are `branch`/`repeat`/
+  `parallel_join` are well-formed but unsupported (`IRUnsupported`);
+- a `terminate` body is malformed (`IRInvalid`);
+- `until` on a body that emits non-JSON is a runtime `IRInvalid` — the
+  predicate cannot be evaluated honestly;
+- the repeat emits a `repeat` trace event
+  (`{"body", "iterations", "exited_on": "until"|"max_iterations"}`) and
+  binds its output to the body's last output, so `input_from` continues
+  the name-binding contract through the loop.
+
+### `<runtime>`/`pin` stance (spec §10a vs v0)
+
+§10a prescribes `<runtime>` placeholders for trace-imported docs and a
+`pin` marker distinguishing declared constants from captured outputs. In
+v0 the distinction has nowhere to hide: **the format has no constant
+fields that could embed observed outputs** — `llm_step.prompt` and
+`cases[].value` are author-declared constants by definition, and every
+runtime value binds *by name* (`input_from`/`output_from`). An unknown
+binding name — including the literal string `"<runtime>"` — is a
+load-time `IRInvalid`, not a silent constant. `pin` marking lands with
+the trace-import path when it can carry observed outputs; until then a
+`pin`/`runtime` marker in a doc is ordinary data and gets no special
+semantics.
 
 ## Edges
 
@@ -104,8 +161,12 @@ Cases evaluate in order: first `eq` equal to the resolved value wins; a
 | `schema_artifact`/`kv_prefix` ref missing | `ArtifactMissing` / `PrefixInvalid` |
 | Artifact content-hash mismatch | `ArtifactCorrupt`  |
 | Branch case targets a non-successor | `IRInvalid` (load) |
+| Branch case missing `eq`/`op`/`default`, or unknown `op` | `IRInvalid` (load) |
+| Repeat `max_iterations` < 1, or body not a sole-owned declared successor | `IRInvalid` (load) |
+| `branch`/`repeat`/`parallel_join` as repeat body | `IRUnsupported` (load) |
 | Executor hits `parallel_join`, or a case-less `branch` | `IRUnsupported` |
 | Branch resolves to no case and has no default | `IRInvalid` (runtime) |
+| `until` predicate on non-JSON body output | `IRInvalid` (runtime) |
 | llm_steps share `kv_prefix` id with different prompts | `PrefixConflict` (load) |
 | `kv_prefix` content diverges across runs sharing a `PrefixCache` | `StalePrefix` (runtime) |
 | Declared `fnv1a:` prefix hash ≠ prompt hash | warning (non-fatal) |
@@ -168,7 +229,9 @@ AW-IR the exchange format (moat-B). `agentir awir import FILE
   it honestly). An optional top-level `schemas` object binds
   `{node_id: schema}` → `llm_step`; unmarked nodes import as
   `tool_call`s (prompts/tool impls live in user code — the dump carries
-  none). Cyclic graphs fail DAG validation: v0 has no loop construct.
+  none). Cyclic graphs fail DAG validation: v0's only loop is the
+  authored `repeat` node, and the importer never invents one — a cyclic
+  export must be re-authored as a bounded `repeat` by hand.
 
 Every schema compiles to an embedded `.air` artifact with a content
 hash and a `source_schema` provenance copy; `--tokenizer`/

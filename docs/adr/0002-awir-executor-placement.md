@@ -64,3 +64,26 @@ single-successor routing is still an executor concern, while
 `IRUnsupported`. Imported `router:*` conditions carry no cases and
 still reject honestly. See `docs/architecture/AW_IR.md` §Branch
 semantics.
+
+## Amendment — 2026-12-22 (branch operator set + bounded repeat)
+
+Two follow-ons completing §10a semantics in the reference executor:
+
+1. **Branch cases now take the full §10a operator set** — `eq`, `ne`,
+   `exists`, `lt`, `gt` — evaluated deterministically on scalars via a
+   shared `eval_predicate` (also used by `repeat.until`). `{"eq":lit}`
+   remains sugar for `{"op":"eq","value":lit}`.
+
+2. **`repeat` executes**: `{body, max_iterations, until}` — the body is
+   a single `llm_step`/`tool_call` dispatched through the same
+   `dispatch_step` path as linear steps, re-run until the `until`
+   predicate matches its output or the bound trips. Design choice:
+   **the loop is internal to the repeat node** — the body is a declared
+   control successor owned solely by the repeat with no edges of its
+   own, so the control graph stays a DAG and the "unbounded cycles are
+   a compile error" contract is preserved. This covers the agent
+   self-loop shape (poll/retry until output matches) without a
+   scheduler. Nested `repeat`/`branch`/`parallel_join` bodies are
+   well-formed but `IRUnsupported`; `parallel_join` itself still
+   requires a scheduler and stays rejected. See
+   `docs/architecture/AW_IR.md` §Repeat semantics.

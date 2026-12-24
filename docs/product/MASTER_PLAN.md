@@ -858,7 +858,7 @@ the findings were substantive and user-approved (D15: apply all):
   - Surfaced by: Test review T-2 / §17.7 dialect spec needs fixtures
   - Files: evals/fixtures/
   - Verify: corpus validates against dialect spec; invalid fixtures rejected
-- [ ] **ET4 (P2, human: ~2d / CC: ~45min)** — evals — AW-IR semantics integration tests (branch, bounded repeat, name-binding, <runtime>/pin rejection)
+- [x] **ET4 (P2, human: ~2d / CC: ~45min)** — evals — AW-IR semantics integration tests (branch, bounded repeat, name-binding, <runtime>/pin rejection) — done 2026-12-22: 13 tests in `awexec.rs` covering the full §10a operator set (eq/ne/exists/lt/gt), bounded `repeat` (implemented: `{body, max_iterations, until}`, DAG-preserving subroutine design), name-binding, `<runtime>`/`pin` contract (documented spec-vs-v0 gap in AW_IR.md)
   - Surfaced by: Test review T-3 / §10a demo requirement
   - Files: evals/, crates/agentir-core aw-ir executor tests
   - Verify: each §10a semantic has a failing-if-removed test

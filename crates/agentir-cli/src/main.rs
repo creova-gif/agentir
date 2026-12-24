@@ -1068,12 +1068,15 @@ impl agentir_core::ToolRunner for EchoTools {
 /// proves the artifact admits exactly the intended document — not a
 /// generative model.
 /// Multi-step replay: one token queue per `llm_step` (execution
-/// order). `begin_step` advances the active queue; a workflow with more
-/// steps than provided queues reuses the last queue (documented for
-/// homogeneous repeat loops).
+/// order). `begin_step` advances the active queue and rewinds it; a
+/// workflow with more step *invocations* than provided queues reuses
+/// the last queue — including `repeat` bodies, which re-invoke the
+/// same node and so re-serve the same doc each iteration
+/// (documented for homogeneous repeat loops).
 struct ReplayGen {
-    queues: Vec<std::collections::VecDeque<u32>>,
+    queues: Vec<Vec<u32>>,
     step: usize,
+    pos: usize,
     tok_pos: usize,
     source: String,
 }
@@ -1084,11 +1087,12 @@ impl agentir_core::Generator for ReplayGen {
         _schema: &serde_json::Value,
     ) -> Result<(), agentir_core::AwError> {
         self.step += 1;
+        self.pos = 0;
         Ok(())
     }
     fn pick(&mut self, allowed: &[u32]) -> Result<Option<u32>, agentir_core::AwError> {
         let qi = (self.step.max(1) - 1).min(self.queues.len().saturating_sub(1));
-        let Some(id) = self.queues.get_mut(qi).and_then(|q| q.pop_front()) else {
+        let Some(&id) = self.queues.get(qi).and_then(|q| q.get(self.pos)) else {
             return Ok(None);
         };
         if !allowed.contains(&id) {
@@ -1097,6 +1101,7 @@ impl agentir_core::Generator for ReplayGen {
                 step: self.tok_pos,
             });
         }
+        self.pos += 1;
         self.tok_pos += 1;
         Ok(Some(id))
     }
@@ -1434,23 +1439,20 @@ fn awir_run(
                     docs.len()
                 );
             }
-            let mut queues: Vec<std::collections::VecDeque<u32>> = docs
+            let mut queues: Vec<Vec<u32>> = docs
                 .iter()
                 .enumerate()
                 .map(|(i, d)| {
-                    vocab
-                        .encode(d)
-                        .unwrap_or_else(|e| {
-                            eprintln!(
-                                "[E_INPUT] agentir awir run: replay encode failed (doc {i}): {e}"
-                            );
-                            std::process::exit(2);
-                        })
-                        .into()
+                    vocab.encode(d).unwrap_or_else(|e| {
+                        eprintln!(
+                            "[E_INPUT] agentir awir run: replay encode failed (doc {i}): {e}"
+                        );
+                        std::process::exit(2);
+                    })
                 })
                 .collect();
-            // Fewer docs than steps: each remaining step gets its own
-            // copy of the last doc's tokens (queues drain on use).
+            // Fewer docs than steps: each remaining step replays the
+            // last doc's tokens (queues rewind per begin_step).
             while queues.len() < llm_steps {
                 if let Some(last) = queues.last() {
                     queues.push(last.clone());
@@ -1466,6 +1468,7 @@ fn awir_run(
             Box::new(ReplayGen {
                 queues,
                 step: 0,
+                pos: 0,
                 tok_pos: 0,
                 source: path.to_string(),
             })
