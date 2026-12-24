@@ -1,4 +1,4 @@
-"""vLLM V1 custom logits processor for AgentIR mask sessions.
+"""vLLM custom logits processor for AgentIR mask sessions (Model Runner V2).
 
 The no-fork integration path: vLLM loads subclassed
 ``vllm.v1.worker.gpu.sample.logits_processor.LogitsProcessor`` classes
@@ -28,7 +28,13 @@ Scope notes (honest limits):
   FSM still verifies accepted tokens on the next feed, so conformance
   can't break; drafts just waste proposal bandwidth.
 - The vLLM custom-processor API is documented as still-evolving; this
-  targets the V1 surface (``add_request``/``apply``/``expanded_idx_mapping``).
+  targets the Model Runner V2 surface shipped in vllm-cpu 0.35.0
+  (``add_request``/``apply(logits, ctx)``/``ctx.expanded_idx_mapping``,
+  ``LogitsProcRequestState`` with ``UvaBackedTensor``/``StagedWriteTensor``
+  buffers). Verified against the real classes in the vllm-cpu 0.35.0
+  aarch64 wheel — the standalone CPU runner rejects custom processors
+  outright (upstream gate, no Triton CPU backend on ARM), so engine
+  verification needs x86 CPU or GPU.
 
 With no ``vllm`` installed the class subclasses an empty stand-in, so
 the feed/mask logic stays unit-testable on CPU.
@@ -50,6 +56,33 @@ except ImportError:  # exercised only without vllm
 
     class _Base:  # minimal stand-in; tests drive the duck-typed surface
         pass
+
+
+def _host_scalar(buf: Any, idx: int) -> int:
+    """Read element ``idx`` of a per-slot scalar buffer on the host.
+
+    vLLM 0.35 wraps these: ``UvaBackedTensor`` (``prompt_len``,
+    ``prefill_len``) exposes ``.np``; ``StagedWriteTensor``
+    (``total_len``) exposes ``.gpu``; tests pass plain sequences.
+    """
+    for attr in ("np", "cpu", "gpu"):
+        t = getattr(buf, attr, None)
+        if t is not None and not callable(t):
+            return int(t[idx])
+    return int(buf[idx])
+
+
+def _row_slice(buf: Any, slot: int, start: int, end: int) -> list[int]:
+    """Read ``buf[slot, start:end]`` as a host list of token ids.
+
+    ``all_token_ids`` is a ``StagedWriteTensor`` — its device view is
+    ``.gpu``; tests pass plain tensors/lists.
+    """
+    t = getattr(buf, "gpu", None)
+    if t is None or callable(t):
+        t = buf
+    row = t[slot][start:end]
+    return row.tolist() if hasattr(row, "tolist") else [int(x) for x in row]
 
 
 class AgentIRVllmProcessor(_Base):
@@ -120,12 +153,12 @@ class AgentIRVllmProcessor(_Base):
 
         neg = torch.finfo(logits.dtype).min
         slots = ctx.expanded_idx_mapping
-        for row in range(logits.shape[0]):
-            slot = int(slots[row].item())
-            session = self._sessions.get(slot)
+        slots = slots.tolist() if hasattr(slots, "tolist") else list(slots)
+        for row, slot in enumerate(slots[: logits.shape[0]]):
+            session = self._sessions.get(int(slot))
             if session is None or session.is_complete():
                 continue
-            self._feed_slot(slot, session)
+            self._feed_slot(int(slot), session)
             if session.is_complete():
                 continue  # mask scope ends at document completion
             allowed = mask_words_bool(session, logits.shape[1], logits.device)
@@ -151,7 +184,7 @@ class AgentIRVllmProcessor(_Base):
         prompt_len = getattr(rs, "prompt_len", None)
         if prompt_len is None:
             return 0
-        return int(prompt_len[req_idx].item())
+        return _host_scalar(prompt_len, req_idx)
 
     def _feed_slot(self, slot: int, session: Any) -> None:
         """Feed tokens generated since the last step to the session —
@@ -160,10 +193,10 @@ class AgentIRVllmProcessor(_Base):
         if rs is None:
             return
         nxt = self._next_idx.get(slot, 0)
-        total = int(rs.total_len[slot].item())
+        total = _host_scalar(rs.total_len, slot)
         if total <= nxt:
             return
-        new_ids = rs.all_token_ids[slot][nxt:total].tolist()
+        new_ids = _row_slice(rs.all_token_ids, slot, nxt, total)
         self._next_idx[slot] = total
         for tid in new_ids:
             if session.is_complete():

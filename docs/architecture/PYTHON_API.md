@@ -133,14 +133,32 @@ args fail at admission via `validate_params`, never in the sampler.
 generated ids are fed from `req_states.all_token_ids` between
 `prompt_len` and `total_len` — prompt ids never enter the session.
 
-Verified on CPU with fake `req_states`/`ctx`/sessions (10 tests:
-enablement, slot recycling, feed bookkeeping, masking, completion
-unmask); not yet run against a real vLLM engine — the custom-LP API is
-documented as still-evolving, and a `VLLM_TARGET_DEVICE=cpu` e2e in the
-Docker CI replica is the follow-up. Speculative-decoding caveat: a
-request owning several draft rows gets the same pre-sampling mask on
-each — under-constrains later draft positions (drafts may be rejected
-by the FSM anyway); correctness is unaffected.
+Verification status (vllm-cpu 0.35.0, real wheel):
+
+- **Contract-verified against the real vLLM types** — inside the Docker
+  CI replica with vllm-cpu 0.35.0 installed, the processor subclasses
+  the real `LogitsProcessor` ABC (passes the engine's loader check),
+  initializes against a real `LogitsProcRequestState`, accepts/declines
+  via real `SamplingParams.extra_args`, and masks all 17 positions of a
+  conformant decode exactly equal to the session's allowed set before
+  unmasking at completion (`scripts/vllm_contract_check.py`).
+- **Full engine run blocked by an upstream platform gate** — on
+  aarch64, vLLM's standalone CPU model runner (no Triton CPU backend)
+  rejects *all* custom logits processors at `VllmConfig` validation:
+  "The CPU model runner without Triton does not yet support: custom
+  logits processors". Not an AgentIR defect — custom LPs need x86 CPU
+  (triton-cpu) or GPU. `scripts/vllm_cpu_e2e.py` runs the real decode
+  where a supported box exists.
+- Buffer access: `req_states` fields are vLLM buffer wrappers —
+  `prompt_len`/`prefill_len` are `UvaBackedTensor` (host read `.np`),
+  `all_token_ids`/`total_len` are `StagedWriteTensor` (device view
+  `.gpu`). The processor reads through those, plus plain
+  tensors/sequences in tests (10 unit tests: enablement, slot
+  recycling, feed bookkeeping, masking, completion unmask).
+- Speculative-decoding caveat: a request owning several draft rows
+  gets the same pre-sampling mask on each — under-constrains later
+  draft positions (drafts may be rejected by the FSM anyway);
+  correctness is unaffected.
 
 ## Error mapping (Rust taxonomy → Python exceptions)
 

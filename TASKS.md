@@ -64,7 +64,9 @@ Aligned to `docs/product/MASTER_PLAN.md` §8 phase gates. Status as of
       mask-verified, CI replay-verified). Residual: a vLLM/SGLang
       deployment on Linux+GPU — vLLM side now shipped as
       `agentir.vllm_logits.AgentIRVllmProcessor` (custom
-      LogitsProcessor, no-fork; CPU-tested, engine e2e pending);
+      LogitsProcessor, no-fork; contract-verified vs real vLLM
+      0.35.0 types in the Docker replica — aarch64 CPU runner
+      rejects all custom LPs upstream, engine e2e needs x86/GPU);
       SGLang registry path still to verify
 - [x] `agentir-mcp` verified inside a real MCP client end-to-end.
       Two independent verifications: `scripts/mcp_e2e.py` via the

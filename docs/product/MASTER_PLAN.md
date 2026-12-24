@@ -223,10 +223,14 @@ runtimes (the moat candidate).
   `LogitsProcessor` subclass is a first-class no-fork path
   (`--logits-processors` / `LLM(logits_processors=[...])`); shipped as
   `agentir.vllm_logits.AgentIRVllmProcessor` with per-request artifact
-  selection via `extra_args`/`vllm_xargs`. Remaining spike: e2e against
-  a live engine (VLLM_TARGET_DEVICE=cpu in the Docker replica) + a
-  native structured-output backend if upstream RFC
-  (vllm-project/vllm#50966) lands.
+  selection via `extra_args`/`vllm_xargs`. Verified against the real
+  vLLM 0.35.0 interface (subclass check, real `LogitsProcRequestState`/
+  `LogitsContext`, 17-position exact-mask lifecycle —
+  `scripts/vllm_contract_check.py`); full engine e2e blocked on this
+  host by an upstream gate — aarch64's standalone CPU model runner
+  rejects all custom LPs (no Triton CPU backend); x86 CPU or GPU needed
+  (`scripts/vllm_cpu_e2e.py`). Follow-up: a native structured-output
+  backend if upstream RFC (vllm-project/vllm#50966) lands.
 - **SGLang:** grammar-backend registry (`register_grammar_backend`)
   exists upstream — likely a no-fork path after all; verify the
   selection enum accepts registered names in the Phase-4 spike. AW-IR
