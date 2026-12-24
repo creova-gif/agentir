@@ -11,7 +11,8 @@ framing yet — `AIR_MAGIC` is reserved for a future binary header.
   "dialect": "agentir-schema/0.1",
   "ir": { ... },
   "tokenizer": null,
-  "mask_table": null
+  "mask_table": null,
+  "sha256": "<64-hex>"
 }
 ```
 
@@ -22,6 +23,7 @@ framing yet — `AIR_MAGIC` is reserved for a future binary header.
 | `ir` | object | Grammar IR tree (below). |
 | `tokenizer` | object \| null | Optional vocabulary binding. |
 | `mask_table` | object \| null | Optional `fprint-bitmask-v{1,2,3}` table (see MASK_TABLE.md); `null` = live-compute masks. Tables must carry `canon_key_version` matching the build's canonical-key formula — stale-keyed tables are rejected at load. |
+| `sha256` | string \| absent | SHA-256 of the canonical envelope with this field stripped. Present: verified at load, mismatch → `Corrupt`. Absent (pre-hash v1 artifacts): loads unchanged. Integrity, not authenticity — a forged hash over tampered content still verifies; it detects bit-rot and pipeline corruption, not adversarial rewriting. |
 
 ## IR node shapes
 

@@ -21,6 +21,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
@@ -87,10 +88,29 @@ struct ArtifactRepr {
     defs: Vec<Value>,
     tokenizer: Option<TokenizerBinding>,
     mask_table: Option<Value>,
+    /// SHA-256 of the canonical envelope (this field absent). `None` in
+    /// pre-hash v1 artifacts — those still load; writers always emit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sha256: Option<String>,
 }
 
 // (ArtifactRepr.mask_table stays a raw Value — the typed MaskTable is
 // validated at the Artifact boundary via table_from_json.)
+
+fn serialize_repr(repr: &ArtifactRepr) -> Result<Vec<u8>, ArtifactError> {
+    serde_json::to_vec(repr).map_err(|e| ArtifactError::Corrupt {
+        offset: 0,
+        reason: format!("serialize: {e}"),
+    })
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(64);
+    for b in Sha256::digest(bytes) {
+        let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{b:02x}"));
+    }
+    out
+}
 
 /// Stable fingerprint of a vocabulary: len + every token's decoded text.
 /// `None` entries hash as a sentinel so special tokens still contribute.
@@ -655,30 +675,47 @@ impl Artifact {
         });
     }
 
-    /// Serialize to `.air` bytes (compact JSON envelope).
+    /// Serialize to `.air` bytes (compact JSON envelope) — the canonical
+    /// payload is hashed first, then the `sha256` field is embedded.
     pub fn to_bytes(&self) -> Result<Vec<u8>, ArtifactError> {
-        let repr = ArtifactRepr {
+        let mut repr = self.to_repr();
+        repr.sha256 = Some(sha256_hex(&serialize_repr(&repr)?));
+        serialize_repr(&repr)
+    }
+
+    /// Parse + validate `.air` bytes. When `sha256` is present the
+    /// envelope is re-hashed with the field stripped — any tamper or
+    /// bit-rot in `ir`/`defs`/`mask_table` is rejected before use.
+    /// Pre-hash v1 artifacts (no field) load unchanged.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ArtifactError> {
+        let mut repr: ArtifactRepr =
+            serde_json::from_slice(bytes).map_err(|e| ArtifactError::Corrupt {
+                offset: 0,
+                reason: format!("parse: {e}"),
+            })?;
+        if let Some(declared) = repr.sha256.take() {
+            let canonical = serialize_repr(&repr)?;
+            let found = sha256_hex(&canonical);
+            if found != declared {
+                return Err(ArtifactError::Corrupt {
+                    offset: 0,
+                    reason: format!("sha256 mismatch: declared {declared}, computed {found}"),
+                });
+            }
+        }
+        Self::from_repr(repr)
+    }
+
+    fn to_repr(&self) -> ArtifactRepr {
+        ArtifactRepr {
             air_version: AIR_VERSION,
             dialect: self.dialect.clone(),
             ir: node_to_json(&self.ir),
             defs: self.defs.iter().map(node_to_json).collect(),
             tokenizer: self.tokenizer.clone(),
             mask_table: self.mask_table.as_ref().map(table_to_json),
-        };
-        serde_json::to_vec(&repr).map_err(|e| ArtifactError::Corrupt {
-            offset: 0,
-            reason: format!("serialize: {e}"),
-        })
-    }
-
-    /// Parse + validate `.air` bytes.
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ArtifactError> {
-        let repr: ArtifactRepr =
-            serde_json::from_slice(bytes).map_err(|e| ArtifactError::Corrupt {
-                offset: 0,
-                reason: format!("parse: {e}"),
-            })?;
-        Self::from_repr(repr)
+            sha256: None,
+        }
     }
 
     /// Load from a `.air` file path.
@@ -894,6 +931,9 @@ mod tests {
             "mask_table".into(),
             json!({"encoding":"bogus","entries":[]}),
         );
+        // Strip the self-hash so the structural error (not tamper
+        // rejection) is under test.
+        v.as_object_mut().unwrap().remove("sha256");
         let bytes = serde_json::to_vec(&v).unwrap();
         assert!(matches!(
             Artifact::from_bytes(&bytes),
@@ -926,6 +966,8 @@ mod tests {
         v.as_object_mut()
             .unwrap()
             .insert("air_version".into(), json!(99));
+        // Strip the self-hash — version-skew diagnostic is under test.
+        v.as_object_mut().unwrap().remove("sha256");
         let bytes = serde_json::to_vec(&v).unwrap();
         assert!(matches!(
             Artifact::from_bytes(&bytes),
@@ -937,6 +979,35 @@ mod tests {
     fn bad_input_rejected() {
         assert!(Artifact::from_bytes(b"not json").is_err());
         assert!(Artifact::from_bytes(br#"{"air_version":1}"#).is_err());
+    }
+
+    #[test]
+    fn self_hash_roundtrip_and_tamper_rejected() {
+        let a = Artifact::compile(SCHEMA).unwrap();
+        let bytes = a.to_bytes().unwrap();
+        // Round-trip preserves the payload.
+        assert!(Artifact::from_bytes(&bytes).is_ok());
+
+        // Any payload edit with the declared hash intact → Corrupt.
+        let mut v: Value = serde_json::from_slice(&bytes).unwrap();
+        let obj = v.as_object_mut().unwrap();
+        obj.insert("ir".into(), json!({"kind":"literal","value":"tampered"}));
+        let tampered = serde_json::to_vec(&v).unwrap();
+        match Artifact::from_bytes(&tampered) {
+            Err(ArtifactError::Corrupt { reason, .. }) => {
+                assert!(reason.contains("sha256 mismatch"), "{reason}")
+            }
+            other => panic!("expected sha256 Corrupt, got {other:?}"),
+        }
+
+        // A forged hash over the tampered payload verifies — integrity
+        // check binds content to hash, it doesn't authenticate the writer.
+        // (It still can't forge structure: recompute + structural checks
+        // both run on every load.)
+        let mut v2: Value = serde_json::from_slice(&bytes).unwrap();
+        v2.as_object_mut().unwrap().remove("sha256");
+        // Hashless v1 artifacts (written before the field existed) load.
+        assert!(Artifact::from_bytes(&serde_json::to_vec(&v2).unwrap()).is_ok());
     }
 
     #[test]
@@ -953,6 +1024,7 @@ mod tests {
             defs: vec![],
             tokenizer: None,
             mask_table: None,
+            sha256: None,
         };
         assert!(Artifact::from_repr(repr).is_err());
     }

@@ -641,11 +641,11 @@ See §6: stub → MDP (AW-IR v0 + parity compiler + first benchmark) →
   - Surfaced by: Section 4 — the load-bearing AW-IR correctness invariant lacks a named test
   - Files: evals/ (new), benchmarks/
   - Verify: test fails if prefix hash check removed (mutation check)
-- [ ] **T3 (P1, human: ~1d / CC: ~30min)** — compiler — schema input caps (file size, enum count, nesting, regex denylist) + compile-budget metrics logged — partial: `MAX_DEPTH=16` + `CONJOIN_ARMS_CAP=64` enforced+tested; open: schema byte-size cap, enum-count cap, compile-budget metrics
+- [x] **T3 (P1, human: ~1d / CC: ~30min)** — compiler — schema input caps (file size, enum count, nesting, regex denylist) + compile-budget metrics logged — landed 2026-12-22: `MAX_DEPTH=16`+`CONJOIN_ARMS_CAP=64` (pre-existing) + `MAX_SCHEMA_BYTES=1MiB`/`MAX_ENUM_MEMBERS=1024`/`MAX_PATTERN_BYTES=4KiB` all → `CompileBudgetExceeded{path,stat}` (stat = the logged metric); regex denylist is structural (dense-DFA engine, no backtracking); 5 fixtures in schema_dialect.rs
   - Surfaced by: Section 3 — untrusted-schema DoS surface
   - Files: crates/compiler (new)
   - Verify: adversarial schema fixtures rejected within budget; metrics emitted
-- [ ] **T4 (P2, human: ~2h / CC: ~10min)** — artifact — sha256 self-hash + compat metadata in .air format v0 — partial: `air_version` + `VersionSkew` diagnostic + structural validation exist; open: sha256 self-hash field + load-time tamper rejection (`hash_artifact` is non-cryptographic lineage hash, not integrity)
+- [x] **T4 (P2, human: ~2h / CC: ~10min)** — artifact — sha256 self-hash + compat metadata in .air format v0 — landed 2026-12-22: `sha256` field = SHA-256 of canonical envelope (field stripped); verified at load → `Corrupt` on mismatch; absent = pre-hash v1 back-compat; `self_hash_roundtrip_and_tamper_rejected` test; documented integrity-not-authenticity in ARTIFACT.md
   - Surfaced by: Section 3/9 — artifact integrity + versioning
   - Files: crates/artifact, docs/architecture/MOAT_ARCHITECTURE.md
   - Verify: tampered artifact rejected on load; version skew diagnostic
