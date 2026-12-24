@@ -231,10 +231,18 @@ runtimes (the moat candidate).
   rejects all custom LPs (no Triton CPU backend); x86 CPU or GPU needed
   (`scripts/vllm_cpu_e2e.py`). Follow-up: a native structured-output
   backend if upstream RFC (vllm-project/vllm#50966) lands.
-- **SGLang:** grammar-backend registry (`register_grammar_backend`)
-  exists upstream — likely a no-fork path after all; verify the
-  selection enum accepts registered names in the Phase-4 spike. AW-IR
-  RadixAttention-aware planning is the differentiator here.
+- **SGLang:** RESOLVED mechanism (2026-12-22) —
+  `register_grammar_backend` is a first-class no-fork path, consulted
+  *before* built-in backends in `create_grammar_backend`; shipped as
+  `agentir.sglang_grammar` (`import` registers + extends
+  `--grammar-backend` choices). Better than the vLLM route: it plugs
+  the *native* `json_schema` request path — `dispatch_json` receives
+  the schema per request, `response_format` works unchanged. Verified
+  against the real sglang 1.0.1 wheel (real `BaseGrammarObject`/
+  `BaseGrammarBackend`, real Qwen tokenizer → artifact → 11-step
+  conformant decode — `scripts/sglang_contract_check.py`). Engine e2e
+  still needs GPU-capable sglang. AW-IR RadixAttention-aware planning
+  is the differentiator here.
 - **llama.cpp:** GBNF export path only (lowest priority; research
   comparison, not integration target for v1).
 - **PyO3:** `agentir` Python package exposing compile() + mask provider;

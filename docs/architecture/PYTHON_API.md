@@ -160,6 +160,51 @@ Verification status (vllm-cpu 0.35.0, real wheel):
   draft positions (drafts may be rejected by the FSM anyway);
   correctness is unaffected.
 
+### SGLang grammar backend — shipped (`agentir.sglang_grammar`)
+
+The no-fork serving integration — and the stronger of the two: it
+plugs the *native* `json_schema` request path, so
+`response_format={"type": "json_schema", ...}` constrains through
+AgentIR with no client change.
+
+**Loading:** `import agentir.sglang_grammar` registers the backend and
+appends `agentir` to `--grammar-backend` choices
+(`GRAMMAR_BACKEND_REGISTRY` is consulted *before* the built-in
+xgrammar/outlines/llguidance dispatch). Import via `sitecustomize`,
+`PYTHONSTARTUP`, or a launcher wrapper before `launch_server`, then
+serve with `--grammar-backend agentir`.
+
+**Contract (verified sglang 1.0.1, `scripts/sglang_contract_check.py`):**
+- `init_func(server_args, tokenizer, vocab_size, eos_token_ids)` →
+  `AgentIRGrammarBackend`. The HF fast tokenizer's `backend_tokenizer`
+  is serialized once to tokenizer.json (AgentIR binds vocabularies by
+  file).
+- `dispatch_json(schema)` compiles the per-request schema to an
+  `.air` artifact → `AgentIRGrammar` wrapping a fresh `MaskSession`.
+  Compile failures return `InvalidGrammarObject` (error reaches the
+  request, never a crash).
+- The grammar object is the per-request decode session:
+  `accept_token`→`feed_ids`, `is_terminated`→`is_complete`/EOS,
+  `copy()`→fresh session (SGLang's grammar LRU caches compiled
+  objects; decode state never crosses copies).
+- `vocab_mask` is a backend-owned **bool tensor** (`allocate`/`fill`/
+  `move`/`reset`/`apply` are all ours — True = allowed);
+  `apply_vocab_mask` is `masked_fill_(-inf)`.
+- `rollback(k)` rebuilds + replays accepted tokens (no session
+  checkpoints; bounded by draft length on spec-decode paths).
+- `try_accept_tokens` declines to probe (no cheap session clone) —
+  spec-decode verification falls back to per-token accepts.
+- `set_token_filter`/packed-bitmask interop paths are v0 no-ops —
+  schedulers that reach around backend statics assume xgrammar's
+  packed format.
+
+Verified: real `BaseGrammarObject`/`BaseGrammarBackend` subclass
+checks, real Qwen tokenizer → `dispatch_json` → 11-step conformant
+decode, `copy()` independence, `InvalidGrammarObject` path, registry
+priority + CLI choice extension — 13 CPU unit tests +
+`scripts/sglang_contract_check.py` (runs in agentir-ci). Engine e2e
+needs GPU-capable sglang.
+
 ## Error mapping (Rust taxonomy → Python exceptions)
 
 | Rust error | Python exception | When |
