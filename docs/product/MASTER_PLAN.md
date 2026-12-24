@@ -653,7 +653,7 @@ See §6: stub → MDP (AW-IR v0 + parity compiler + first benchmark) →
   - Surfaced by: Section 7 — guided-decoding overhead scales with batch; single-bs benchmarks would mislead
   - Files: benchmarks/ (new), evals/
   - Verify: results JSON contains batch_size + env manifest fields
-- [ ] **T6 (P2, human: ~4h / CC: ~30min)** — docs — create the 19 evidence-register docs as stubs citing MASTER_PLAN + "no evidence yet" where applicable; moat-register.yaml schema per §14
+- [x] **T6 (P2, human: ~4h / CC: ~30min)** — docs — create the 19 evidence-register docs as stubs citing MASTER_PLAN + "no evidence yet" where applicable; moat-register.yaml schema per §14 — landed 2026-12-22: all 19 §13 paths exist (15 stubs added); root moat-register.yaml validates against §14 fields
   - Surfaced by: venture program Phase 8 + directive §15/16
   - Files: docs/{strategy,research,business,evaluation,legal,roadmap,architecture}/
   - Verify: all 19 paths exist; register validates against schema
