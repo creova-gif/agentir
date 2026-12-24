@@ -633,19 +633,19 @@ See §6: stub → MDP (AW-IR v0 + parity compiler + first benchmark) →
 
 ## Implementation Tasks
 
-- [ ] **T1 (P1, human: ~2h / CC: ~10min)** — repo — `git init` in agent-ir/, initial commit, .gitignore, verify toplevel resolves locally
+- [x] **T1 (P1, human: ~2h / CC: ~10min)** — repo — `git init` in agent-ir/, initial commit, .gitignore, verify toplevel resolves locally — landed: `9ab3e6b` initial commit; `rev-parse --show-toplevel` → agent-ir
   - Surfaced by: System Audit — git toplevel is ~/Documents, no commits
   - Files: agent-ir/ root
   - Verify: `git -C agent-ir rev-parse --show-toplevel` → agent-ir
-- [ ] **T2 (P1, human: ~1d / CC: ~30min)** — evals — KV-prefix invalidation correctness test fixture (context mutation mid-workflow asserts no stale reuse)
+- [x] **T2 (P1, human: ~1d / CC: ~30min)** — evals — KV-prefix invalidation correctness test fixture (context mutation mid-workflow asserts no stale reuse) — landed: `PrefixCache::record` rejects hash mismatch; tests `divergent_prompts_under_one_prefix_are_rejected`, `shared_cache_flags_stale_prefix_across_runs`, `shared_kv_prefix_second_step_is_hit` (awexec.rs)
   - Surfaced by: Section 4 — the load-bearing AW-IR correctness invariant lacks a named test
   - Files: evals/ (new), benchmarks/
   - Verify: test fails if prefix hash check removed (mutation check)
-- [ ] **T3 (P1, human: ~1d / CC: ~30min)** — compiler — schema input caps (file size, enum count, nesting, regex denylist) + compile-budget metrics logged
+- [ ] **T3 (P1, human: ~1d / CC: ~30min)** — compiler — schema input caps (file size, enum count, nesting, regex denylist) + compile-budget metrics logged — partial: `MAX_DEPTH=16` + `CONJOIN_ARMS_CAP=64` enforced+tested; open: schema byte-size cap, enum-count cap, compile-budget metrics
   - Surfaced by: Section 3 — untrusted-schema DoS surface
   - Files: crates/compiler (new)
   - Verify: adversarial schema fixtures rejected within budget; metrics emitted
-- [ ] **T4 (P2, human: ~2h / CC: ~10min)** — artifact — sha256 self-hash + compat metadata in .air format v0
+- [ ] **T4 (P2, human: ~2h / CC: ~10min)** — artifact — sha256 self-hash + compat metadata in .air format v0 — partial: `air_version` + `VersionSkew` diagnostic + structural validation exist; open: sha256 self-hash field + load-time tamper rejection (`hash_artifact` is non-cryptographic lineage hash, not integrity)
   - Surfaced by: Section 3/9 — artifact integrity + versioning
   - Files: crates/artifact, docs/architecture/MOAT_ARCHITECTURE.md
   - Verify: tampered artifact rejected on load; version skew diagnostic
@@ -657,7 +657,7 @@ See §6: stub → MDP (AW-IR v0 + parity compiler + first benchmark) →
   - Surfaced by: venture program Phase 8 + directive §15/16
   - Files: docs/{strategy,research,business,evaluation,legal,roadmap,architecture}/
   - Verify: all 19 paths exist; register validates against schema
-- [ ] **T7 (P3, human: ~1d / CC: ~20min)** — repo — AGENTS.md moat-policy section + PR template moat fields (fields activate Phase 3 per §14)
+- [x] **T7 (P3, human: ~1d / CC: ~20min)** — repo — AGENTS.md moat-policy section + PR template moat fields (fields activate Phase 3 per §14) — landed: AGENTS.md "Moat Policy" + "Moat-Driven Product Engineering Policy" sections; `.github/PULL_REQUEST_TEMPLATE.md` Moat-Driven Engineering Checklist
   - Surfaced by: moat directive §14
   - Files: AGENTS.md, .github/
   - Verify: policy text present; template renders
@@ -854,15 +854,15 @@ the findings were substantive and user-approved (D15: apply all):
 
 ### Eng Implementation Tasks (synthesized from eng findings)
 
-- [ ] **ET1 (P1, human: ~1h / CC: ~5min)** — repo — `git init` in agent-ir/ as FIRST action; initial commit; verify `git rev-parse` responds <5s
+- [x] **ET1 (P1, human: ~1h / CC: ~5min)** — repo — `git init` in agent-ir/ as FIRST action; initial commit; verify `git rev-parse` responds <5s — landed: repo at `9ab3e6b` (chore: dedicated repo init), toplevel resolves instantly
   - Surfaced by: Scope Challenge SC-1 — git commands hang; blocks all git-dependent tooling
   - Files: agent-ir/ root
   - Verify: `git -C agent-ir rev-parse --show-toplevel` → agent-ir, <5s
-- [ ] **ET2 (P1, human: ~1d / CC: ~30min)** — evals — `IncompleteOutput` contract tests (budget exhaustion + premature EOS → explicit error pre-tool-execution)
+- [x] **ET2 (P1, human: ~1d / CC: ~30min)** — evals — `IncompleteOutput` contract tests (budget exhaustion + premature EOS → explicit error pre-tool-execution) — landed: `incomplete_output_contract` (tests/mask.rs: premature end mid-doc, mid-string pending lexeme, complete→Ok), `eof_mid_document_is_incomplete_output` (tests/decode_machine.rs); `finish()` is the single caller gate for both EOS and budget exhaustion per §17.7
   - Surfaced by: Test review T-1 / §17.7 approved contract lacked test row
   - Files: evals/, compiler error paths
   - Verify: tests fail if IncompleteOutput error removed
-- [ ] **ET3 (P1, human: ~1d / CC: ~30min)** — evals — schema-dialect conformance corpus (per-keyword valid/invalid fixtures)
+- [x] **ET3 (P1, human: ~1d / CC: ~30min)** — evals — schema-dialect conformance corpus (per-keyword valid/invalid fixtures) — landed: `tests/schema_dialect.rs` (~30 fixtures: per-keyword valid/invalid, $ref/combinator rejection, oneOf/anyOf/type-array lowering, enum cardinality/type rules, depth + conjoin caps, constraint validation, malformed JSON position)
   - Surfaced by: Test review T-2 / §17.7 dialect spec needs fixtures
   - Files: evals/fixtures/
   - Verify: corpus validates against dialect spec; invalid fixtures rejected
