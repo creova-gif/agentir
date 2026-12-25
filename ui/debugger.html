@@ -15,10 +15,10 @@
   <header class="topbar">
     <div class="topbar__brand">
       <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="2" y="2" width="9" height="9" rx="2"/ class="mark-a">
-        <rect x="13" y="2" width="9" height="9" rx="2"/ class="mark-m">
-        <rect x="2" y="13" width="9" height="9" rx="2"/ class="mark-m">
-        <rect x="13" y="13" width="9" height="9" rx="2"/ class="mark-m">
+        <rect class="mark-a" x="2" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="2" y="13" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="13" width="9" height="9" rx="2"/>
       </svg>
       <span class="topbar__wordmark">AgentIR</span>
       <span class="muted small">Console</span>
@@ -31,7 +31,7 @@
       <a class="tab" href="settings.html">Settings</a>
       <a class="tab" href="billing.html">Usage</a>
     </nav>
-    <span class="faint mono small">dev@agentir.dev</span>
+    <span class="endpoint-chip"><span class="endpoint-chip__dot"></span>local</span>
   </header>
 
   <div class="shell">
@@ -50,6 +50,7 @@
         <div class="field field-grow">
           <label class="field__label" for="tok-input">Tokenizer</label>
           <input id="tok-input" placeholder="/path/to/tokenizer.json" class="field-code">
+          <span class="faint small" id="tok-hint" aria-live="polite"></span>
         </div>
         <div class="field">
           <label class="field__label" for="policy-select">Decode policy</label>
@@ -64,7 +65,7 @@
         </div>
         <button class="btn btn--primary btn--sm" id="btn-trace" type="button">Run trace</button>
       </div>
-      <p class="faint small u-mb-3" id="trace-status"></p>
+      <p class="faint small u-mb-3" id="trace-status" aria-live="polite"></p>
 
       <div class="dbg">
         <section class="panel panel--instrument" aria-label="Token stream">
@@ -72,10 +73,10 @@
             <span class="panel__title">Token stream</span>
             <span class="panel__label" id="stream-label"></span>
           </div>
-          <div id="stream"><span class="faint small">run a trace to inspect real steps</span></div>
+          <div id="stream" role="listbox" aria-label="Trace steps"><span class="faint small">run a trace to inspect real steps</span></div>
           <div class="panel-foot">
             <p class="panel__label u-mb-2">FSM state</p>
-            <p class="mono small" id="fsm-state">—</p>
+            <p class="mono small" id="fsm-state" aria-live="polite">—</p>
             <p class="faint small u-mt-1" id="fsm-detail"></p>
           </div>
         </section>
@@ -86,12 +87,12 @@
             <span class="panel__label" id="mask-label"></span>
           </div>
           <div id="mask-rows"><span class="faint small">select a step</span></div>
-          <div class="mask-row" aria-hidden="true" id="mask-cells"></div>
+          <div class="mask-row" role="img" aria-label="Sampled mask cells — allowed, active, and blocked candidates" id="mask-cells"></div>
           <p class="cli-footer" id="cli-line">$ agentir explain &lt;artifact&gt; --step N</p>
         </section>
       </div>
 
-      <p class="faint small">Mask legend: <span class="mono">blue</span> = allowed · <span class="mono text-accent">amber</span> = active · <span class="mono">gray</span> = blocked. State is never color-only — verdicts carry ALLOW/BLOCK text.</p>
+      <p class="faint small" id="mask-legend">Mask legend: <span class="mono">blue</span> = allowed · <span class="mono text-accent">amber</span> = active · <span class="mono">gray</span> = blocked. State is never color-only — verdicts carry ALLOW/BLOCK text.</p>
     </main>
   </div>
 
@@ -105,11 +106,12 @@
   let steps = [];
   let selStep = -1;
 
-  async function api(path, body) {
+  async function api(path, body, signal) {
     const r = await fetch(path, {
       method: body ? "POST" : "GET",
       headers: body ? {"Content-Type": "application/json"} : {},
       body: body ? JSON.stringify(body) : undefined,
+      signal,
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data.message || data.error || r.statusText);
@@ -119,6 +121,22 @@
   $("tok-input").value = localStorage.getItem("agentir-tokenizer") || "";
   $("tok-input").addEventListener("change", () =>
     localStorage.setItem("agentir-tokenizer", $("tok-input").value.trim()));
+  // validate the path on blur so a bad path fails before Run, not after
+  $("tok-input").addEventListener("blur", async () => {
+    const v = $("tok-input").value.trim();
+    if (!v) return;
+    try {
+      const r = await fetch("/api/check-tokenizer", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({tokenizer: v}),
+      }).then((x) => x.json());
+      $("tok-hint").textContent = r.ok
+        ? `tokenizer loads · vocab ${r.vocab_size.toLocaleString()}`
+        : `cannot load: ${r.message}`;
+      $("tok-hint").className = "faint small " + (r.ok ? "is-ok" : "is-err");
+    } catch { /* hint stays empty */ }
+  });
 
   async function loadArtifacts() {
     try {
@@ -159,10 +177,24 @@
       const row = document.createElement("div");
       row.className = "tl-step" + (i === selStep ? " tl-step--selected" : "");
       row.style.cursor = "pointer";
+      row.setAttribute("role", "option");
+      row.setAttribute("tabindex", i === selStep ? "0" : "-1");
+      row.setAttribute("aria-selected", i === selStep ? "true" : "false");
       row.innerHTML = `<span class="tl-step__num">step ${s.step}</span>
         <div><span class="tl-step__tok"><span class="tok ${tokClass(s.chosen.text)}">${escapeHtml(JSON.stringify(s.chosen.text).slice(1,-1))}</span></span>
         <p class="tl-step__state">${s.state_class} · ${s.allowed_count} allowed</p></div>`;
-      row.onclick = () => { selStep = i; renderStream(); renderMask(); };
+      const pick = () => { selStep = i; renderStream(); renderMask(); };
+      row.onclick = pick;
+      row.onkeydown = (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); }
+        else if (e.key === "ArrowDown" && i < steps.length - 1) {
+          e.preventDefault(); selStep = i + 1; renderStream(); renderMask();
+          el.querySelector('[tabindex="0"]').focus();
+        } else if (e.key === "ArrowUp" && i > 0) {
+          e.preventDefault(); selStep = i - 1; renderStream(); renderMask();
+          el.querySelector('[tabindex="0"]').focus();
+        }
+      };
       el.appendChild(row);
     });
     $("stream-label").textContent = `${steps.length} steps`;
@@ -196,12 +228,18 @@
     note.style.marginTop = "8px";
     note.textContent = `top ${s.allowed_top.length} of ${s.allowed_count.toLocaleString()} allowed; every other vocab token is BLOCK`;
     rows.appendChild(note);
-    // mask cells: sampled allowed ids + the chosen one
+    // mask cells: allowed samples + chosen + a sample of the blocked set —
+    // the lattice shows all three legend states, not a flattering subset
     const cells = $("mask-cells");
     cells.innerHTML = "";
-    for (const c of s.allowed_top.slice(0, 22)) {
+    for (const c of s.allowed_top.slice(0, 16)) {
       const cell = document.createElement("span");
       cell.className = "mask-cell " + (c.id === s.chosen.id ? "mask-cell--active" : "mask-cell--allowed");
+      cells.appendChild(cell);
+    }
+    for (const c of (s.blocked_sample || []).slice(0, 6)) {
+      const cell = document.createElement("span");
+      cell.className = "mask-cell mask-cell--blocked";
       cells.appendChild(cell);
     }
     $("cli-line").textContent = selectedAir
@@ -209,11 +247,28 @@
       : `inline schema — compile to .air for agentir explain`;
   }
 
+  let traceAbort = null;
+
+  // Cmd/Ctrl+Enter traces; Esc cancels an in-flight trace
+  document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !traceAbort &&
+        !$("btn-trace").disabled) {
+      e.preventDefault();
+      $("btn-trace").click();
+    } else if (e.key === "Escape" && traceAbort) {
+      traceAbort.abort();
+    }
+  });
+
   $("btn-trace").onclick = async () => {
+    if (traceAbort) {         // button doubles as Cancel while running
+      traceAbort.abort();
+      return;
+    }
     const tok = $("tok-input").value.trim();
     if (!tok) {
       $("trace-status").textContent = "set a tokenizer.json path first";
-      $("trace-status").classList.remove("is-ok","is-err","is-warn");
+      $("trace-status").classList.remove("is-ok","is-err","is-warn","is-pending");
       $("trace-status").classList.add("is-warn");
       return;
     }
@@ -222,22 +277,27 @@
       return;
     }
     $("trace-status").textContent = "tracing…";
-    $("trace-status").classList.remove("is-ok","is-err","is-warn");
-    $("btn-trace").disabled = true;
+    $("trace-status").classList.remove("is-ok","is-err","is-warn","is-pending");
+    $("trace-status").classList.add("is-pending");
+    traceAbort = new AbortController();
+    $("btn-trace").textContent = "Cancel";
+    const stepsCap = Math.min(512, Math.max(1,
+      parseInt($("steps-input").value || "64", 10) || 64));
+    $("steps-input").value = stepsCap;
     try {
       const r = await api("/api/trace", inlineSchema && !selectedAir ? {
         schema: inlineSchema,
         tokenizer: tok,
         policy: $("policy-select").value,
-        max_steps: parseInt($("steps-input").value || "64", 10),
+        max_steps: stepsCap,
         sample_k: 24,
       } : {
         air: selectedAir,
         tokenizer: tok,
         policy: $("policy-select").value,
-        max_steps: parseInt($("steps-input").value || "64", 10),
+        max_steps: stepsCap,
         sample_k: 24,
-      });
+      }, traceAbort.signal);
       steps = r.steps;
       selStep = steps.length ? steps.length - 1 : -1;
       renderStream();
@@ -245,18 +305,32 @@
       $("trace-status").textContent = r.error
         ? `stopped: ${r.error}`
         : `${steps.length} steps · ${r.elapsed_ms} ms${r.finished ? " · finished" : ""}`;
-      $("trace-status").classList.remove("is-ok","is-err","is-warn");
+      $("trace-status").classList.remove("is-ok","is-err","is-warn","is-pending");
       $("trace-status").classList.add(r.error ? "is-warn" : "is-ok");
     } catch (e) {
-      $("trace-status").textContent = "error: " + e.message;
-      $("trace-status").classList.remove("is-ok","is-err","is-warn");
-      $("trace-status").classList.add("is-err");
+      if (e.name === "AbortError") {
+        $("trace-status").textContent = "cancelled";
+        $("trace-status").classList.remove("is-ok","is-err","is-warn","is-pending");
+        $("trace-status").classList.add("is-warn");
+      } else {
+        $("trace-status").textContent = "error: " + e.message;
+        $("trace-status").classList.remove("is-ok","is-err","is-warn","is-pending");
+        $("trace-status").classList.add("is-err");
+      }
     } finally {
+      traceAbort = null;
+      $("btn-trace").textContent = "Run trace";
       $("btn-trace").disabled = false;
     }
   };
 
-  loadArtifacts();
+  // deep-link entry (?air= / ?schema=) runs immediately when a tokenizer
+  // is saved — same "real output on open" rule as the playground
+  const deepLink = (selectedAir || inlineSchema) && $("tok-input").value.trim();
+  loadArtifacts().then(() => {
+    if (deepLink && (selectedAir || inlineSchema)) $("btn-trace").click();
+  });
   </script>
+  <script src="assets/console.js"></script>
 </body>
 </html>

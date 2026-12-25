@@ -15,10 +15,10 @@
   <header class="topbar">
     <div class="topbar__brand">
       <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="2" y="2" width="9" height="9" rx="2"/ class="mark-a">
-        <rect x="13" y="2" width="9" height="9" rx="2"/ class="mark-m">
-        <rect x="2" y="13" width="9" height="9" rx="2"/ class="mark-m">
-        <rect x="13" y="13" width="9" height="9" rx="2"/ class="mark-m">
+        <rect class="mark-a" x="2" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="2" y="13" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="13" width="9" height="9" rx="2"/>
       </svg>
       <span class="topbar__wordmark">AgentIR</span>
       <span class="muted small">Console</span>
@@ -31,7 +31,7 @@
       <a class="tab" href="settings.html">Settings</a>
       <a class="tab" href="billing.html">Usage</a>
     </nav>
-    <span class="faint mono small">dev@agentir.dev</span>
+    <span class="endpoint-chip"><span class="endpoint-chip__dot"></span>local</span>
   </header>
 
   <div class="shell">
@@ -39,9 +39,9 @@
       <p class="sidebar__label">Artifacts</p>
       <a class="sidebar__link" href="artifacts.html">All artifacts</a>
       <p class="sidebar__label u-mt-4">This artifact</p>
-      <a class="sidebar__link sidebar__link--active" href="#" id="nav-overview">Overview</a>
-      <a class="sidebar__link" href="#" id="nav-debug">Mask debugger</a>
-      <a class="sidebar__link" href="#" id="nav-download">Export bundle</a>
+      <a class="sidebar__link sidebar__link--active" id="nav-overview" aria-current="page">Overview</a>
+      <a class="sidebar__link" id="nav-debug" aria-disabled="true">Mask debugger</a>
+      <a class="sidebar__link" id="nav-download" aria-disabled="true">Export bundle</a>
     </aside>
 
     <main class="main section-gap" id="main" hidden>
@@ -49,13 +49,13 @@
         <div>
           <div class="row-between u-gap-3">
             <h1 class="page-head__title mono artifact-id" id="a-name"></h1>
-            <span id="a-badge"></span>
+            <span id="a-badge" aria-live="polite"></span>
           </div>
           <p class="page-head__sub mono small" id="a-sub"></p>
         </div>
         <div class="btn-row">
-          <a class="btn btn--ghost btn--sm" href="#" id="btn-debug">Open in debugger</a>
-          <a class="btn btn--ghost btn--sm" href="#" id="btn-export">Export bundle</a>
+          <a class="btn btn--ghost btn--sm" id="btn-debug" aria-disabled="true">Open in debugger</a>
+          <a class="btn btn--ghost btn--sm" id="btn-export" aria-disabled="true">Export bundle</a>
           <button class="btn btn--danger btn--sm" id="btn-delete" type="button">Delete</button>
         </div>
       </div>
@@ -118,7 +118,7 @@
       <p class="cli-footer">$ agentir compile schema.json -o <span id="cli-name"></span> · served by python -m agentir.console</p>
     </main>
     <main class="main" id="empty" hidden>
-      <div class="notice notice--info" id="empty-msg">no artifact selected</div>
+      <div class="notice notice--info" id="empty-msg" aria-live="polite">no artifact selected</div>
     </main>
   </div>
 
@@ -155,10 +155,16 @@
     $("main").hidden = false;
     document.title = name + " — AgentIR Console";
     $("a-name").textContent = name;
-    $("nav-debug").href = "debugger.html?air=" + encodeURIComponent(name);
-    $("btn-debug").href = "debugger.html?air=" + encodeURIComponent(name);
-    $("nav-download").href = "/api/download?name=" + encodeURIComponent(name);
-    $("btn-export").href = "/api/download?name=" + encodeURIComponent(name);
+    $("nav-overview").href = "artifact.html?name=" + encodeURIComponent(name);
+    for (const [id, href] of [
+      ["nav-debug", "debugger.html?air=" + encodeURIComponent(name)],
+      ["btn-debug", "debugger.html?air=" + encodeURIComponent(name)],
+      ["nav-download", "/api/download?name=" + encodeURIComponent(name)],
+      ["btn-export", "/api/download?name=" + encodeURIComponent(name)],
+    ]) {
+      $(id).href = href;
+      $(id).removeAttribute("aria-disabled");
+    }
     $("cli-name").textContent = name;
 
     $("btn-delete").onclick = async () => {
@@ -188,7 +194,7 @@
       : {cls:"draft",glyph:"○",label:"draft"};
     $("a-badge").innerHTML = badge(life);
     $("a-sub").textContent =
-      `sha256:${d.sha256.slice(0,4)}…${d.sha256.slice(-4)} · ${d.size_bytes} B · ` +
+      `sha256:${(d.sha256 || "").slice(0,4)}…${(d.sha256 || "").slice(-4)} · ${d.size_bytes} B · ` +
       (d.tokenizer_bound ? "tokenizer bound" : "portable IR (unbound)");
 
     $("k-dialect").textContent = d.dialect || "?";
@@ -202,15 +208,15 @@
     $("k-explored").textContent = num(d.explored) +
       (d.budget_exceeded ? " (budget hit)" : "");
     $("k-skipped").textContent = num(d.skipped_exact);
-    $("k-fields").textContent = num(d.fields.length);
+    $("k-fields").textContent = num((d.fields || []).length);
     $("k-required").textContent = num(d.required_fields);
     $("k-enums").textContent = num(d.enums);
     $("k-depth").textContent = num(d.depth);
 
-    $("f-count").textContent = d.fields.length + " top-level";
-    $("f-body").innerHTML = d.fields.map(f =>
+    $("f-count").textContent = (d.fields || []).length + " top-level";
+    $("f-body").innerHTML = (d.fields || []).map(f =>
       `<tr><td class="mono small">${f.name}</td>` +
-      `<td>${f.required ? '<span class="badge badge--verified badge--sm">required</span>' : '<span class="badge badge--draft badge--sm">optional</span>'}</td>` +
+      `<td>${f.required ? '<span class="badge badge--required badge--sm">required</span>' : '<span class="badge badge--draft badge--sm">optional</span>'}</td>` +
       `<td class="mono faint small">${f.kind || "?"}</td></tr>`
     ).join("") || '<tr><td colspan="3" class="faint">no fields</td></tr>';
 
@@ -220,15 +226,25 @@
       `<td class="mono faint small">${r.policy || "—"}</td>` +
       `<td class="num mono">${num(r.steps)}</td>` +
       `<td class="num mono">${fmtUs(r.mean_us)}</td>` +
-      `<td>${r.error ? '<span class="badge badge--failed"><span class="glyph">✗</span>error</span>' : r.finished ? '<span class="badge badge--verified"><span class="glyph">✓</span>finished</span>' : '<span class="badge badge--stale"><span class="glyph">!</span>partial</span>'}</td>` +
+      `<td>${r.error ? '<span class="badge badge--failed"><span class="glyph">✗</span>error</span>' : r.finished ? '<span class="badge badge--run-ok"><span class="glyph">✓</span>finished</span>' : '<span class="badge badge--run-partial"><span class="glyph">◌</span>partial</span>'}</td>` +
       `<td class="faint small">${fmtDate(r.ts)}</td></tr>`
     ).join("") || '<tr><td colspan="7" class="faint">no recorded runs — decode this artifact in the playground or debugger</td></tr>';
   }
 
   load().catch(e => {
     $("empty").hidden = false;
-    $("empty-msg").textContent = "error: " + e.message;
+    $("empty-msg").innerHTML = "";
+    const msg = document.createElement("span");
+    msg.textContent = "error: " + e.message + " ";
+    $("empty-msg").appendChild(msg);
+    const retry = document.createElement("button");
+    retry.className = "btn btn--ghost btn--sm";
+    retry.type = "button";
+    retry.textContent = "Retry";
+    retry.onclick = () => location.reload();
+    $("empty-msg").appendChild(retry);
   });
   </script>
+  <script src="assets/console.js"></script>
 </body>
 </html>

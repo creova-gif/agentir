@@ -15,10 +15,10 @@
   <header class="topbar">
     <div class="topbar__brand">
       <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="2" y="2" width="9" height="9" rx="2"/ class="mark-a">
-        <rect x="13" y="2" width="9" height="9" rx="2"/ class="mark-m">
-        <rect x="2" y="13" width="9" height="9" rx="2"/ class="mark-m">
-        <rect x="13" y="13" width="9" height="9" rx="2"/ class="mark-m">
+        <rect class="mark-a" x="2" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="2" y="13" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="13" width="9" height="9" rx="2"/>
       </svg>
       <span class="brand-wordmark">AgentIR</span>
       <span class="sep">/</span>
@@ -107,7 +107,7 @@ $ agentir doctor</code>
                 <p class="panel__title">4 · Inspect the mask</p>
                 <p class="faint small u-mt-1" id="step-4-status">Opens the debugger on your artifact.</p>
               </div>
-              <a class="btn btn--ghost btn--sm" id="btn-debug" href="debugger.html" aria-disabled="true">Open debugger →</a>
+              <a class="btn btn--ghost btn--sm" id="btn-debug" aria-disabled="true">Open debugger →</a>
             </div>
           </div>
         </div>
@@ -138,9 +138,9 @@ $ agentir doctor</code>
       }
       function refreshCount() {
         var done = (state.artifact ? 1 : 0) + (state.tokenizer ? 1 : 0) +
-                   (state.decoded ? 1 : 0);
+                   (state.decoded ? 1 : 0) + (state.debugger ? 1 : 0);
         document.getElementById("step-count").textContent =
-          done + " of 3 checks passing";
+          done + " of 4 steps complete";
       }
 
       // Step 1 — artifact present?
@@ -259,7 +259,10 @@ $ agentir doctor</code>
             document.getElementById("btn-debug").href =
               "debugger.html?air=" + encodeURIComponent(state.artifact);
             document.getElementById("btn-debug").removeAttribute("aria-disabled");
-            mark(4, false);
+            document.getElementById("step-4-status").textContent =
+              "Debugger armed on " + state.artifact + " — open it to inspect the mask.";
+            state.debugger = true;
+            mark(4, true);
           }
           btn.textContent = "Ran ✓";
           refreshCount();
@@ -269,8 +272,12 @@ $ agentir doctor</code>
           btn.textContent = "Run decode";
         });
       });
+      document.getElementById("btn-debug").addEventListener("click", function (e) {
+        if (this.getAttribute("aria-disabled") === "true") e.preventDefault();
+      });
       refreshCount();
     })();
   </script>
+  <script src="assets/console.js"></script>
 </body>
 </html>

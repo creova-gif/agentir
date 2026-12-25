@@ -15,10 +15,10 @@
   <header class="topbar">
     <div class="topbar__brand">
       <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="2" y="2" width="9" height="9" rx="2"/ class="mark-a">
-        <rect x="13" y="2" width="9" height="9" rx="2"/ class="mark-m">
-        <rect x="2" y="13" width="9" height="9" rx="2"/ class="mark-m">
-        <rect x="13" y="13" width="9" height="9" rx="2"/ class="mark-m">
+        <rect class="mark-a" x="2" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="2" y="13" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="13" width="9" height="9" rx="2"/>
       </svg>
       <span class="topbar__wordmark">AgentIR</span>
       <span class="muted small">Console</span>
@@ -31,7 +31,7 @@
       <a class="tab" href="settings.html">Settings</a>
       <a class="tab" href="billing.html">Usage</a>
     </nav>
-    <span class="faint mono small">dev@agentir.dev</span>
+    <span class="endpoint-chip"><span class="endpoint-chip__dot"></span>local</span>
   </header>
 
   <div class="shell">
@@ -149,7 +149,11 @@
     const f = ev.target.files[0];
     if (!f) return;
     try {
+      if (f.size > 16 * 1024 * 1024) throw new Error("file too large (>16 MB)");
       const content = await f.text();
+      const sniff = content.slice(0, 4096);
+      if (!sniff.trimStart().startsWith("{") || !sniff.includes("air_version"))
+        throw new Error("not an .air bundle — expected JSON with an air_version field");
       await api("/api/import", {name: f.name, content});
       $("import-status").textContent = `imported ${f.name}`;
       load();
@@ -159,9 +163,19 @@
     ev.target.value = "";
   };
 
-  load().catch(e => {
-    $("art-body").innerHTML = `<tr><td colspan="6" class="faint">error: ${e.message}</td></tr>`;
-  });
+  function loadOrRetry() {
+    load().catch(e => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = '<td colspan="6"><span class="faint">error: ' +
+        String(e.message).replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])) +
+        '</span> <button class="btn btn--ghost btn--sm" type="button" id="retry-load">Retry</button></td>';
+      $("art-body").innerHTML = "";
+      $("art-body").appendChild(tr);
+      tr.querySelector("#retry-load").onclick = loadOrRetry;
+    });
+  }
+  loadOrRetry();
   </script>
+  <script src="assets/console.js"></script>
 </body>
 </html>

@@ -287,6 +287,14 @@ def _trace(req: dict, artifacts_dir: Path) -> dict:
             if hits_before is not None:
                 src = "table" if sess.table_hits() > hits_before else "live"
             top = sorted(allowed, key=rank_key)[:sample_k]
+            allowed_set = set(allowed)
+            blocked_sample = []
+            stride = max(1, vocab // 48)
+            for i in range(0, vocab, stride):
+                if i not in allowed_set:
+                    blocked_sample.append(i)
+                    if len(blocked_sample) >= 6:
+                        break
             steps.append({
                 "step": step,
                 "chosen": {"id": tid,
@@ -296,6 +304,9 @@ def _trace(req: dict, artifacts_dir: Path) -> dict:
                 "allowed_top": [{"id": i,
                                  "text": tok.id_to_token(i) if tok else str(i)}
                                 for i in top],
+                "blocked_sample": [{"id": i,
+                                    "text": tok.id_to_token(i) if tok else str(i)}
+                                   for i in blocked_sample],
                 "state_class": sess.state_class(),
                 "source": src,
             })
@@ -507,6 +518,21 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         try:
             req = _read_json(self)
+            if path == "/api/check-tokenizer":
+                tok_path = req.get("tokenizer") or ""
+                if not tok_path:
+                    raise ValueError("`tokenizer` is required")
+                try:
+                    from tokenizers import Tokenizer
+                    tok = Tokenizer.from_file(tok_path)
+                except (ImportError, OSError, ValueError, RuntimeError,
+                        KeyError) as e:
+                    _json(self, 200, {"ok": False,
+                                      "message": f"{type(e).__name__}: {e}"})
+                    return
+                _json(self, 200, {"ok": True,
+                                  "vocab_size": tok.get_vocab_size()})
+                return
             if path == "/api/validate":
                 schema = _schema_str(req)
                 # compile_artifact is the tokenizer-free validator

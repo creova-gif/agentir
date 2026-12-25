@@ -15,10 +15,10 @@
   <header class="topbar">
     <div class="topbar__brand">
       <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="2" y="2" width="9" height="9" rx="2"/ class="mark-a">
-        <rect x="13" y="2" width="9" height="9" rx="2"/ class="mark-m">
-        <rect x="2" y="13" width="9" height="9" rx="2"/ class="mark-m">
-        <rect x="13" y="13" width="9" height="9" rx="2"/ class="mark-m">
+        <rect class="mark-a" x="2" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="2" y="13" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="13" width="9" height="9" rx="2"/>
       </svg>
       <span class="topbar__wordmark">AgentIR</span>
       <span class="muted small">Console</span>
@@ -31,7 +31,7 @@
       <a class="tab" href="settings.html">Settings</a>
       <a class="tab" href="billing.html">Usage</a>
     </nav>
-    <span class="faint mono small">dev@agentir.dev</span>
+    <span class="endpoint-chip"><span class="endpoint-chip__dot"></span>local</span>
   </header>
 
   <div class="shell">
@@ -117,8 +117,8 @@
       const mUs = median(xs.map(x => x.mean_us).filter(v => v != null));
       const latest = xs[0];
       const res = latest.error ? '<span class="badge badge--failed"><span class="glyph">✗</span>error</span>'
-        : latest.finished ? '<span class="badge badge--verified"><span class="glyph">✓</span>finished</span>'
-        : '<span class="badge badge--stale"><span class="glyph">!</span>partial</span>';
+        : latest.finished ? '<span class="badge badge--run-ok"><span class="glyph">✓</span>finished</span>'
+        : '<span class="badge badge--run-partial"><span class="glyph">◌</span>partial</span>';
       return `<tr><td class="mono small">${art}</td>` +
         `<td class="num mono">${xs.length}</td><td class="num mono">${fin}</td>` +
         `<td class="num mono">${num(mSteps)}</td>` +
@@ -132,7 +132,7 @@
       `<td class="mono faint small">${x.kind}</td>` +
       `<td class="num mono">${num(x.steps)}</td>` +
       `<td class="num mono">${fmtUs(x.mean_us)}</td>` +
-      `<td>${x.error ? '<span class="badge badge--failed"><span class="glyph">✗</span>error</span>' : x.finished ? '<span class="badge badge--verified"><span class="glyph">✓</span>finished</span>' : '<span class="badge badge--stale"><span class="glyph">!</span>partial</span>'}</td>` +
+      `<td>${x.error ? '<span class="badge badge--failed"><span class="glyph">✗</span>error</span>' : x.finished ? '<span class="badge badge--run-ok"><span class="glyph">✓</span>finished</span>' : '<span class="badge badge--run-partial"><span class="glyph">◌</span>partial</span>'}</td>` +
       `<td class="faint small">${fmtDate(x.ts)}</td></tr>`
     ).join("") || '<tr><td colspan="7" class="faint">no runs recorded — every decode/trace run lands here</td></tr>';
 
@@ -150,5 +150,6 @@
     $("runs-body").innerHTML = '<tr><td colspan="7" class="faint">runs endpoint unavailable</td></tr>';
   });
   </script>
+  <script src="assets/console.js"></script>
 </body>
 </html>

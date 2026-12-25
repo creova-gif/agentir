@@ -55,9 +55,9 @@ cli/src/output/  theme.rs (ANSI), render.rs (ResultLine/FixHint)
 
 | Surface | design_version | impl_version | discrepancies |
 |---|---|---|---|
-| Tokens | Paper v1.0 (76) | — | none yet |
-| Playground | Paper v1.0 | — | — |
-| Debugger | Paper v1.0 | — | — |
+| Tokens | Paper v1.0 (76) | `ui/assets/console.css` + `site/assets/tokens.css` | none yet |
+| Playground | Paper v1.0 | `ui/playground.html` | keyboard: ⌘⏎ run, Esc cancel, ⌘K nav; abort-able decodes; tokenizer validated on blur via `/api/check-tokenizer` |
+| Debugger | Paper v1.0 | `ui/debugger.html` | lattice shows blocked-token samples (bounded); schema-position/lookahead-depth still not exposed by MaskSession |
 | CLI theme | Paper v1.0 | — | — |
 | Marketing home | Paper v1.0 | — | — |
 | Pricing | Paper v1.0 | — | — |

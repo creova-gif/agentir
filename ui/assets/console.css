@@ -199,6 +199,7 @@ input, select, textarea { font: inherit; color: inherit; }
   display: flex;
   align-items: center;
   justify-content: space-between;
+  padding-bottom: var(--spacing-2);
 }
 
 .panel__title {
@@ -284,7 +285,8 @@ input, select, textarea { font: inherit; color: inherit; }
 
 .btn-row { display: flex; align-items: center; gap: var(--spacing-3); }
 a:focus-visible, button:focus-visible, .tab:focus-visible, .sidebar__link:focus-visible,
-.provider-card:focus-visible, [role="radio"]:focus-visible {
+.provider-card:focus-visible, [role="radio"]:focus-visible,
+.tl-step:focus-visible, [role="button"]:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
   border-radius: var(--radius-sm);
@@ -320,8 +322,11 @@ a:focus-visible, button:focus-visible, .tab:focus-visible, .sidebar__link:focus-
   cursor: not-allowed;
 }
 
-.input::placeholder, .textarea::placeholder { color: var(--color-ink-faint); }
-.input:focus-visible, .select:focus-visible, .textarea:focus-visible {
+.input::placeholder, .textarea::placeholder, .field-code::placeholder {
+  color: var(--color-ink-muted);
+}
+.input:focus-visible, .select:focus-visible, .textarea:focus-visible,
+.field-code:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 1px;
   border-color: var(--color-accent);
@@ -364,6 +369,15 @@ a:focus-visible, button:focus-visible, .tab:focus-visible, .sidebar__link:focus-
 .badge--certified .glyph { color: var(--color-success); }
 .badge--stale    .glyph { color: var(--color-warning); }
 .badge--failed   .glyph { color: var(--color-error); }
+
+/* run outcome badges — finished/partial/error are run results, not artifact
+   lifecycle states; VERIFIED stays reserved for benchmark-validated artifacts */
+.badge--run-ok      { border-color: var(--color-success); background: var(--color-success-subtle); }
+.badge--run-partial { border-color: var(--color-warning); background: var(--color-warning-subtle); }
+.badge--run-ok      .glyph { color: var(--color-success); }
+.badge--run-partial .glyph { color: var(--color-warning); }
+.badge--required    { border-color: var(--color-border); background: transparent; }
+.badge--required    .glyph { color: var(--color-ink-secondary); }
 
 .badge .glyph { font-weight: 400; }
 
@@ -687,6 +701,10 @@ a:focus-visible, button:focus-visible, .tab:focus-visible, .sidebar__link:focus-
   border-color: var(--color-border);
 }
 .onboard__side-item--done { color: var(--color-ink-secondary); }
+.onboard__side-item--done .onboard__side-name::before {
+  content: "✓ ";
+  color: var(--color-success);
+}
 
 .onboard__side-name { font-size: 13px; font-weight: 600; line-height: 16px; }
 .onboard__side-text { color: var(--color-ink-secondary); font-size: var(--text-xs); line-height: 15px; }
@@ -1063,7 +1081,7 @@ button.sidebar__link { width: 100%; text-align: left; }
   outline: 1px solid var(--color-accent-dark);
 }
 .panel--instrument .mask-row-item { border-bottom-color: var(--color-border-dark); }
-.panel--instrument .mask-row-item__verdict--allow { color: var(--color-mask-allowed); }
+.panel--instrument .mask-row-item__verdict--allow { color: var(--color-ink-dark); }
 .panel--instrument .mask-row-item__tok { color: var(--color-ink-dark); }
 .panel--instrument .mask-row-item__reason { color: var(--color-ink-secondary-dark); }
 .panel--instrument .panel-foot { border-top-color: var(--color-border-dark); }
@@ -1090,3 +1108,53 @@ button.sidebar__link { width: 100%; text-align: left; }
 .panel--instrument .is-err::before { content: "✗ "; color: var(--color-error); }
 .pane--instrument .is-warn::before,
 .panel--instrument .is-warn::before { content: "! "; color: var(--color-accent-dark); }
+
+/* pending/in-flight status — neutral ink + amber glyph, never green */
+.is-pending { color: var(--color-ink-secondary); }
+.pane--instrument .is-pending,
+.panel--instrument .is-pending { color: var(--color-ink-dark); }
+.pane--instrument .is-pending::before,
+.panel--instrument .is-pending::before { content: "… "; color: var(--color-accent-dark); }
+
+/* pg meta secondary group — demotes share/explain/compile to one cluster */
+.pg__meta-group {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding-right: var(--spacing-3);
+  margin-right: var(--spacing-1);
+  border-right: 1px solid var(--color-border);
+}
+
+/* command palette (⌘K) */
+.cmdk {
+  position: fixed; inset: 0; z-index: 60;
+  background: color-mix(in srgb, var(--color-ink) 32%, transparent);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding-top: 18vh;
+}
+.cmdk[hidden] { display: none; }
+.cmdk__box {
+  width: 480px; max-width: 92vw;
+  background: var(--color-surface); border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 32px rgba(0,0,0,.18);
+  overflow: hidden;
+}
+.cmdk__input {
+  width: 100%; border: 0; outline: none; background: transparent;
+  padding: var(--spacing-3) var(--spacing-4);
+  font-family: var(--font-mono); font-size: var(--text-sm); color: var(--color-ink);
+  border-bottom: 1px solid var(--color-border);
+}
+.cmdk__list { max-height: 300px; overflow-y: auto; padding: var(--spacing-2); }
+.cmdk__item {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-3);
+  padding: var(--spacing-2) var(--spacing-3); border-radius: var(--radius-sm);
+  font-size: var(--text-sm); color: var(--color-ink); cursor: pointer;
+}
+.cmdk__item--sel, .cmdk__item:hover { background: var(--color-accent-subtle); }
+.cmdk__item .mono { color: var(--color-ink-faint); font-size: var(--text-xs); }
+
+/* masked-off palette cells sampled into the lattice legend */
+.mask-legend__note { color: var(--color-ink-faint); font-size: var(--text-xs); }

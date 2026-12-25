@@ -15,10 +15,10 @@
   <header class="topbar">
     <div class="topbar__brand">
       <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="2" y="2" width="9" height="9" rx="2"/ class="mark-a">
-        <rect x="13" y="2" width="9" height="9" rx="2"/ class="mark-m">
-        <rect x="2" y="13" width="9" height="9" rx="2"/ class="mark-m">
-        <rect x="13" y="13" width="9" height="9" rx="2"/ class="mark-m">
+        <rect class="mark-a" x="2" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="2" y="13" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="13" width="9" height="9" rx="2"/>
       </svg>
       <span class="topbar__wordmark">AgentIR</span>
       <span class="sep faint">/</span>
@@ -82,22 +82,17 @@
         <dl class="kv" id="env-kv"></dl>
       </section>
 
-      <section class="card card--pad-lg section-gap">
+      <section class="card card--pad-lg section-gap card--danger">
+        <h2 class="panel__title text-error">Danger zone</h2>
         <div class="row-between">
           <div>
-            <h2 class="panel__title">Run log</h2>
-            <p class="faint small u-mt-1"><span class="mono">runs.jsonl</span> in the artifacts dir — bounded at 200 entries.</p>
+            <p class="panel__label">Run log</p>
+            <p class="faint small u-mt-1"><span class="mono">runs.jsonl</span> + per-run detail payloads — bounded at 200 entries.</p>
           </div>
           <button class="btn btn--danger btn--sm" type="button" id="btn-clear-runs">Clear run log</button>
         </div>
         <p class="faint small" id="clear-status"></p>
-      </section>
-
-      <section class="card card--pad-lg section-gap card--danger">
-        <h2 class="panel__title text-error">Danger zone</h2>
-        <div class="row-between">
-          <p class="muted small">Delete individual artifacts from the <a href="artifacts.html">Artifacts</a> page. There is no bulk delete in local mode.</p>
-        </div>
+        <p class="muted small">Delete individual artifacts from the <a href="artifacts.html">Artifacts</a> page. There is no bulk delete in local mode.</p>
       </section>
 
       <p class="cli-footer">$ agentir doctor · equivalent CLI coverage for everything on this page</p>
@@ -157,5 +152,6 @@
       });
     })();
   </script>
+  <script src="assets/console.js"></script>
 </body>
 </html>
