@@ -47,21 +47,27 @@
       </div>
 
       <div class="chip-row u-mb-3">
-        <input id="tok-input" placeholder="/path/to/tokenizer.json" aria-label="Tokenizer path"
-          class="field-code field-grow">
-        <select id="policy-select" aria-label="Decode policy"
-          class="field-code">
-          <option value="greedy">greedy</option>
-          <option value="walk">walk</option>
-        </select>
-        <input id="steps-input" type="number" value="64" min="1" max="512" aria-label="Max steps"
-          class="field-code field-num">
+        <div class="field field-grow">
+          <label class="field__label" for="tok-input">Tokenizer</label>
+          <input id="tok-input" placeholder="/path/to/tokenizer.json" class="field-code">
+        </div>
+        <div class="field">
+          <label class="field__label" for="policy-select">Decode policy</label>
+          <select id="policy-select" class="field-code">
+            <option value="greedy">greedy</option>
+            <option value="walk">walk</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="field__label" for="steps-input">Max steps</label>
+          <input id="steps-input" type="number" value="64" min="1" max="512" class="field-code field-num">
+        </div>
         <button class="btn btn--primary btn--sm" id="btn-trace" type="button">Run trace</button>
       </div>
       <p class="faint small u-mb-3" id="trace-status"></p>
 
       <div class="dbg">
-        <section class="panel" aria-label="Token stream">
+        <section class="panel panel--instrument" aria-label="Token stream">
           <div class="panel__head">
             <span class="panel__title">Token stream</span>
             <span class="panel__label" id="stream-label"></span>
@@ -74,7 +80,7 @@
           </div>
         </section>
 
-        <section class="panel" aria-label="Candidate mask">
+        <section class="panel panel--instrument" aria-label="Candidate mask">
           <div class="panel__head">
             <span class="panel__title">Candidate mask</span>
             <span class="panel__label" id="mask-label"></span>
