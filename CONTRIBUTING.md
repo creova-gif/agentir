@@ -51,3 +51,29 @@ Python side: `ruff check python/`, type-check strict where practical.
 - CI must be green (`.github/workflows/ci.yml`: fmt, clippy, tests,
   cargo-audit, gitleaks).
 - Describe which moat the change serves, or why it doesn't.
+
+## Releasing
+
+Releases are tag-driven. Pushing a `v*` tag runs
+`.github/workflows/release.yml`, which builds:
+
+- CLI binaries — macOS (arm64, x86_64), Linux (x86_64, aarch64),
+  Windows (x86_64) → attached to a GitHub Release
+- Python wheels — `cp310-abi3` for manylinux x86_64+aarch64, macOS
+  arm64+x86_64, Windows amd64, plus sdist → attached to the same
+  release
+
+Registry publishing is opt-in so a tag cannot publish accidentally:
+
+| Variable / secret                | Where               | Effect |
+|----------------------------------|---------------------|--------|
+| `vars.PUBLISH_PYPI` = `true`     | repo → Actions vars | enables the `publish-pypi` job |
+| `secrets.PYPI_API_TOKEN`         | repo → Actions secrets | PyPI upload credential (omit to use OIDC trusted publishing if configured) |
+| `vars.PUBLISH_CRATES` = `true`   | repo → Actions vars | enables the `publish-crates` job |
+| `secrets.CARGO_REGISTRY_TOKEN`   | repo → Actions secrets | crates.io token; core publishes before cli |
+
+Before tagging: `cargo publish -p agentir-core --dry-run` is enforced
+in CI on every push; `agentir-cli` is verified at release time since
+it resolves `agentir-core` from the registry. Check `CHANGELOG.md` has
+a section for the version, and sync `Cargo.toml` workspace version and
+`pyproject.toml` version together.

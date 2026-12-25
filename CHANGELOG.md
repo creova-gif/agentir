@@ -9,6 +9,41 @@ notes).
 
 ### Added
 
+- `agentir-console` — local UI console (playground, mask debugger,
+  artifacts, benchmarks/run detail, onboarding, settings, usage) backed
+  by `python -m agentir.console`; packaged inside the wheel so it works
+  from `pip install` (static assets under `agentir/{ui,site,examples}`,
+  dev-checkout resolution preferred, `scripts/sync_console_assets.sh`
+  + drift-guard test)
+- `agentir.sglang_grammar` — SGLang grammar backend via
+  `register_grammar_backend` (native `json_schema` path, no fork;
+  contract-verified against sglang 1.0.1 types in
+  `scripts/sglang_contract_check.py`)
+- `agentir.vllm_logits` — vLLM custom LogitsProcessor (no fork;
+  contract-verified against vLLM 0.35.0 types)
+- `POST /api/check-tokenizer`, `/api/config`, `/api/run`, `/api/delete`,
+  `/api/clear-runs` console endpoints; run records carry env manifest +
+  stored detail payloads
+
+### Fixed
+
+- `agentir-mcp` exits with a readable install hint when the `[mcp]`
+  extra is absent instead of a raw ModuleNotFoundError
+- `agentir-console` served 404s on every page when pip-installed —
+  static assets were resolved relative to the repo root only
+
+### Changed
+
+- Release workflow: wheel build is now an OS matrix (manylinux
+  x86_64/aarch64, macOS arm64/x86_64, Windows amd64 + sdist) via
+  maturin-action; added opt-in publish jobs for PyPI (trusted
+  publishing or `PYPI_API_TOKEN`) and crates.io (`CARGO_REGISTRY_TOKEN`,
+  core before cli)
+- Console: accessibility fixes (focus rings, aria-live, keyboard trace
+  nav), cancelable decodes/traces, ⌘K palette, honest run badges
+  (finished/partial vs artifact lifecycle), blocked-token cells in the
+  mask lattice
+
 - `agentir doctor` — environment checks (core health, optional
   tokenizer/artifact validation) with exit codes
 - `agentir inspect` — artifact metadata, tokenizer fingerprint,

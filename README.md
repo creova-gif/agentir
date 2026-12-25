@@ -34,11 +34,18 @@ python3 -m maturin build --release
 pip install target/wheels/agentir-*.whl
 ```
 
-> `agentir` is not on PyPI yet. Once a `v*` tag is pushed, GitHub
-> Releases carry prebuilt CLI binaries (macOS/Linux/Windows) and an
-> abi3 wheel (`cp310-abi3`, Python ≥3.10, all platforms) — see
-> `.github/workflows/release.yml`. Until then, install from source
-> as above.
+> `agentir` is not on PyPI yet — the release workflow
+> (`.github/workflows/release.yml`) builds it on every `v*` tag:
+> prebuilt CLI binaries (macOS/Linux/Windows, arm64+x86_64) and abi3
+> wheels (`cp310-abi3`, Python ≥3.10) for manylinux x86_64+aarch64,
+> macOS x86_64+arm64, and Windows amd64. PyPI/crates.io publishing is
+> wired and gated on the `PUBLISH_PYPI` / `PUBLISH_CRATES` repo
+> variables — see "Releasing" in CONTRIBUTING.md. Until a tag lands,
+> install from source as above.
+>
+> The wheel is self-contained: `agentir-console` (local UI console)
+> and `agentir-mcp` (MCP server, needs `pip install 'agentir[mcp]'`)
+> both work from a pip install — no repo checkout required.
 
 Runnable examples live in [`examples/`](examples/) — sample schemas and
 a Python walkthrough (`python examples/quickstart.py examples/order.schema.json tokenizer.json`).
@@ -116,7 +123,7 @@ AgentIR ships an MCP server so agents and MCP-enabled tools can compile,
 validate, and inspect schemas directly:
 
 ```bash
-pip install 'agentir[mcp]'   # once published; until then: maturin build + pip install target/wheels/agentir-*.whl '.[mcp]'
+pip install 'agentir[mcp]'   # once on PyPI; until then: maturin build --release && pip install 'target/wheels/agentir-*.whl[mcp]'
 ```
 
 Client config (Claude Desktop, Cursor, etc.):
