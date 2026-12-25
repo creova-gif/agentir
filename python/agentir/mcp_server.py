@@ -18,7 +18,13 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from mcp.server.fastmcp import FastMCP
+try:
+    from mcp.server.fastmcp import FastMCP
+except ImportError as e:  # shipped entry point must fail with guidance
+    raise SystemExit(
+        "agentir-mcp requires the MCP SDK — install it with "
+        "`pip install 'agentir[mcp]'`"
+    ) from e
 
 import agentir
 

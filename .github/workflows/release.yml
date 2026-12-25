@@ -43,21 +43,40 @@ jobs:
           path: dist/
 
   wheel:
-    name: agentir Python wheel (abi3)
-    runs-on: ubuntu-latest
+    name: agentir wheel (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # maturin-action runs Linux builds inside the manylinux container,
+          # producing the platform tag PyPI requires (a plain linux_x86_64
+          # wheel is rejected on upload).
+          - { os: ubuntu-22.04, target: x86_64, name: manylinux-x86_64, sdist: true }
+          - { os: ubuntu-22.04-arm, target: aarch64, name: manylinux-aarch64 }
+          - { os: macos-14, target: aarch64, name: macosx-arm64 }
+          - { os: macos-13, target: x86_64, name: macosx-x86_64 }
+          - { os: windows-2022, target: x64, name: win-amd64 }
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: Swatinem/rust-cache@v2
-      - run: pip install "maturin>=1.5,<2.0"
-      - run: maturin build --release
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          args: --release --out dist
+          sccache: true
+      - uses: PyO3/maturin-action@v1
+        if: matrix.sdist
+        with:
+          target: ${{ matrix.target }}
+          command: sdist
+          args: --out dist
       - uses: actions/upload-artifact@v4
         with:
-          name: python-wheel
-          path: target/wheels/*.whl
+          name: wheel-${{ matrix.name }}
+          path: dist/
 
   release:
     name: GitHub Release
@@ -85,3 +104,44 @@ jobs:
             --notes "Automated release. Install: see README.md (CLI binaries + abi3 wheel for Python >=3.10)." \
             --verify-tag || \
           gh release upload "$tag" artifacts/* --clobber
+
+  # Registry publishes are opt-in per tag: set repo variable PUBLISH_PYPI=true
+  # (plus either PyPI trusted publishing on the `pypi` environment, or a
+  # PYPI_API_TOKEN secret) and/or PUBLISH_CRATES=true (+ CARGO_REGISTRY_TOKEN).
+  # With the vars unset these jobs skip cleanly — forks stay green.
+  publish-pypi:
+    name: Publish to PyPI
+    needs: [cli, wheel]
+    if: vars.PUBLISH_PYPI == 'true' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write   # trusted publishing
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-*
+          merge-multiple: true
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          # empty password => OIDC trusted publishing; token secret also works
+          password: ${{ secrets.PYPI_API_TOKEN }}
+
+  publish-crates:
+    name: Publish to crates.io
+    needs: release
+    if: vars.PUBLISH_CRATES == 'true' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Publish agentir-core then agentir-cli
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          cargo publish -p agentir-core
+          # let the crates.io index settle before cli resolves the new core
+          sleep 30
+          cargo publish -p agentir-cli

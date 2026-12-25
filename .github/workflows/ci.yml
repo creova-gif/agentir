@@ -13,6 +13,10 @@ jobs:
           python-version: "3.12"
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check && cargo clippy --workspace -- -D warnings && cargo test --workspace
+        # publishability gate: agentir-core is fully dry-runnable; agentir-cli
+        # resolves agentir-core from crates.io, so it can only publish after
+        # core is indexed — the release job publishes core first, then cli
+      - run: cargo publish -p agentir-core --dry-run --allow-dirty --locked
       - uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}

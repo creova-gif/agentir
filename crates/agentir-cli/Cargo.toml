@@ -10,7 +10,7 @@ name = "agentir"
 path = "src/main.rs"
 
 [dependencies]
-agentir-core = { path = "../agentir-core" }
+agentir-core = { path = "../agentir-core", version = "0.1" }
 clap.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 serde_json.workspace = true

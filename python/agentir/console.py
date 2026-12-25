@@ -28,9 +28,25 @@ from urllib.parse import urlparse
 
 import agentir
 
-UI_DIR = Path(__file__).resolve().parent.parent.parent / "ui"
-EXAMPLES_DIR = Path(__file__).resolve().parent.parent.parent / "examples"
-SITE_DIR = Path(__file__).resolve().parent.parent.parent / "site"
+_PKG = Path(__file__).resolve().parent
+_REPO = _PKG.parent.parent
+
+
+def _res_dir(name: str) -> Path:
+    """Resolve a static-resource dir.
+
+    Dev checkout wins (repo copies are authoritative and always fresh);
+    the packaged copies inside ``agentir/`` serve ``pip install``ed
+    consoles. ``scripts/sync_console_assets.sh`` keeps the two in sync —
+    ``tests/test_console_assets.py`` enforces it.
+    """
+    dev = _REPO / name
+    return dev if dev.is_dir() else _PKG / name
+
+
+UI_DIR = _res_dir("ui")
+EXAMPLES_DIR = _res_dir("examples")
+SITE_DIR = _res_dir("site")
 
 
 def _json(handler: BaseHTTPRequestHandler, code: int, obj) -> None:
