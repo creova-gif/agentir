@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Workspace settings — AgentIR Console</title>
+  <title>Settings — AgentIR Console</title>
   <link rel="icon" type="image/svg+xml" href="../site/assets/logo-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -22,7 +22,7 @@
       </svg>
       <span class="topbar__wordmark">AgentIR</span>
       <span class="sep faint">/</span>
-      <span class="ws">acme-agents</span>
+      <span class="ws">local console</span>
     </div>
     <nav class="tabs" aria-label="Console">
       <a class="tab" href="playground.html">Playground</a>
@@ -30,122 +30,132 @@
       <a class="tab" href="artifacts.html">Artifacts</a>
       <a class="tab" href="benchmarks.html">Benchmarks</a>
       <a class="tab tab--active" href="settings.html">Settings</a>
-      <a class="tab" href="billing.html">Billing</a>
+      <a class="tab" href="billing.html">Usage</a>
     </nav>
     <div class="topbar__right">
-      <span class="endpoint-chip"><span class="endpoint-chip__dot endpoint-chip__dot--warn"></span>preview</span>
-      <span class="avatar">JD</span>
+      <span class="endpoint-chip"><span class="endpoint-chip__dot"></span>local</span>
     </div>
   </header>
 
   <div class="shell">
     <aside class="sidebar">
-      <p class="sidebar__label">Workspace</p>
+      <p class="sidebar__label">Console</p>
       <a class="sidebar__link sidebar__link--active" href="settings.html">Settings</a>
-      <a class="sidebar__link" href="billing.html">Billing</a>
+      <a class="sidebar__link" href="billing.html">Usage</a>
     </aside>
 
     <main class="main section-gap">
-      <div class="notice notice--warn">
-        <span><strong>Design preview.</strong> Multi-tenant workspace management is not
-        implemented — the names, endpoints, members and controls below are
-        illustrative and disabled. Local equivalent: <span class="mono">agentir doctor</span>.</span>
+      <div class="notice notice--info">
+        <span><strong>Local mode.</strong> This console serves the real
+        <span class="mono">agentir</span> engine on this machine — settings here
+        are actual local configuration. Multi-tenant workspaces, members and
+        managed endpoints are hosted-phase features; the local equivalent is
+        <span class="mono">agentir doctor</span>.</span>
       </div>
       <div class="page-head">
-        <h1 class="page-head__title">Workspace settings</h1>
-        <p class="page-head__sub">Manage your organization, inference endpoints, and compiler defaults. Everything here is also in <span class="mono">org.yaml</span>.</p>
+        <h1 class="page-head__title">Settings</h1>
+        <p class="page-head__sub">Local console configuration and engine environment.</p>
       </div>
+
+      <section class="card card--pad-lg section-gap">
+        <h2 class="panel__title">Engine</h2>
+        <div class="grid-2">
+          <div class="field">
+            <label class="field__label" for="tokenizer">Default tokenizer.json path</label>
+            <div class="row-between u-gap-2">
+              <input class="input mono" id="tokenizer" type="text" placeholder="/path/to/tokenizer.json">
+              <button class="btn btn--ghost btn--sm" type="button" id="btn-tok-save">Save</button>
+            </div>
+            <p class="faint small u-mt-1" id="tok-status">Shared with playground and debugger via this browser.</p>
+          </div>
+          <div>
+            <p class="field__label">Artifacts directory</p>
+            <p class="mono" id="artifacts-dir">—</p>
+            <p class="faint small u-mt-1"><span id="art-count">—</span> artifacts · <span id="run-count">—</span> recorded runs</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="card card--pad-lg section-gap">
+        <h2 class="panel__title">Environment manifest</h2>
+        <p class="faint small">Attached to every recorded run — same fields as <span class="mono">benchmarks/env_manifest.py</span>.</p>
+        <dl class="kv" id="env-kv"></dl>
+      </section>
 
       <section class="card card--pad-lg section-gap">
         <div class="row-between">
           <div>
-            <h2 class="panel__title">General</h2>
-            <p class="faint small u-mt-1">org.yaml</p>
+            <h2 class="panel__title">Run log</h2>
+            <p class="faint small u-mt-1"><span class="mono">runs.jsonl</span> in the artifacts dir — bounded at 200 entries.</p>
           </div>
-          <button disabled class="btn btn--ghost btn--sm" type="button">Edit org.yaml</button>
+          <button class="btn btn--danger btn--sm" type="button" id="btn-clear-runs">Clear run log</button>
         </div>
-        <div class="grid-2">
-          <div class="field">
-            <label class="field__label" for="ws-name">Workspace name</label>
-            <input disabled class="input" id="ws-name" value="acme-agents">
-          </div>
-          <div class="field">
-            <label class="field__label" for="ws-region">Region</label>
-            <select disabled class="select" id="ws-region">
-              <option>us-east-1</option>
-              <option>eu-west-1</option>
-              <option>self-hosted</option>
-            </select>
-          </div>
-        </div>
-      </section>
-
-      <section class="card card--pad-lg section-gap">
-        <div class="row-between">
-          <h2 class="panel__title">Inference endpoints</h2>
-          <button disabled class="btn btn--ghost btn--sm" type="button">+ Add endpoint</button>
-        </div>
-        <div class="grid-2">
-          <div class="panel">
-            <div class="row-between">
-              <span class="mono endpoint-name">gpu-01.internal:8000</span>
-              <span class="endpoint-chip"><span class="endpoint-chip__dot"></span>connected</span>
-            </div>
-            <dl class="kv">
-              <dt>provider</dt><dd class="mono">vLLM · guided decoding</dd>
-              <dt>model</dt><dd class="mono">llama-3.1-70b</dd>
-              <dt>grammar backend</dt><dd class="mono">xgrammar</dd>
-              <dt>last probe</dt><dd class="mono">12s ago · 8ms</dd>
-            </dl>
-            <div class="btn-row">
-              <button disabled class="btn btn--ghost btn--sm" type="button">Test</button>
-              <button disabled class="btn btn--danger btn--sm" type="button">Remove</button>
-            </div>
-          </div>
-          <div class="panel">
-            <div class="row-between">
-              <span class="mono endpoint-name">sglang.prod.internal:30000</span>
-              <span class="endpoint-chip"><span class="endpoint-chip__dot endpoint-chip__dot--warn"></span>degraded</span>
-            </div>
-            <dl class="kv">
-              <dt>provider</dt><dd class="mono">SGLang · radix + grammar</dd>
-              <dt>model</dt><dd class="mono">qwen2.5-72b</dd>
-              <dt>grammar backend</dt><dd class="mono">outlines</dd>
-              <dt>last probe</dt><dd class="mono">3m ago · 41ms</dd>
-            </dl>
-            <div class="btn-row">
-              <button disabled class="btn btn--ghost btn--sm" type="button">Test</button>
-              <button disabled class="btn btn--danger btn--sm" type="button">Remove</button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="card card--pad-lg section-gap">
-        <div class="row-between">
-          <h2 class="panel__title">Members</h2>
-          <button disabled class="btn btn--ghost btn--sm" type="button">+ Invite</button>
-        </div>
-        <table class="table">
-          <thead><tr><th>Member</th><th>Role</th><th>Endpoints</th><th>Last active</th></tr></thead>
-          <tbody>
-            <tr><td><span class="avatar avatar--sm">JD</span>j.doe@acme.dev</td><td><span class="badge">owner</span></td><td class="mono faint small">all</td><td class="faint small">now</td></tr>
-            <tr><td><span class="avatar avatar--sm avatar--alt">MK</span>m.kim@acme.dev</td><td><span class="badge">admin</span></td><td class="mono faint small">gpu-01</td><td class="faint small">1h ago</td></tr>
-            <tr><td><span class="avatar avatar--sm avatar--alt">AS</span>a.silva@acme.dev</td><td><span class="badge">member</span></td><td class="mono faint small">—</td><td class="faint small">Nov 29</td></tr>
-          </tbody>
-        </table>
+        <p class="faint small" id="clear-status"></p>
       </section>
 
       <section class="card card--pad-lg section-gap card--danger">
         <h2 class="panel__title text-error">Danger zone</h2>
         <div class="row-between">
-          <p class="muted small">Delete workspace and all compiled artifacts. This revokes 3 API keys and 2 endpoints. Cannot be undone.</p>
-          <button disabled class="btn btn--danger btn--sm" type="button">Delete workspace</button>
+          <p class="muted small">Delete individual artifacts from the <a href="artifacts.html">Artifacts</a> page. There is no bulk delete in local mode.</p>
         </div>
       </section>
 
-      <p class="cli-footer">$ agentir config set endpoint gpu-01.internal:8000 · $ agentir org members list</p>
+      <p class="cli-footer">$ agentir doctor · equivalent CLI coverage for everything on this page</p>
     </main>
   </div>
+
+  <script>
+    (function () {
+      var TOKENIZER_KEY = "agentir-tokenizer";
+      function esc(s) {
+        return String(s).replace(/[&<>"]/g, function (c) {
+          return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c];
+        });
+      }
+
+      var tokInput = document.getElementById("tokenizer");
+      var saved = null;
+      try { saved = localStorage.getItem(TOKENIZER_KEY); } catch (e) {}
+      if (saved) tokInput.value = saved;
+      document.getElementById("btn-tok-save").addEventListener("click", function () {
+        var v = tokInput.value.trim();
+        try {
+          if (v) { localStorage.setItem(TOKENIZER_KEY, v); }
+          else { localStorage.removeItem(TOKENIZER_KEY); }
+        } catch (e) {}
+        document.getElementById("tok-status").textContent =
+          v ? "Saved — playground and debugger will use it." : "Cleared.";
+      });
+
+      fetch("/api/config").then(function (r) { return r.json(); }).then(function (cfg) {
+        document.getElementById("artifacts-dir").textContent = cfg.artifacts_dir;
+        document.getElementById("art-count").textContent = cfg.artifacts;
+        document.getElementById("run-count").textContent = cfg.runs;
+        var env = cfg.env || {};
+        var kv = document.getElementById("env-kv");
+        ["platform", "machine", "python", "agentir", "git_sha"].forEach(function (k) {
+          if (env[k] == null) return;
+          kv.insertAdjacentHTML("beforeend",
+            "<dt>" + esc(k) + "</dt><dd class=\"mono\">" + esc(env[k]) + "</dd>");
+        });
+      }).catch(function () {
+        document.getElementById("artifacts-dir").textContent =
+          "console API unreachable";
+      });
+
+      document.getElementById("btn-clear-runs").addEventListener("click", function () {
+        if (!window.confirm("Clear the recorded run log? Artifacts are kept.")) return;
+        fetch("/api/clear-runs", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: "{}",
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          document.getElementById("clear-status").textContent =
+            d.ok ? "Cleared " + d.cleared + " recorded runs." : "Clear failed.";
+          document.getElementById("run-count").textContent = "0";
+        });
+      });
+    })();
+  </script>
 </body>
 </html>

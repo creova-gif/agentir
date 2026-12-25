@@ -401,6 +401,16 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/runs":
             _json(self, 200, {"runs": _read_runs(self.artifacts_dir)})
             return
+        if path == "/api/config":
+            d = self.artifacts_dir
+            n_artifacts = len(list(d.glob("*.air"))) if d.is_dir() else 0
+            _json(self, 200, {
+                "artifacts_dir": str(d.resolve()),
+                "artifacts": n_artifacts,
+                "runs": len(_read_runs(d)),
+                "env": _env_manifest(),
+            })
+            return
         if path == "/api/download":
             from urllib.parse import parse_qs
             name = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
@@ -556,6 +566,11 @@ class Handler(BaseHTTPRequestHandler):
                 p = _artifact_file(self.artifacts_dir, name)
                 p.unlink()
                 _json(self, 200, {"ok": True, "deleted": p.name})
+            elif path == "/api/clear-runs":
+                runs_file = self.artifacts_dir / "runs.jsonl"
+                n = len(_read_runs(self.artifacts_dir))
+                runs_file.write_text("")
+                _json(self, 200, {"ok": True, "cleared": n})
             else:
                 _json(self, 404, {"error": "NotFound", "message": path})
         except Exception as e:  # noqa: BLE001 — mapped to HTTP errors

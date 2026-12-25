@@ -35,9 +35,9 @@ implemented. Update this file whenever a screen ships or changes.
 | /console/artifacts/:id | Detail: transitions, vocab, run history | built — `ui/artifact.html` |
 | /console/benchmarks | Leaderboard + my runs | built — `ui/benchmarks.html` |
 | /console/benchmarks/:run | Run detail, env manifest, replay | built — `ui/run.html` (`?id=` deep link, env manifest panel) |
-| /console/settings | Workspace Settings — endpoints, org.yaml, members | built — `ui/settings.html` |
-| /console/billing | Usage & Billing — plan card, quotas, invoices | built — `ui/billing.html` (mirrors Paper `1CM-0`) |
-| /console/onboarding | 3-step setup — provider, endpoint, first artifact | built — `ui/onboarding.html` |
+| /console/settings | Settings — tokenizer default, env manifest, run-log mgmt (local); workspace/org is hosted-phase | built — `ui/settings.html` (live `/api/config` + `/api/clear-runs`) |
+| /console/billing | Usage — run-log aggregates, per-artifact table, recent runs (billing is hosted-phase) | built — `ui/billing.html` (live `/api/runs`) |
+| /console/onboarding | 4-step first-run checklist — artifact, tokenizer, decode, debugger (live API checks) | built — `ui/onboarding.html` |
 | /console/settings/audit, /security, /deployment | Enterprise admin | spec — not built |
 
 ## CLI (designed surface)

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Usage &amp; billing — AgentIR Console</title>
+  <title>Usage — AgentIR Console</title>
   <link rel="icon" type="image/svg+xml" href="../site/assets/logo-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -22,7 +22,7 @@
       </svg>
       <span class="topbar__wordmark">AgentIR</span>
       <span class="sep faint">/</span>
-      <span class="ws">acme-agents</span>
+      <span class="ws">local console</span>
     </div>
     <nav class="tabs" aria-label="Console">
       <a class="tab" href="playground.html">Playground</a>
@@ -30,107 +30,150 @@
       <a class="tab" href="artifacts.html">Artifacts</a>
       <a class="tab" href="benchmarks.html">Benchmarks</a>
       <a class="tab" href="settings.html">Settings</a>
-      <a class="tab tab--active" href="billing.html">Billing</a>
+      <a class="tab tab--active" href="billing.html">Usage</a>
     </nav>
     <div class="topbar__right">
-      <span class="endpoint-chip"><span class="endpoint-chip__dot endpoint-chip__dot--warn"></span>preview</span>
-      <span class="avatar">JD</span>
+      <span class="endpoint-chip"><span class="endpoint-chip__dot"></span>local</span>
     </div>
   </header>
 
   <div class="shell">
     <aside class="sidebar">
-      <p class="sidebar__label">Workspace</p>
+      <p class="sidebar__label">Console</p>
       <a class="sidebar__link" href="settings.html">Settings</a>
-      <a class="sidebar__link sidebar__link--active" href="billing.html">Billing</a>
+      <a class="sidebar__link sidebar__link--active" href="billing.html">Usage</a>
     </aside>
 
     <main class="main section-gap">
-      <div class="notice notice--warn">
-        <span><strong>Design preview.</strong> Plans, metering and invoicing are not
-        implemented — the amounts, quotas and controls below are illustrative
-        and disabled. Real usage signal: the run log on
-        <a href="benchmarks.html">Benchmarks</a>.</span>
+      <div class="notice notice--info">
+        <span><strong>Local usage.</strong> Aggregates below are computed from the
+        recorded run log (<span class="mono">runs.jsonl</span>) — real decodes and
+        traces run through this console. Plans, metering and invoicing are
+        hosted-phase features and are not shown as operational.</span>
       </div>
       <div class="page-head">
-        <h1 class="page-head__title">Usage &amp; billing</h1>
-        <p class="page-head__sub">Current period: Nov 1 – Nov 30, 2025 · renews automatically</p>
+        <h1 class="page-head__title">Usage</h1>
+        <p class="page-head__sub" id="page-sub">Run-log aggregates for this console's artifacts directory.</p>
       </div>
 
-      <div class="grid-2">
-        <section class="card card--pad-lg section-gap">
-          <div class="row-between">
-            <span class="panel__label">Current plan</span>
-            <span class="badge badge--verified"><span class="glyph">✓</span>pro</span>
-          </div>
-          <div>
-            <span class="price-figure">$49<span class="faint price-per">/mo</span></span>
-            <p class="muted small u-mt-1">2M constrained decodes · 5 endpoints · SSO</p>
-          </div>
-          <div class="btn-row">
-            <button disabled class="btn btn--primary btn--sm" type="button">Manage plan</button>
-            <button disabled class="btn btn--ghost btn--sm" type="button">Invoices</button>
-          </div>
-        </section>
-
-        <section class="card card--pad-lg section-gap">
-          <div class="quota">
-            <div class="quota__head">
-              <span class="panel__title">Constrained decodes</span>
-              <span class="pct">1.42M / 2M · 71%</span>
-            </div>
-            <div class="quota__bar"><div class="quota__fill" style="width:71%"></div></div>
-            <p class="quota__note">71% of monthly quota · resets Nov 30</p>
-          </div>
-          <div class="quota">
-            <div class="quota__head">
-              <span class="panel__title">Debugger sessions</span>
-              <span class="pct">312 / ∞</span>
-            </div>
-            <div class="quota__bar"><div class="quota__fill quota__fill--info" style="width:18%"></div></div>
-            <p class="quota__note">Unlimited on Pro · rate-limited 60/min</p>
-          </div>
-        </section>
+      <div class="grid-3" id="tiles">
+        <div class="metric"><span class="metric__label">Recorded runs</span><span class="metric__value mono" id="m-runs">—</span></div>
+        <div class="metric"><span class="metric__label">Total steps</span><span class="metric__value mono" id="m-steps">—</span></div>
+        <div class="metric"><span class="metric__label">Finished</span><span class="metric__value mono" id="m-finished">—</span></div>
+        <div class="metric"><span class="metric__label">Decodes</span><span class="metric__value mono" id="m-decodes">—</span></div>
+        <div class="metric"><span class="metric__label">Traces</span><span class="metric__value mono" id="m-traces">—</span></div>
+        <div class="metric"><span class="metric__label">Mean elapsed</span><span class="metric__value mono" id="m-elapsed">—</span></div>
       </div>
 
       <section class="card">
         <div class="row-between card__head">
-          <h2 class="panel__title">Invoices</h2>
-          <button disabled class="btn btn--ghost btn--sm" type="button">Download all (CSV)</button>
+          <h2 class="panel__title">Per-artifact usage</h2>
         </div>
         <table class="table">
           <thead>
-            <tr><th>Date</th><th>Description</th><th class="num">Amount</th><th>Status</th><th></th></tr>
+            <tr><th>Artifact</th><th class="num">Runs</th><th class="num">Steps</th><th class="num">Finished</th><th class="num">Last run</th></tr>
           </thead>
-          <tbody>
-            <tr>
-              <td class="mono faint small">Oct 1, 2025</td>
-              <td>Pro plan — monthly</td>
-              <td class="num mono">$49.00</td>
-              <td><span class="badge badge--verified"><span class="glyph">✓</span>paid</span></td>
-              <td class="num"><button disabled class="btn btn--ghost btn--sm" type="button">PDF</button></td>
-            </tr>
-            <tr>
-              <td class="mono faint small">Sep 1, 2025</td>
-              <td>Pro plan — monthly</td>
-              <td class="num mono">$49.00</td>
-              <td><span class="badge badge--verified"><span class="glyph">✓</span>paid</span></td>
-              <td class="num"><button disabled class="btn btn--ghost btn--sm" type="button">PDF</button></td>
-            </tr>
-            <tr>
-              <td class="mono faint small">Aug 1, 2025</td>
-              <td>Starter → Pro upgrade</td>
-              <td class="num mono">$19.00</td>
-              <td><span class="badge badge--verified"><span class="glyph">✓</span>paid</span></td>
-              <td class="num"><button disabled class="btn btn--ghost btn--sm" type="button">PDF</button></td>
-            </tr>
+          <tbody id="artifact-rows">
+            <tr><td colspan="5" class="faint small">Loading…</td></tr>
           </tbody>
         </table>
       </section>
 
-      <p class="cli-footer">$ agentir billing usage --period 2025-11 · $ agentir billing invoices</p>
-      <p class="faint small">Usage is metered per compiled decode and debugger session. Runs on your own endpoints are never metered.</p>
+      <section class="card">
+        <div class="row-between card__head">
+          <h2 class="panel__title">Recent runs</h2>
+          <a class="btn btn--ghost btn--sm" href="benchmarks.html">All runs →</a>
+        </div>
+        <table class="table">
+          <thead>
+            <tr><th>Run</th><th>Kind</th><th>Artifact</th><th class="num">Steps</th><th>Status</th><th class="num">Elapsed</th></tr>
+          </thead>
+          <tbody id="run-rows">
+            <tr><td colspan="6" class="faint small">Loading…</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <p class="cli-footer">$ agentir run list · usage derives from artifacts/runs.jsonl</p>
     </main>
   </div>
+
+  <script>
+    (function () {
+      function esc(s) {
+        return String(s).replace(/[&<>"]/g, function (c) {
+          return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c];
+        });
+      }
+      function when(ts) { return new Date(ts * 1000).toLocaleString(); }
+
+      fetch("/api/runs").then(function (r) { return r.json(); }).then(function (d) {
+        var runs = d.runs || [];
+        var decodes = runs.filter(function (r) { return r.kind === "decode"; });
+        var traces = runs.filter(function (r) { return r.kind === "trace"; });
+        var steps = runs.reduce(function (a, r) { return a + (r.steps || 0); }, 0);
+        var fin = runs.filter(function (r) { return r.finished; }).length;
+        var elapsed = runs.filter(function (r) { return r.elapsed_ms != null; });
+        var meanMs = elapsed.length
+          ? Math.round(elapsed.reduce(function (a, r) { return a + r.elapsed_ms; }, 0) / elapsed.length)
+          : null;
+
+        document.getElementById("m-runs").textContent = runs.length;
+        document.getElementById("m-steps").textContent = steps;
+        document.getElementById("m-finished").textContent =
+          fin + " / " + runs.length;
+        document.getElementById("m-decodes").textContent = decodes.length;
+        document.getElementById("m-traces").textContent = traces.length;
+        document.getElementById("m-elapsed").textContent =
+          meanMs == null ? "—" : meanMs + " ms";
+
+        if (!runs.length) {
+          document.getElementById("artifact-rows").innerHTML =
+            '<tr><td colspan="5" class="faint small">No runs recorded yet — run a decode or trace.</td></tr>';
+          document.getElementById("run-rows").innerHTML =
+            '<tr><td colspan="6" class="faint small">No runs recorded yet.</td></tr>';
+          return;
+        }
+
+        var byArt = {};
+        runs.forEach(function (r) {
+          var k = r.artifact || "unknown";
+          (byArt[k] = byArt[k] || {n: 0, steps: 0, fin: 0, last: 0});
+          byArt[k].n++;
+          byArt[k].steps += r.steps || 0;
+          if (r.finished) byArt[k].fin++;
+          if (r.ts > byArt[k].last) byArt[k].last = r.ts;
+        });
+        document.getElementById("artifact-rows").innerHTML =
+          Object.keys(byArt).map(function (k) {
+            var a = byArt[k];
+            var link = k.endsWith(".air")
+              ? '<a href="artifact.html?name=' + encodeURIComponent(k) + '"><span class="mono">' + esc(k) + "</span></a>"
+              : '<span class="mono faint">' + esc(k) + "</span>";
+            return "<tr><td>" + link + "</td><td class=\"num mono\">" + a.n +
+              "</td><td class=\"num mono\">" + a.steps +
+              "</td><td class=\"num mono\">" + a.fin + " / " + a.n +
+              "</td><td class=\"num faint small\">" + esc(when(a.last)) + "</td></tr>";
+          }).join("");
+
+        document.getElementById("run-rows").innerHTML =
+          runs.slice(0, 12).map(function (r) {
+            var badge = r.finished
+              ? '<span class="badge badge--verified"><span class="glyph">✓</span>finished</span>'
+              : '<span class="badge"><span class="glyph">◌</span>incomplete</span>';
+            return "<tr><td><a href=\"run.html?id=" + encodeURIComponent(r.run_id) +
+              "\"><span class=\"mono faint small\">" + esc(r.run_id) + "</span></a></td>" +
+              "<td class=\"mono faint small\">" + esc(r.kind) + "</td>" +
+              "<td class=\"mono faint small\">" + esc(r.artifact) + "</td>" +
+              "<td class=\"num mono\">" + (r.steps || 0) + "</td>" +
+              "<td>" + badge + "</td>" +
+              "<td class=\"num mono\">" + (r.elapsed_ms != null ? r.elapsed_ms + " ms" : "—") + "</td></tr>";
+          }).join("");
+      }).catch(function () {
+        document.getElementById("page-sub").textContent =
+          "Console API unreachable — is python -m agentir.console running?";
+      });
+    })();
+  </script>
 </body>
 </html>
