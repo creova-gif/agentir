@@ -57,7 +57,7 @@ measurement instrument, not an AI chatbot wrapper.
 | `--color-mask-active` | #E8930C | Mask cell: active/selected |
 
 Dark theme mirrors these under `--color-bg-dark` (#0D0F12) surfaces with
-`--color-accent-dark` #F0A93B. Full token list (74 tokens) in
+`--color-accent-dark` #F0A93B. Full token list (76 tokens) in
 `DESIGN_SYSTEM.md` and the Paper tokens collection.
 
 **Rules:** amber is the only chromatic brand accent — semantic colors are

@@ -940,7 +940,7 @@ debugger empty/error states detail, full DESIGN.md token system.
 
 - [ ] **DT1 (P2, Phase-4)** — playground — implement per D16/D17/D19: routes, preloaded sample schema, token spec, states from §11
 - [ ] **DT2 (P2, Phase-4)** — debugger — implement per D16/D18/D19: token stream + inspector panel, deep-link handoff from playground
-- [ ] **DT3 (P3, Phase-4 prep)** — run /design-consultation for DESIGN.md before UI build
+- [x] **DT3 (P3, Phase-4 prep)** — run /design-consultation for DESIGN.md before UI build — DONE 2026-12-24: DESIGN.md gained canonical-spec normative sections (Colors/Typography/Layout/Shapes/Components/Do's & Don'ts) verified against the Paper tokens collection (76 tokens); PAPER_DESIGN_REFERENCE.md refreshed to the current file (19 pages, 23 p-5-0 artboards incl. auth/artifact/benchmark screens previously listed as deferred); impeccable doctor coverage finding cleared
 
 ## Design Review Completion Summary
 
