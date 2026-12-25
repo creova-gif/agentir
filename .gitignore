@@ -28,3 +28,6 @@ node_modules/
 # Vendored agent skills / machine-local harness config
 .devin/
 .impeccable/config.local.json
+
+# agentir-console runtime artifacts dir
+artifacts/
