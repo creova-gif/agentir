@@ -136,9 +136,31 @@
   const ta = $("schema-input");
   ta.value = JSON.stringify(DEFAULT_SCHEMAS.toolcall, null, 2);
 
-  // shareable URL per D16 — ?schema=<json> preloads the editor
+  // shareable URL per D16 — ?schema=<json> preloads the editor;
+  // ?air=<name> decodes a compiled artifact directly (run-detail re-run path)
   const sharedSchema = params.get("schema");
-  if (sharedSchema) {
+  const airName = params.get("air");
+  if (airName) {
+    ta.readOnly = true;
+    ta.value = "// artifact mode — schema is baked into the compiled bundle";
+    document.querySelector(".pane__label").textContent =
+      "ARTIFACT · " + airName;
+    $("btn-validate").disabled = true;
+    $("btn-compile").disabled = true;
+    $("btn-explain").disabled = false;
+    fetch("/api/describe?name=" + encodeURIComponent(airName))
+      .then((r) => r.json()).then((d) => {
+        if (d.error) { setStatusMsg(d.message || d.error, false); return; }
+        const lines = (d.fields || []).map(
+          (f) => "  " + (f.required ? "*" : " ") + " " + f.name + ": " + f.kind);
+        ta.value = "// " + airName + " · air_v" + d.air_version +
+          " · " + (d.dialect || "?") + "\n" +
+          "// fields (* = required):\n" + lines.join("\n") +
+          "\n// vocab " + (d.vocab_size || "?") + " · table states " +
+          (d.table_states || 0) + " · sha256 " + (d.sha256 || "?").slice(0, 12) + "…";
+        setStatusMsg("compiled bundle — read-only", true);
+      }).catch(() => setStatusMsg("artifact metadata unavailable", false));
+  } else if (sharedSchema) {
     try {
       ta.value = JSON.stringify(JSON.parse(sharedSchema), null, 2);
       setStatusMsg("loaded schema from share link", true);
@@ -163,8 +185,9 @@
   let lastAirName = null;
 
   $("btn-share").onclick = async () => {
-    const url = location.origin + location.pathname +
-      "?schema=" + encodeURIComponent(ta.value);
+    const url = location.origin + location.pathname + (airName
+      ? "?air=" + encodeURIComponent(airName)
+      : "?schema=" + encodeURIComponent(ta.value));
     try {
       await navigator.clipboard.writeText(url);
       $("btn-share").textContent = "link copied";
@@ -178,6 +201,10 @@
   // schema rides in the URL — no throwaway .air needed. Large schemas
   // exceed safe URL lengths → compile + ?air= fallback.
   $("btn-explain").onclick = async () => {
+    if (airName) {
+      location.href = "debugger.html?air=" + encodeURIComponent(airName);
+      return;
+    }
     if (ta.value.length <= 8000) {
       location.href = "debugger.html?schema=" + encodeURIComponent(ta.value);
       return;
@@ -260,7 +287,12 @@
     $("decode-status").textContent = "decoding…";
     $("btn-run").disabled = true;
     try {
-      const r = await api("/api/decode", {
+      const r = await api("/api/decode", airName ? {
+        air: airName,
+        tokenizer: tok,
+        policy: $("policy-select").value,
+        max_steps: parseInt($("steps-input").value || "512", 10),
+      } : {
         schema: ta.value,
         tokenizer: tok,
         policy: $("policy-select").value,

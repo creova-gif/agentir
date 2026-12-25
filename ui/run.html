@@ -157,6 +157,8 @@
       $("nav-artifact").href = "artifact.html?name=" + encodeURIComponent(run.artifact);
       $("nav-debug").href = "debugger.html?air=" + encodeURIComponent(run.artifact);
       $("btn-debug").href = "debugger.html?air=" + encodeURIComponent(run.artifact);
+      $("btn-new").href = "playground.html?air=" + encodeURIComponent(run.artifact);
+      $("btn-new").textContent = "Re-run decode";
     } else {
       $("nav-artifact").classList.add("faint");
       $("nav-artifact").removeAttribute("href");
