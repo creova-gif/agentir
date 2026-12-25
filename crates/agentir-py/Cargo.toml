@@ -4,6 +4,7 @@ description = "Python bindings for AgentIR via PyO3 (pip install agentir)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 # cdylib-only wheel crate — shipped via PyPI wheels, never crates.io
 publish = false
 
