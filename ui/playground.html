@@ -31,7 +31,7 @@
       <a class="tab" href="settings.html">Settings</a>
       <a class="tab" href="billing.html">Usage</a>
     </nav>
-    <span class="endpoint-chip" id="server-status"><span class="endpoint-chip__dot"></span>local</span>
+    <span class="endpoint-chip"><span class="endpoint-chip__dot"></span>local</span>
   </header>
 
   <div class="shell">
@@ -264,14 +264,7 @@
       " — `agentir validate`/`agentir doctor` on the CLI gives full detail", false);
   }
 
-  // engine liveness chip — driven by /api/config, not a static label
-  fetch("/api/config").then((r) => r.json()).then((cfg) => {
-    $("server-status").lastChild.textContent =
-      "local · " + (cfg.env && cfg.env.agentir ? cfg.env.agentir : "agentir");
-  }).catch(() => {
-    $("server-status").innerHTML =
-      '<span class="endpoint-chip__dot endpoint-chip__dot--warn"></span>API unreachable';
-  });
+  // engine liveness chip is driven globally by assets/console.js
 
   let runAbort = null;
 

@@ -137,4 +137,24 @@
       close();
     }
   });
+
+  /* endpoint chip — driven by /api/config on every screen so "local"
+     means the engine actually answered, not a static label */
+  var chip = document.querySelector(".topbar .endpoint-chip");
+  if (chip) {
+    fetch("/api/config").then(function (r) { return r.json(); }).then(function (cfg) {
+      var v = cfg.env && cfg.env.agentir ? cfg.env.agentir : "agentir";
+      chip.innerHTML = "";
+      var dot = document.createElement("span");
+      dot.className = "endpoint-chip__dot";
+      chip.appendChild(dot);
+      chip.appendChild(document.createTextNode("local · " + v));
+    }).catch(function () {
+      chip.innerHTML = "";
+      var dot = document.createElement("span");
+      dot.className = "endpoint-chip__dot endpoint-chip__dot--warn";
+      chip.appendChild(dot);
+      chip.appendChild(document.createTextNode("API unreachable"));
+    });
+  }
 })();

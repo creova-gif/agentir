@@ -90,11 +90,12 @@
         if (!runs.length) return;
         var last = runs[0];
         var when = new Date(last.ts * 1000).toLocaleString();
-        document.getElementById("last-run").innerHTML =
-          ", last run <a href=\"run.html?id=" + encodeURIComponent(last.run_id) +
-          "\"><span class=\"mono\">" + esc(last.run_id) + "</span></a> — " +
+        var el = document.getElementById("last-run");
+        el.innerHTML = (el.innerHTML ? el.innerHTML + " · " : "") +
+          "last run <a href=\"run.html?id=" + encodeURIComponent(last.run_id) +
+          "\"><span class=\"mono\">" + esc(last.run_id) + "</span></a>, " +
           esc(last.kind) + " on <span class=\"mono\">" + esc(last.artifact) +
-          "</span> · " + esc(when) + (last.finished ? " · finished" : " · incomplete");
+          "</span> · " + esc(when) + (last.finished ? " · finished" : " · partial");
       }).catch(function () {});
     })();
   </script>
