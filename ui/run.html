@@ -91,8 +91,15 @@
 
       <section class="panel">
         <div class="panel__head">
-          <span class="panel__title">Output head</span>
-          <span class="panel__label">first 80 chars of generated text</span>
+          <span class="panel__title" id="out-title">Generated output</span>
+          <span class="panel__label" id="out-label">recorded token stream</span>
+        </div>
+        <div class="token-stream" id="r-stream" hidden></div>
+        <div id="r-steps-wrap" hidden>
+          <table class="table">
+            <thead><tr><th class="num">#</th><th>Chosen</th><th class="num">Allowed</th><th class="num">Blocked</th><th>State</th><th>Mask src</th></tr></thead>
+            <tbody id="r-steps"></tbody>
+          </table>
         </div>
         <pre class="field-code field-code--area mono small" id="r-text"
              style="min-height:0;white-space:pre-wrap"></pre>
@@ -187,6 +194,48 @@
     $("r-text").textContent = run.error
       ? `error: ${run.error}` + (run.text_head ? `\n\n${run.text_head}` : "")
       : (run.text_head || "(no text head recorded)");
+
+    // Full detail payload (runs/<id>.json) when recorded — decode runs get
+    // the token stream, trace runs get the per-step table.
+    if (run.has_detail) {
+      try {
+        const det = await fetch("/api/run?id=" + encodeURIComponent(runId))
+          .then(r => r.ok ? r.json() : null);
+        if (det && det.tokens) {
+          $("r-stream").hidden = false;
+          $("r-text").hidden = true;
+          $("out-label").textContent = det.tokens_truncated
+            ? "recorded token stream — first 2000 tokens" : "recorded token stream";
+          for (const t of det.tokens) {
+            const s = document.createElement("span");
+            s.className = "tok";
+            s.textContent = t.text;
+            s.title = "id " + t.id;
+            $("r-stream").appendChild(s);
+          }
+          if (det.tokens_truncated) {
+            $("r-text").hidden = false;
+            $("r-text").textContent = "…truncated after 2000 tokens";
+          }
+        } else if (det && det.steps) {
+          $("r-steps-wrap").hidden = false;
+          $("r-text").hidden = true;
+          $("out-title").textContent = "Trace steps";
+          $("out-label").textContent = det.steps_truncated
+            ? "recorded trace — first 200 steps" : "recorded trace";
+          const esc = (s) => String(s).replace(/[&<>"]/g,
+            (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+          $("r-steps").innerHTML = det.steps.map((s) =>
+            `<tr><td class="num mono">${s.step}</td>` +
+            `<td class="mono">${esc(s.chosen.text)}</td>` +
+            `<td class="num mono">${num(s.allowed_count)}</td>` +
+            `<td class="num mono">${num(s.blocked_count)}</td>` +
+            `<td class="mono faint small">${esc(s.state_class || "—")}</td>` +
+            `<td class="mono faint small">${s.source || "—"}</td></tr>`
+          ).join("");
+        }
+      } catch { /* detail optional — head stays */ }
+    }
 
     const env = run.env || {};
     const rows = Object.keys(env).length ? env

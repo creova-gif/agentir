@@ -202,16 +202,37 @@ def _env_manifest() -> dict:
 
 
 def _record_run(artifacts_dir: Path, rec: dict) -> None:
-    """Append a decode/trace run to runs.jsonl (bounded, newest kept)."""
+    """Append a decode/trace run to runs.jsonl (bounded, newest kept).
+    A ``detail`` key is split out into runs/<run_id>.json — it carries the
+    full token stream / step trace that runs.jsonl is too small to hold."""
     artifacts_dir.mkdir(parents=True, exist_ok=True)
     rec.setdefault("env", _env_manifest())
+    detail = rec.pop("detail", None)
+    if detail is not None:
+        try:
+            runs_dir = artifacts_dir / "runs"
+            runs_dir.mkdir(parents=True, exist_ok=True)
+            rid = rec.get("run_id") or "run"
+            (runs_dir / f"{rid}.json").write_text(json.dumps(detail))
+            rec["has_detail"] = True
+        except OSError:
+            pass
     runs_file = artifacts_dir / "runs.jsonl"
     line = json.dumps(rec)
     try:
         prior = runs_file.read_text().splitlines() if runs_file.exists() else []
-        prior = [l for l in prior if l.strip()][-199:]
+        prior = [l for l in prior if l.strip()]
+        evicted = prior[:-199] if len(prior) > 199 else []
+        prior = prior[-199:]
         prior.append(line)
         runs_file.write_text("\n".join(prior) + "\n")
+        for line_ in evicted:  # drop detail payloads of evicted runs
+            try:
+                rid = json.loads(line_).get("run_id")
+                if rid:
+                    (artifacts_dir / "runs" / f"{rid}.json").unlink(missing_ok=True)
+            except (ValueError, OSError):
+                continue
     except OSError:
         pass  # run history is best-effort; never fail the request
 
@@ -401,6 +422,20 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/runs":
             _json(self, 200, {"runs": _read_runs(self.artifacts_dir)})
             return
+        if path == "/api/run":
+            from urllib.parse import parse_qs
+            rid = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
+            p = (self.artifacts_dir / "runs" / f"{rid}.json").resolve()
+            root = (self.artifacts_dir / "runs").resolve()
+            if not str(p).startswith(str(root)) or not p.is_file():
+                _json(self, 404, {"error": "NotFound",
+                                  "message": f"no detail for run {rid!r}"})
+                return
+            try:
+                _json(self, 200, json.loads(p.read_text()))
+            except ValueError as e:
+                _json(self, 500, {"error": "CorruptDetail", "message": str(e)})
+            return
         if path == "/api/config":
             d = self.artifacts_dir
             n_artifacts = len(list(d.glob("*.air"))) if d.is_dir() else 0
@@ -540,6 +575,9 @@ class Handler(BaseHTTPRequestHandler):
                     "live_computes": r.get("live_computes"),
                     "vocab": r["vocab"],
                     "text_head": r["text"][:80],
+                    "detail": {"tokens": r["tokens"],
+                               "text": r["text"],
+                               "tokens_truncated": r["tokens_truncated"]},
                 })
                 _json(self, 200, r)
             elif path == "/api/trace":
@@ -559,6 +597,9 @@ class Handler(BaseHTTPRequestHandler):
                     "table_hits": None,
                     "vocab": r["vocab"],
                     "text_head": r["text"][:80],
+                    "detail": {"steps": r["steps"][:200],
+                               "steps_truncated": len(r["steps"]) > 200,
+                               "text": r["text"]},
                 })
                 _json(self, 200, r)
             elif path == "/api/delete":
@@ -570,6 +611,8 @@ class Handler(BaseHTTPRequestHandler):
                 runs_file = self.artifacts_dir / "runs.jsonl"
                 n = len(_read_runs(self.artifacts_dir))
                 runs_file.write_text("")
+                for p in (self.artifacts_dir / "runs").glob("*.json"):
+                    p.unlink(missing_ok=True)
                 _json(self, 200, {"ok": True, "cleared": n})
             else:
                 _json(self, 404, {"error": "NotFound", "message": path})
