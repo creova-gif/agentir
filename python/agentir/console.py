@@ -173,9 +173,38 @@ def step_id() -> int:
     return _run_counter
 
 
+_RUN_ENV: dict | None = None
+
+
+def _env_manifest() -> dict:
+    """Environment manifest attached to every recorded run (T5 parity
+    with benchmarks/env_manifest.py) — computed once per server start."""
+    global _RUN_ENV
+    if _RUN_ENV is None:
+        import platform
+        import subprocess
+        import sys
+        env = {
+            "platform": platform.platform(),
+            "machine": platform.machine(),
+            "python": sys.version.split()[0],
+            "agentir": getattr(agentir, "__version__", "in-place"),
+        }
+        try:
+            out = subprocess.run(
+                ["git", "rev-parse", "--short", "HEAD"],
+                capture_output=True, text=True, timeout=10, check=False)
+            env["git_sha"] = out.stdout.strip() if out.returncode == 0 else None
+        except (OSError, subprocess.SubprocessError):
+            env["git_sha"] = None
+        _RUN_ENV = env
+    return dict(_RUN_ENV)
+
+
 def _record_run(artifacts_dir: Path, rec: dict) -> None:
     """Append a decode/trace run to runs.jsonl (bounded, newest kept)."""
     artifacts_dir.mkdir(parents=True, exist_ok=True)
+    rec.setdefault("env", _env_manifest())
     runs_file = artifacts_dir / "runs.jsonl"
     line = json.dumps(rec)
     try:
@@ -489,10 +518,12 @@ class Handler(BaseHTTPRequestHandler):
                     "kind": "decode",
                     "artifact": req.get("air") or req.get("air_path")
                                 or "inline-schema",
+                    "tokenizer": req.get("tokenizer"),
                     "policy": r["policy"],
                     "steps": r["steps"],
                     "finished": r["finished"],
                     "error": r.get("error"),
+                    "elapsed_ms": r.get("elapsed_ms"),
                     "mean_us": r["mean_us_per_step"],
                     "p50_us": r["p50_us_per_step"],
                     "table_hits": r.get("table_hits"),
@@ -509,15 +540,22 @@ class Handler(BaseHTTPRequestHandler):
                     "kind": "trace",
                     "artifact": req.get("air") or req.get("air_path")
                                 or "inline-schema",
+                    "tokenizer": req.get("tokenizer"),
                     "policy": r["policy"],
                     "steps": len(r["steps"]),
                     "finished": r["finished"],
                     "error": r.get("error"),
+                    "elapsed_ms": r.get("elapsed_ms"),
                     "table_hits": None,
                     "vocab": r["vocab"],
                     "text_head": r["text"][:80],
                 })
                 _json(self, 200, r)
+            elif path == "/api/delete":
+                name = req.get("name") or ""
+                p = _artifact_file(self.artifacts_dir, name)
+                p.unlink()
+                _json(self, 200, {"ok": True, "deleted": p.name})
             else:
                 _json(self, 404, {"error": "NotFound", "message": path})
         except Exception as e:  # noqa: BLE001 — mapped to HTTP errors

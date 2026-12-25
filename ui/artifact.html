@@ -55,7 +55,8 @@
         </div>
         <div class="btn-row">
           <a class="btn btn--ghost btn--sm" href="#" id="btn-debug">Open in debugger</a>
-          <a class="btn btn--primary btn--sm" href="#" id="btn-export">Export bundle</a>
+          <a class="btn btn--ghost btn--sm" href="#" id="btn-export">Export bundle</a>
+          <button class="btn btn--danger btn--sm" id="btn-delete" type="button">Delete</button>
         </div>
       </div>
 
@@ -160,6 +161,27 @@
     $("btn-export").href = "/api/download?name=" + encodeURIComponent(name);
     $("cli-name").textContent = name;
 
+    $("btn-delete").onclick = async () => {
+      // destructive → explicit consequence text before confirm
+      const nRuns = d.runs.length;
+      if (!confirm(`Delete ${name}? This removes the .air file permanently` +
+          (nRuns ? `; its ${nRuns} recorded run${nRuns>1?"s":""} remain in runs.jsonl.` : ".")))
+        return;
+      try {
+        const r = await fetch("/api/delete", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({name}),
+        });
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.message || data.error || r.statusText);
+        location.href = "artifacts.html";
+      } catch (e) {
+        $("empty").hidden = false;
+        $("empty-msg").textContent = "delete failed: " + e.message;
+      }
+    };
+
     const life = !d.runs.length ? {cls:"draft",glyph:"○",label:"draft"}
       : d.runs[0].error ? {cls:"failed",glyph:"✗",label:"failed"}
       : d.runs.some(r=>r.finished) ? {cls:"tested",glyph:"◐",label:"tested"}
@@ -193,7 +215,7 @@
     ).join("") || '<tr><td colspan="3" class="faint">no fields</td></tr>';
 
     $("r-body").innerHTML = d.runs.map(r =>
-      `<tr><td class="mono small">${r.run_id}</td>` +
+      `<tr><td class="mono small"><a href="run.html?id=${encodeURIComponent(r.run_id)}">${r.run_id}</a></td>` +
       `<td class="mono faint small">${r.kind}</td>` +
       `<td class="mono faint small">${r.policy || "—"}</td>` +
       `<td class="num mono">${num(r.steps)}</td>` +

@@ -34,7 +34,7 @@ implemented. Update this file whenever a screen ships or changes.
 | /console/artifacts | Library table w/ lifecycle states | built — `ui/artifacts.html` |
 | /console/artifacts/:id | Detail: transitions, vocab, run history | built — `ui/artifact.html` |
 | /console/benchmarks | Leaderboard + my runs | built — `ui/benchmarks.html` |
-| /console/benchmarks/:run | Run detail, env manifest, replay | spec — not built |
+| /console/benchmarks/:run | Run detail, env manifest, replay | built — `ui/run.html` (`?id=` deep link, env manifest panel) |
 | /console/settings | Workspace Settings — endpoints, org.yaml, members | built — `ui/settings.html` |
 | /console/billing | Usage & Billing — plan card, quotas, invoices | built — `ui/billing.html` (mirrors Paper `1CM-0`) |
 | /console/onboarding | 3-step setup — provider, endpoint, first artifact | built — `ui/onboarding.html` |

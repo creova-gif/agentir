@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Run — AgentIR Console</title>
+  <link rel="icon" type="image/svg+xml" href="../site/assets/logo-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../site/assets/tokens.css">
+  <link rel="stylesheet" href="assets/console.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar__brand">
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="2" y="2" width="9" height="9" rx="2"/ class="mark-a">
+        <rect x="13" y="2" width="9" height="9" rx="2"/ class="mark-m">
+        <rect x="2" y="13" width="9" height="9" rx="2"/ class="mark-m">
+        <rect x="13" y="13" width="9" height="9" rx="2"/ class="mark-m">
+      </svg>
+      <span class="topbar__wordmark">AgentIR</span>
+      <span class="muted small">Console</span>
+    </div>
+    <nav class="tabs" aria-label="Console">
+      <a class="tab" href="playground.html">Playground</a>
+      <a class="tab" href="debugger.html">Mask Debugger</a>
+      <a class="tab" href="artifacts.html">Artifacts</a>
+      <a class="tab tab--active" href="benchmarks.html">Benchmarks</a>
+      <a class="tab" href="settings.html">Settings</a>
+      <a class="tab" href="billing.html">Billing</a>
+    </nav>
+    <span class="faint mono small">dev@agentir.dev</span>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <p class="sidebar__label">Benchmarks</p>
+      <a class="sidebar__link" href="benchmarks.html">My runs</a>
+      <p class="sidebar__label u-mt-4">This run</p>
+      <a class="sidebar__link sidebar__link--active" href="#" id="nav-overview">Overview</a>
+      <a class="sidebar__link" href="#" id="nav-artifact">Artifact</a>
+      <a class="sidebar__link" href="#" id="nav-debug">Re-trace in debugger</a>
+    </aside>
+
+    <main class="main section-gap" id="main" hidden>
+      <div class="page-head row-between">
+        <div>
+          <div class="row-between u-gap-3">
+            <h1 class="page-head__title mono" id="r-name"></h1>
+            <span id="r-badge"></span>
+          </div>
+          <p class="page-head__sub mono small" id="r-sub"></p>
+        </div>
+        <div class="btn-row">
+          <a class="btn btn--ghost btn--sm" href="#" id="btn-debug">Re-trace in debugger</a>
+          <a class="btn btn--primary btn--sm" href="playground.html" id="btn-new">New run</a>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <section class="panel">
+          <p class="panel__label">Run</p>
+          <dl class="kv u-mt-2">
+            <dt>kind</dt><dd class="mono" id="k-kind"></dd>
+            <dt>artifact</dt><dd class="mono" id="k-art"></dd>
+            <dt>policy</dt><dd class="mono" id="k-policy"></dd>
+            <dt>tokenizer</dt><dd class="mono small" id="k-tok"></dd>
+          </dl>
+        </section>
+        <section class="panel">
+          <p class="panel__label">Outcome</p>
+          <dl class="kv u-mt-2">
+            <dt>steps</dt><dd class="mono" id="k-steps"></dd>
+            <dt>elapsed</dt><dd class="mono" id="k-elapsed"></dd>
+            <dt>mean step</dt><dd class="mono" id="k-mean"></dd>
+            <dt>median step</dt><dd class="mono" id="k-p50"></dd>
+            <dt>vocab</dt><dd class="mono" id="k-vocab"></dd>
+          </dl>
+        </section>
+        <section class="panel">
+          <p class="panel__label">Mask provenance</p>
+          <dl class="kv u-mt-2">
+            <dt>table hits</dt><dd class="mono" id="k-hits"></dd>
+            <dt>live computes</dt><dd class="mono" id="k-live"></dd>
+            <dt>hit rate</dt><dd class="mono" id="k-hr"></dd>
+          </dl>
+        </section>
+      </div>
+
+      <section class="panel">
+        <div class="panel__head">
+          <span class="panel__title">Output head</span>
+          <span class="panel__label">first 80 chars of generated text</span>
+        </div>
+        <pre class="field-code field-code--area mono small" id="r-text"
+             style="min-height:0;white-space:pre-wrap"></pre>
+      </section>
+
+      <section class="panel">
+        <div class="panel__head">
+          <span class="panel__title">Environment manifest</span>
+          <span class="panel__label">recorded at run time — required to quote these numbers</span>
+        </div>
+        <table class="table">
+          <thead><tr><th>Field</th><th>Value</th></tr></thead>
+          <tbody id="e-body"></tbody>
+        </table>
+      </section>
+
+      <p class="cli-footer">$ agentir explain &lt;artifact&gt; --step N · runs are recorded by this console to artifacts/runs.jsonl</p>
+    </main>
+    <main class="main" id="empty" hidden>
+      <div class="notice notice--info" id="empty-msg">no run selected</div>
+    </main>
+  </div>
+
+  <script>
+  const $ = (id) => document.getElementById(id);
+  const runId = new URLSearchParams(location.search).get("id");
+  const num = (v) => v == null ? "—" : v.toLocaleString();
+  const fmtUs = (v) => v == null ? "—" : v >= 10000 ? (v/1000).toFixed(1) + " ms" : Math.round(v).toLocaleString() + " µs";
+  const fmtDate = (ts) => new Date(ts * 1000).toLocaleString();
+
+  function empty(msg) {
+    $("empty").hidden = false;
+    $("empty-msg").textContent = msg;
+  }
+
+  async function load() {
+    if (!runId) {
+      empty("no run selected — pick one from benchmarks");
+      return;
+    }
+    const r = await fetch("/api/runs").then(r => r.json());
+    const run = (r.runs || []).find(x => x.run_id === runId);
+    if (!run) {
+      empty(`run ${runId} not found — run history is bounded to the last 200 runs`);
+      return;
+    }
+    $("main").hidden = false;
+    document.title = runId + " — AgentIR Console";
+    $("r-name").textContent = runId;
+    $("r-sub").textContent =
+      `${run.kind || "run"} · ${fmtDate(run.ts)}` +
+      (run.env && run.env.git_sha ? ` · agentir @ ${run.env.git_sha}` : "");
+
+    const isAir = run.artifact && run.artifact.endsWith(".air");
+    $("r-badge").innerHTML = run.error
+      ? '<span class="badge badge--failed"><span class="glyph">✗</span>error</span>'
+      : run.finished
+        ? '<span class="badge badge--verified"><span class="glyph">✓</span>finished</span>'
+        : '<span class="badge badge--stale"><span class="glyph">!</span>partial</span>';
+
+    if (isAir) {
+      $("nav-artifact").href = "artifact.html?name=" + encodeURIComponent(run.artifact);
+      $("nav-debug").href = "debugger.html?air=" + encodeURIComponent(run.artifact);
+      $("btn-debug").href = "debugger.html?air=" + encodeURIComponent(run.artifact);
+    } else {
+      $("nav-artifact").classList.add("faint");
+      $("nav-artifact").removeAttribute("href");
+      $("nav-debug").classList.add("faint");
+      $("nav-debug").removeAttribute("href");
+      $("btn-debug").classList.add("faint");
+      $("btn-debug").removeAttribute("href");
+      $("btn-debug").textContent = "re-trace needs an .air run";
+    }
+
+    $("k-kind").textContent = run.kind || "—";
+    $("k-art").textContent = run.artifact || "—";
+    $("k-policy").textContent = run.policy || "—";
+    $("k-tok").textContent = run.tokenizer || "—";
+    $("k-steps").textContent = num(run.steps);
+    $("k-elapsed").textContent = run.elapsed_ms != null ? run.elapsed_ms + " ms" : "—";
+    $("k-mean").textContent = fmtUs(run.mean_us);
+    $("k-p50").textContent = fmtUs(run.p50_us);
+    $("k-vocab").textContent = num(run.vocab);
+    $("k-hits").textContent = num(run.table_hits);
+    $("k-live").textContent = num(run.live_computes);
+    $("k-hr").textContent = (run.table_hits != null && run.live_computes != null &&
+      (run.table_hits + run.live_computes) > 0)
+      ? Math.round(100 * run.table_hits / (run.table_hits + run.live_computes)) + "%"
+      : "—";
+    $("r-text").textContent = run.error
+      ? `error: ${run.error}` + (run.text_head ? `\n\n${run.text_head}` : "")
+      : (run.text_head || "(no text head recorded)");
+
+    const env = run.env || {};
+    const rows = Object.keys(env).length ? env
+      : {"note": "env manifest not recorded for this run (pre-dates manifest support)"};
+    $("e-body").innerHTML = Object.entries(rows).map(([k, v]) =>
+      `<tr><td class="mono small">${k}</td><td class="mono small">${v == null ? "—" : v}</td></tr>`
+    ).join("");
+  }
+
+  load().catch(e => empty("error: " + e.message));
+  </script>
+</body>
+</html>

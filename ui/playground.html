@@ -174,9 +174,14 @@
     }
   };
 
-  // D16 handoff: decode output is explained through the artifact —
-  // compile the current schema (if needed) then deep-link the debugger.
+  // D16 handoff: the debugger traces inline schemas directly, so the
+  // schema rides in the URL — no throwaway .air needed. Large schemas
+  // exceed safe URL lengths → compile + ?air= fallback.
   $("btn-explain").onclick = async () => {
+    if (ta.value.length <= 8000) {
+      location.href = "debugger.html?schema=" + encodeURIComponent(ta.value);
+      return;
+    }
     try {
       if (!lastAirName) {
         const r = await api("/api/compile", {

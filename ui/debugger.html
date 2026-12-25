@@ -99,6 +99,9 @@
   const $ = (id) => document.getElementById(id);
   const params = new URLSearchParams(location.search);
   let selectedAir = params.get("air") || "";
+  // D16 schema handoff — ?schema=<json> traces an inline schema with no
+  // .air required; ?air= wins when both are present.
+  const inlineSchema = params.get("schema") || "";
   let steps = [];
   let selStep = -1;
 
@@ -133,8 +136,10 @@
         d.textContent = a.name;
         el.appendChild(d);
       }
-      if (!selectedAir) selectedAir = r.artifacts[0].name;
-      $("dbg-sub").innerHTML = `<span class="mono">${selectedAir}</span> · pick tokenizer + run trace`;
+      if (!selectedAir && !inlineSchema && r.artifacts.length) selectedAir = r.artifacts[0].name;
+      $("dbg-sub").innerHTML = inlineSchema && !selectedAir
+        ? `<span class="mono">inline schema</span> · handed off from playground — pick tokenizer + run trace`
+        : `<span class="mono">${selectedAir || "no artifact"}</span> · pick tokenizer + run trace`;
     } catch { $("art-list").innerHTML = '<span class="faint small">could not list artifacts</span>'; }
   }
 
@@ -199,7 +204,9 @@
       cell.className = "mask-cell " + (c.id === s.chosen.id ? "mask-cell--active" : "mask-cell--allowed");
       cells.appendChild(cell);
     }
-    $("cli-line").textContent = `$ agentir explain ${selectedAir} --step ${s.step}`;
+    $("cli-line").textContent = selectedAir
+      ? `$ agentir explain ${selectedAir} --step ${s.step}`
+      : `inline schema — compile to .air for agentir explain`;
   }
 
   $("btn-trace").onclick = async () => {
@@ -210,7 +217,7 @@
       $("trace-status").classList.add("is-warn");
       return;
     }
-    if (!selectedAir) {
+    if (!selectedAir && !inlineSchema) {
       $("trace-status").textContent = "no artifact selected";
       return;
     }
@@ -218,7 +225,13 @@
     $("trace-status").classList.remove("is-ok","is-err","is-warn");
     $("btn-trace").disabled = true;
     try {
-      const r = await api("/api/trace", {
+      const r = await api("/api/trace", inlineSchema && !selectedAir ? {
+        schema: inlineSchema,
+        tokenizer: tok,
+        policy: $("policy-select").value,
+        max_steps: parseInt($("steps-input").value || "64", 10),
+        sample_k: 24,
+      } : {
         air: selectedAir,
         tokenizer: tok,
         policy: $("policy-select").value,

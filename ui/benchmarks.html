@@ -127,7 +127,7 @@
     }).join("") || '<tr><td colspan="6" class="faint">no runs yet — decode in the playground</td></tr>';
 
     $("runs-body").innerHTML = runs.slice(0, 50).map(x =>
-      `<tr><td class="mono small">${x.run_id}</td>` +
+      `<tr><td class="mono small"><a href="run.html?id=${encodeURIComponent(x.run_id)}">${x.run_id}</a></td>` +
       `<td class="mono faint small">${x.artifact}</td>` +
       `<td class="mono faint small">${x.kind}</td>` +
       `<td class="num mono">${num(x.steps)}</td>` +
