@@ -157,6 +157,9 @@ Every number the playground shows is measured live — schema
 validation, `.air` compilation, and deterministic constrained decode
 (greedy or adversarial-walk policy) against a `tokenizer.json` you
 supply. See [`python/agentir/console.py`](python/agentir/console.py).
+Everything the console persists can leave with one command —
+`agentir export --artifacts artifacts -o workspace.tar.gz` packs the
+artifacts, run ledger and audit trail into a portable bundle.
 
 ## How it works
 

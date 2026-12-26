@@ -3,6 +3,68 @@ use std::path::Path;
 
 use agentir_core::Vocab;
 
+/// ANSI semantics per Paper "CLI & Dev Experience" (1C8): green =
+/// success/valid, red = error/invalid, amber = action/warning, dim =
+/// metadata. Never color-only — every status also carries a glyph
+/// (✓ ✗ ! →) or an [E_*] tag, so NO_COLOR output stays unambiguous.
+/// Color is suppressed under NO_COLOR, when TERM=dumb, and when the
+/// target stream is piped (stdout and stderr are detected separately,
+/// so `compile > out.air` keeps styled diagnostics on the terminal).
+mod theme {
+    use std::io::IsTerminal;
+
+    fn colored() -> bool {
+        std::env::var_os("NO_COLOR").is_none()
+            && std::env::var("TERM").map(|t| t != "dumb").unwrap_or(true)
+    }
+    /// Human-facing stdout output (results, status lines).
+    fn out() -> bool {
+        colored() && std::io::stdout().is_terminal()
+    }
+    /// Diagnostics on stderr — stay styled even when stdout is piped.
+    fn diag() -> bool {
+        colored() && std::io::stderr().is_terminal()
+    }
+    fn paint(code: &str, on: bool, s: &str) -> String {
+        if on {
+            format!("\x1b[{code}m{s}\x1b[0m")
+        } else {
+            s.into()
+        }
+    }
+    // stdout targets
+    pub fn ok(s: &str) -> String {
+        paint("32", out(), s)
+    }
+    pub fn err(s: &str) -> String {
+        paint("31", out(), s)
+    }
+    pub fn act(s: &str) -> String {
+        paint("33", out(), s)
+    }
+    pub fn dim(s: &str) -> String {
+        paint("2", out(), s)
+    }
+    // stderr targets
+    pub fn d_err(s: &str) -> String {
+        paint("31", diag(), s)
+    }
+    pub fn d_act(s: &str) -> String {
+        paint("33", diag(), s)
+    }
+    pub fn d_dim(s: &str) -> String {
+        paint("2", diag(), s)
+    }
+    /// `[E_CODE]` failure tag — red on a terminal.
+    pub fn err_tag(code: &str) -> String {
+        d_err(&format!("[{code}]"))
+    }
+    /// `!` warning prefix for stderr notes.
+    pub fn d_note() -> String {
+        d_act("!")
+    }
+}
+
 #[derive(Parser)]
 #[command(
     name = "agentir",
@@ -99,6 +161,19 @@ enum Command {
     Awir {
         #[command(subcommand)]
         cmd: AwirCmd,
+    },
+    /// Who is running: local identity — the CLI needs no account.
+    Whoami,
+    /// Export a workspace bundle: every .air artifact, the run ledger,
+    /// run details and audit trail as a single .tar.gz — the offboarding
+    /// half of data portability (console equivalent: GET /api/export).
+    Export {
+        /// Directory holding the workspace state (default: ./artifacts)
+        #[arg(long, default_value = "artifacts")]
+        artifacts: String,
+        /// Output path for the .tar.gz bundle (required)
+        #[arg(short, long)]
+        output: String,
     },
 }
 
@@ -363,41 +438,153 @@ fn main() {
             ),
             AwirCmd::Export { file, to, out } => awir_export(&file, &to, &out),
         },
+        Some(Command::Whoami) => whoami(),
+        Some(Command::Export { artifacts, output }) => export(&artifacts, &output),
     }
+}
+
+fn whoami() {
+    println!(
+        "agentir whoami — {} (CLI needs no account)",
+        theme::act("local")
+    );
+    println!("  version: {}", theme::dim(env!("CARGO_PKG_VERSION")));
+    println!("  core:    {}", theme::dim(agentir_core::healthcheck()));
+    println!(
+        "  console: {}",
+        theme::dim("python -m agentir.console (pip install agentir)")
+    );
+}
+
+/// Mirror of the console's /api/export — every file the workspace
+/// persists, packed as a portable .tar.gz. Data is never hostage.
+fn export(artifacts: &str, output: &str) {
+    let dir = Path::new(artifacts);
+    if !dir.is_dir() {
+        eprintln!(
+            "{} agentir export: artifacts dir {artifacts} does not exist — run `agentir compile` first or pass --artifacts",
+            theme::err_tag("E_INPUT")
+        );
+        std::process::exit(2);
+    }
+    let mut members: Vec<std::path::PathBuf> = Vec::new();
+    let mut collect = |sub: &Path, ext: &str| {
+        if let Ok(rd) = std::fs::read_dir(sub) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_file() && p.extension().is_some_and(|x| x == ext) {
+                    members.push(p);
+                }
+            }
+        }
+    };
+    collect(dir, "air");
+    collect(&dir.join("runs"), "json");
+    for extra in ["runs.jsonl", "audit.jsonl"] {
+        let p = dir.join(extra);
+        if p.is_file() {
+            members.push(p);
+        }
+    }
+    members.sort();
+    if members.is_empty() {
+        eprintln!(
+            "{} agentir export: {artifacts} is empty — nothing to export",
+            theme::err_tag("E_INPUT")
+        );
+        std::process::exit(2);
+    }
+
+    let file = std::fs::File::create(output).unwrap_or_else(|e| {
+        eprintln!(
+            "{} agentir export: cannot write {output}: {e}",
+            theme::err_tag("E_INPUT")
+        );
+        std::process::exit(2);
+    });
+    let gz = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+    let mut tar = tar::Builder::new(gz);
+    for p in &members {
+        let name = p.strip_prefix(dir).unwrap_or(p);
+        tar.append_path_with_name(p, name).unwrap_or_else(|e| {
+            eprintln!(
+                "{} agentir export: cannot pack {}: {e}",
+                theme::err_tag("E_INPUT"),
+                p.display()
+            );
+            std::process::exit(2);
+        });
+    }
+    tar.into_inner()
+        .and_then(|gz| gz.finish())
+        .unwrap_or_else(|e| {
+            eprintln!(
+                "{} agentir export: write failed: {e}",
+                theme::err_tag("E_INPUT")
+            );
+            std::process::exit(2);
+        });
+    let size = std::fs::metadata(output).map(|m| m.len()).unwrap_or(0);
+    println!(
+        "{}",
+        theme::act(&format!(
+            "exported → {output} ({} files, {} bytes)",
+            members.len(),
+            size
+        ))
+    );
 }
 
 fn doctor(tokenizer: Option<&str>, artifact: Option<&str>) {
     let mut ok = true;
-    println!("agentir doctor — core: {}", agentir_core::healthcheck());
+    let mut checks = 1usize; // core healthcheck
+    println!(
+        "{} core: {}",
+        theme::ok("✓"),
+        theme::dim(agentir_core::healthcheck())
+    );
 
     if let Some(path) = tokenizer {
+        checks += 1;
         match agentir_core::HfVocab::from_file(path) {
-            Ok(v) => println!("  tokenizer {path}: ok — {} tokens", v.len()),
+            Ok(v) => println!(
+                "{} tokenizer {path}: {} tokens",
+                theme::ok("✓"),
+                theme::dim(&v.len().to_string())
+            ),
             Err(e) => {
-                eprintln!("  tokenizer {path}: FAIL — {e}");
+                eprintln!("{} tokenizer {path}: {e}", theme::d_err("✗"));
                 ok = false;
             }
         }
     }
 
     if let Some(path) = artifact {
+        checks += 1;
         match agentir_core::Artifact::load(path) {
             Ok(a) => println!(
-                "  artifact {path}: ok — dialect {}, mask_table={}",
-                a.dialect,
-                a.mask_table.is_some()
+                "{} artifact {path}: dialect {}, mask_table={}",
+                theme::ok("✓"),
+                theme::dim(&a.dialect.to_string()),
+                theme::dim(&a.mask_table.is_some().to_string())
             ),
             Err(e) => {
-                eprintln!("  artifact {path}: FAIL — {e}");
+                eprintln!("{} artifact {path}: {e}", theme::d_err("✗"));
                 ok = false;
             }
         }
     }
 
     if ok {
-        println!("doctor: all checks passed");
+        println!(
+            "{}",
+            theme::ok(&format!("status READY — {checks} checks passed"))
+        );
     } else {
-        println!("doctor: failures above");
+        println!(
+            "{}",
+            theme::err(&format!("status FAIL — {checks} checks, see errors above"))
+        );
         std::process::exit(1);
     }
 }
@@ -412,7 +599,10 @@ fn compile(
     let src = match std::fs::read_to_string(schema) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("[E_INPUT] agentir compile: cannot read {schema}: {e}");
+            eprintln!(
+                "{} agentir compile: cannot read {schema}: {e}",
+                theme::err_tag("E_INPUT")
+            );
             std::process::exit(2);
         }
     };
@@ -430,7 +620,10 @@ fn compile(
             let vocab = match agentir_core::HfVocab::from_file(tok_path) {
                 Ok(v) => v,
                 Err(e) => {
-                    eprintln!("[E_INPUT] agentir compile: tokenizer load failed: {e}");
+                    eprintln!(
+                        "{} agentir compile: tokenizer load failed: {e}",
+                        theme::err_tag("E_INPUT")
+                    );
                     std::process::exit(2);
                 }
             };
@@ -442,17 +635,20 @@ fn compile(
             ) {
                 Ok((a, t)) => {
                     eprintln!(
-                        "agentir compile: mask table — {} states, {} frontier, {} escape-adjacent skipped, coverage {:.1}%, budget_exceeded={}",
-                        t.explored,
-                        t.frontier,
-                        t.skipped_exact,
-                        t.coverage() * 100.0,
-                        t.budget_exceeded
+                        "{}",
+                        theme::d_dim(&format!(
+                            "mask table — {} states, {} frontier, {} escape-adjacent skipped, coverage {:.1}%, budget_exceeded={}",
+                            t.explored,
+                            t.frontier,
+                            t.skipped_exact,
+                            t.coverage() * 100.0,
+                            t.budget_exceeded
+                        ))
                     );
                     Ok(a)
                 }
                 Err(e) => {
-                    eprintln!("[E_SCHEMA] agentir compile: {e}");
+                    eprintln!("{} agentir compile: {e}", theme::err_tag("E_SCHEMA"));
                     std::process::exit(1);
                 }
             }
@@ -461,14 +657,20 @@ fn compile(
             let vocab = match agentir_core::HfVocab::from_file(tok_path) {
                 Ok(v) => v,
                 Err(e) => {
-                    eprintln!("[E_INPUT] agentir compile: tokenizer load failed: {e}");
+                    eprintln!(
+                        "{} agentir compile: tokenizer load failed: {e}",
+                        theme::err_tag("E_INPUT")
+                    );
                     std::process::exit(2);
                 }
             };
             agentir_core::Artifact::compile_for_vocab_with(&src, &vocab, &mut resolver)
         }
         (None, budget) if budget > 0 => {
-            eprintln!("[E_INPUT] agentir compile: --mask-table-budget requires --tokenizer");
+            eprintln!(
+                "{} agentir compile: --mask-table-budget requires --tokenizer",
+                theme::err_tag("E_INPUT")
+            );
             std::process::exit(2);
         }
         (None, _) => agentir_core::Artifact::compile_with(&src, &mut resolver),
@@ -476,7 +678,7 @@ fn compile(
     let artifact = match artifact {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("[E_SCHEMA] agentir compile: {e}");
+            eprintln!("{} agentir compile: {e}", theme::err_tag("E_SCHEMA"));
             std::process::exit(1);
         }
     };
@@ -484,14 +686,20 @@ fn compile(
         Ok(bytes) => match output {
             Some(path) => {
                 if let Err(e) = std::fs::write(path, &bytes) {
-                    eprintln!("[E_INPUT] agentir compile: cannot write {path}: {e}");
+                    eprintln!(
+                        "{} agentir compile: cannot write {path}: {e}",
+                        theme::err_tag("E_INPUT")
+                    );
                     std::process::exit(2);
                 }
                 eprintln!(
-                    "agentir compile: wrote {} ({} bytes, dialect {})",
-                    path,
-                    bytes.len(),
-                    artifact.dialect
+                    "{}",
+                    theme::d_act(&format!(
+                        "compiled → {} ({} bytes, dialect {}) · artifact: DRAFT",
+                        path,
+                        bytes.len(),
+                        artifact.dialect
+                    ))
                 );
             }
             None => {
@@ -500,7 +708,7 @@ fn compile(
             }
         },
         Err(e) => {
-            eprintln!("[E_SCHEMA] agentir compile: {e}");
+            eprintln!("{} agentir compile: {e}", theme::err_tag("E_SCHEMA"));
             std::process::exit(1);
         }
     }
@@ -531,7 +739,10 @@ fn external_docs(
                 out.insert(uri.clone(), v);
             }
             Err(e) => {
-                eprintln!("[E_INPUT] agentir: cannot load --external {uri}={path}: {e}");
+                eprintln!(
+                    "{} agentir: cannot load --external {uri}={path}: {e}",
+                    theme::err_tag("E_INPUT")
+                );
                 std::process::exit(2);
             }
         }
@@ -543,7 +754,10 @@ fn validate(schema: &str, json_out: bool, external: Vec<(String, String)>) {
     let src = match std::fs::read_to_string(schema) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("[E_INPUT] agentir validate: cannot read {schema}: {e}");
+            eprintln!(
+                "{} agentir validate: cannot read {schema}: {e}",
+                theme::err_tag("E_INPUT")
+            );
             std::process::exit(2);
         }
     };
@@ -577,11 +791,14 @@ fn validate(schema: &str, json_out: bool, external: Vec<(String, String)>) {
                     })
                 );
             } else {
-                println!("agentir validate: OK");
-                println!("  dialect:       {}", agentir_core::SCHEMA_DIALECT);
-                println!("  ir nodes:      {nodes}");
-                println!("  object fields: {fields}");
-                println!("  enum nodes:    {enums}");
+                println!("{} agentir validate: valid", theme::ok("✓"));
+                println!(
+                    "  dialect:       {}",
+                    theme::dim(agentir_core::SCHEMA_DIALECT)
+                );
+                println!("  ir nodes:      {}", theme::dim(&nodes.to_string()));
+                println!("  object fields: {}", theme::dim(&fields.to_string()));
+                println!("  enum nodes:    {}", theme::dim(&enums.to_string()));
             }
         }
         Err(e) => {
@@ -591,7 +808,7 @@ fn validate(schema: &str, json_out: bool, external: Vec<(String, String)>) {
                     serde_json::json!({ "valid": false, "error": e.to_string(), "code": "E_SCHEMA" })
                 );
             } else {
-                eprintln!("[E_SCHEMA] agentir validate: {e}");
+                eprintln!("{} agentir validate: {e}", theme::err_tag("E_SCHEMA"));
             }
             std::process::exit(1);
         }
@@ -657,7 +874,10 @@ fn inspect(path: &str) {
     let artifact = match agentir_core::Artifact::load(path) {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("[E_ARTIFACT_STALE_KEY] agentir inspect: {e}");
+            eprintln!(
+                "{} agentir inspect: {e}",
+                theme::err_tag("E_ARTIFACT_STALE_KEY")
+            );
             std::process::exit(1);
         }
     };
@@ -829,7 +1049,10 @@ fn bench(schema: &str, tokenizer: &str, steps: usize, json_out: bool) {
     let src = match std::fs::read_to_string(schema) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("[E_INPUT] agentir bench: cannot read {schema}: {e}");
+            eprintln!(
+                "{} agentir bench: cannot read {schema}: {e}",
+                theme::err_tag("E_INPUT")
+            );
             std::process::exit(2);
         }
     };
@@ -838,7 +1061,10 @@ fn bench(schema: &str, tokenizer: &str, steps: usize, json_out: bool) {
     let (node, defs) = match agentir_core::compile_schema_doc(&src) {
         Ok(nd) => nd,
         Err(e) => {
-            eprintln!("[E_SCHEMA] agentir bench: schema compile failed: {e}");
+            eprintln!(
+                "{} agentir bench: schema compile failed: {e}",
+                theme::err_tag("E_SCHEMA")
+            );
             std::process::exit(1);
         }
     };
@@ -848,7 +1074,10 @@ fn bench(schema: &str, tokenizer: &str, steps: usize, json_out: bool) {
     let vocab = match agentir_core::HfVocab::from_file(tokenizer) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("[E_INPUT] agentir bench: tokenizer load failed: {e}");
+            eprintln!(
+                "{} agentir bench: tokenizer load failed: {e}",
+                theme::err_tag("E_INPUT")
+            );
             std::process::exit(2);
         }
     };
@@ -933,7 +1162,10 @@ fn explain(
     let artifact = match agentir_core::Artifact::load(artifact_path) {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("[E_ARTIFACT_STALE_KEY] agentir explain: {e}");
+            eprintln!(
+                "{} agentir explain: {e}",
+                theme::err_tag("E_ARTIFACT_STALE_KEY")
+            );
             std::process::exit(1);
         }
     };
@@ -942,13 +1174,17 @@ fn explain(
         None => match &artifact.tokenizer {
             Some(t) => {
                 eprintln!(
-                    "[E_INPUT] agentir explain: artifact is bound to vocab fingerprint {:016x} — pass --tokenizer <path> to the matching tokenizer.json",
+                    "{} agentir explain: artifact is bound to vocab fingerprint {:016x} — pass --tokenizer <path> to the matching tokenizer.json",
+                    theme::err_tag("E_INPUT"),
                     t.fingerprint
                 );
                 std::process::exit(2);
             }
             None => {
-                eprintln!("[E_INPUT] agentir explain: pass --tokenizer <tokenizer.json>");
+                eprintln!(
+                    "{} agentir explain: pass --tokenizer <tokenizer.json>",
+                    theme::err_tag("E_INPUT")
+                );
                 std::process::exit(2);
             }
         },
@@ -956,14 +1192,20 @@ fn explain(
     let vocab = match agentir_core::HfVocab::from_file(&tok_path) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("[E_INPUT] agentir explain: tokenizer load failed: {e}");
+            eprintln!(
+                "{} agentir explain: tokenizer load failed: {e}",
+                theme::err_tag("E_INPUT")
+            );
             std::process::exit(2);
         }
     };
     let mut provider = match artifact.provider(vocab) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("[E_ARTIFACT_STALE_KEY] agentir explain: {e}");
+            eprintln!(
+                "{} agentir explain: {e}",
+                theme::err_tag("E_ARTIFACT_STALE_KEY")
+            );
             std::process::exit(1);
         }
     };
@@ -971,7 +1213,8 @@ fn explain(
         Some(text) => {
             if let Err(e) = provider.feed_text(text) {
                 eprintln!(
-                    "[E_SCHEMA] agentir explain: --prefix is not a viable document prefix: {e}"
+                    "{} agentir explain: --prefix is not a viable document prefix: {e}",
+                    theme::err_tag("E_SCHEMA")
                 );
                 std::process::exit(1);
             }
@@ -998,7 +1241,11 @@ fn explain(
                     .as_deref()
                     .map(|t| format!(" ({t:?})"))
                     .unwrap_or_default(),
-                if e.allowed { "ALLOWED" } else { "BLOCKED" }
+                if e.allowed {
+                    theme::ok("✓ ALLOWED")
+                } else {
+                    theme::err("✗ BLOCKED")
+                }
             );
             println!("reason: {}", e.reason);
         }
@@ -1118,7 +1365,10 @@ fn awir_validate(file: &str, json_out: bool) {
     let src = match std::fs::read_to_string(file) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("[E_INPUT] agentir awir validate: cannot read {file}: {e}");
+            eprintln!(
+                "{} agentir awir validate: cannot read {file}: {e}",
+                theme::err_tag("E_INPUT")
+            );
             std::process::exit(2);
         }
     };
@@ -1151,7 +1401,7 @@ fn awir_validate(file: &str, json_out: bool) {
                     })
                 );
             } else {
-                println!("agentir awir validate: OK");
+                println!("{} agentir awir validate: valid", theme::ok("✓"));
                 println!("  workflow:   {} v{}", doc.workflow_id, doc.version);
                 println!("  framework:  {}", doc.source_framework);
                 println!(
@@ -1166,7 +1416,7 @@ fn awir_validate(file: &str, json_out: bool) {
                     doc.kv_prefixes.len()
                 );
                 for w in &doc.warnings {
-                    println!("  warning:    {w}");
+                    println!("  {} {w}", theme::act("!"));
                 }
             }
         }
@@ -1177,7 +1427,7 @@ fn awir_validate(file: &str, json_out: bool) {
                     serde_json::json!({"valid": false, "error": e.to_string()})
                 );
             } else {
-                eprintln!("[E_SCHEMA] agentir awir validate: {e}");
+                eprintln!("{} agentir awir validate: {e}", theme::err_tag("E_SCHEMA"));
             }
             std::process::exit(1);
         }
@@ -1375,21 +1625,27 @@ fn awir_run(
     let src = match std::fs::read_to_string(file) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("[E_INPUT] agentir awir run: cannot read {file}: {e}");
+            eprintln!(
+                "{} agentir awir run: cannot read {file}: {e}",
+                theme::err_tag("E_INPUT")
+            );
             std::process::exit(2);
         }
     };
     let doc = match agentir_core::parse_awir(&src) {
         Ok(d) => d,
         Err(e) => {
-            eprintln!("[E_INPUT] agentir awir run: {e}");
+            eprintln!("{} agentir awir run: {e}", theme::err_tag("E_INPUT"));
             std::process::exit(1);
         }
     };
     let vocab = match agentir_core::HfVocab::from_file(tokenizer) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("[E_INPUT] agentir awir run: tokenizer load failed: {e}");
+            eprintln!(
+                "{} agentir awir run: tokenizer load failed: {e}",
+                theme::err_tag("E_INPUT")
+            );
             std::process::exit(2);
         }
     };
@@ -1400,7 +1656,10 @@ fn awir_run(
     let generator: Box<dyn agentir_core::Generator> = match replay {
         Some(path) => {
             let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
-                eprintln!("[E_INPUT] agentir awir run: cannot read replay file {path}: {e}");
+                eprintln!(
+                    "{} agentir awir run: cannot read replay file {path}: {e}",
+                    theme::err_tag("E_INPUT")
+                );
                 std::process::exit(2);
             });
             // Replay file: a JSON string, or an array of strings (one per
@@ -1416,7 +1675,10 @@ fn awir_run(
                 _ => vec![text.trim().to_string()],
             };
             if docs.is_empty() || docs.iter().all(|d| d.is_empty()) {
-                eprintln!("[E_INPUT] agentir awir run: replay file produced no documents");
+                eprintln!(
+                    "{} agentir awir run: replay file produced no documents",
+                    theme::err_tag("E_INPUT")
+                );
                 std::process::exit(2);
             }
             // Multi-step replay: docs[i] feeds llm_step i (execution
@@ -1428,14 +1690,16 @@ fn awir_run(
                 .count();
             if docs.len() > llm_steps {
                 eprintln!(
-                    "[E_INPUT] agentir awir run: replay has {} documents but the workflow has {llm_steps} llm_step(s)",
+                    "{} agentir awir run: replay has {} documents but the workflow has {llm_steps} llm_step(s)",
+                    theme::err_tag("E_INPUT"),
                     docs.len()
                 );
                 std::process::exit(2);
             }
             if docs.len() != llm_steps {
                 eprintln!(
-                    "agentir awir run: note — {} replay doc(s) for {llm_steps} llm_step(s); last doc repeats",
+                    "{} {} replay doc(s) for {llm_steps} llm_step(s); last doc repeats",
+                    theme::d_note(),
                     docs.len()
                 );
             }
@@ -1445,7 +1709,8 @@ fn awir_run(
                 .map(|(i, d)| {
                     vocab.encode(d).unwrap_or_else(|e| {
                         eprintln!(
-                            "[E_INPUT] agentir awir run: replay encode failed (doc {i}): {e}"
+                            "{} agentir awir run: replay encode failed (doc {i}): {e}",
+                            theme::err_tag("E_INPUT")
                         );
                         std::process::exit(2);
                     })
@@ -1461,9 +1726,12 @@ fn awir_run(
                 }
             }
             eprintln!(
-                "agentir awir run: replay mode — {} doc(s), {} tokens mask-checked",
-                queues.len(),
-                queues.iter().map(|q| q.len()).sum::<usize>()
+                "{}",
+                theme::d_dim(&format!(
+                    "replay mode — {} doc(s), {} tokens mask-checked",
+                    queues.len(),
+                    queues.iter().map(|q| q.len()).sum::<usize>()
+                ))
             );
             Box::new(ReplayGen {
                 queues,
@@ -1479,7 +1747,10 @@ fn awir_run(
                     .timeout(std::time::Duration::from_secs(600))
                     .build()
                     .unwrap_or_else(|e| {
-                        eprintln!("[E_PROVIDER] agentir awir run: HTTP client init failed: {e}");
+                        eprintln!(
+                            "{} agentir awir run: HTTP client init failed: {e}",
+                            theme::err_tag("E_PROVIDER")
+                        );
                         std::process::exit(2);
                     });
                 let api_key = std::env::var(provider.api_key_env)
@@ -1487,13 +1758,17 @@ fn awir_run(
                     .filter(|k| !k.is_empty());
                 if api_key.is_none() && !provider.api_key_env.is_empty() {
                     eprintln!(
-                        "agentir awir run: note — ${} unset; sending request without auth (ok for local servers)",
+                        "{} ${} unset; sending request without auth (ok for local servers)",
+                        theme::d_note(),
                         provider.api_key_env
                     );
                 }
                 eprintln!(
-                    "agentir awir run: model mode — {model} @ {} (response_format={}), output mask-verified",
-                    provider.endpoint, provider.response_format
+                    "{}",
+                    theme::d_dim(&format!(
+                        "model mode — {model} @ {} (response_format={}), output mask-verified",
+                        provider.endpoint, provider.response_format
+                    ))
                 );
                 Box::new(HttpGen {
                     client,
@@ -1529,12 +1804,16 @@ fn awir_run(
                 let record = res.evidence(&doc, run_id, Some(&recorded_at.to_string()));
                 match write_evidence(&src, record, out_path) {
                     Ok(n) => eprintln!(
-                        "agentir awir run: evidence — {n} execution record(s) appended → {out_path}"
+                        "{}",
+                        theme::d_act(&format!(
+                            "evidence → {out_path} ({n} execution record(s) appended)"
+                        ))
                     ),
                     Err(e) => {
                         eprintln!(
-                            "[E_INPUT] agentir awir run: run completed but evidence write failed: {e} \
-                             — recover by re-running with a writable --evidence-out path"
+                            "{} agentir awir run: run completed but evidence write failed: {e} \
+                             — recover by re-running with a writable --evidence-out path",
+                            theme::err_tag("E_INPUT")
                         );
                         std::process::exit(2);
                     }
@@ -1612,18 +1891,22 @@ fn awir_run(
                 let record = ex.failure_evidence(&doc, &e, run_id, Some(&recorded_at.to_string()));
                 match write_evidence(&src, record, out_path) {
                     Ok(n) => eprintln!(
-                        "agentir awir run: evidence — {n} execution record(s) appended → {out_path}"
+                        "{}",
+                        theme::d_act(&format!(
+                            "evidence → {out_path} ({n} execution record(s) appended)"
+                        ))
                     ),
                     Err(we) => {
                         eprintln!(
-                            "[E_INPUT] agentir awir run: run failed (error follows) and evidence write failed: {we} \
-                             — recover by re-running with a writable --evidence-out path"
+                            "{} agentir awir run: run failed (error follows) and evidence write failed: {we} \
+                             — recover by re-running with a writable --evidence-out path",
+                            theme::err_tag("E_INPUT")
                         );
                         std::process::exit(2);
                     }
                 }
             }
-            eprintln!("[E_EXEC] agentir awir run: {e}");
+            eprintln!("{} agentir awir run: {e}", theme::err_tag("E_EXEC"));
             std::process::exit(1);
         }
     }
@@ -1662,11 +1945,17 @@ fn write_evidence(src: &str, record: serde_json::Value, out_path: &str) -> Resul
 /// merge: every other field survives verbatim.
 fn awir_compact(file: &str, keep: usize, out_path: &str) {
     let src = std::fs::read_to_string(file).unwrap_or_else(|e| {
-        eprintln!("[E_INPUT] agentir awir compact: cannot read {file}: {e}");
+        eprintln!(
+            "{} agentir awir compact: cannot read {file}: {e}",
+            theme::err_tag("E_INPUT")
+        );
         std::process::exit(2);
     });
     let mut v: serde_json::Value = serde_json::from_str(&src).unwrap_or_else(|e| {
-        eprintln!("[E_INPUT] agentir awir compact: source doc not JSON: {e}");
+        eprintln!(
+            "{} agentir awir compact: source doc not JSON: {e}",
+            theme::err_tag("E_INPUT")
+        );
         std::process::exit(2);
     });
     let folded = agentir_core::awir::compact_executions(&mut v, keep);
@@ -1674,15 +1963,24 @@ fn awir_compact(file: &str, keep: usize, out_path: &str) {
         println!("agentir awir compact: {file} already within --keep {keep} — nothing folded");
     } else {
         let out = serde_json::to_string_pretty(&v).unwrap_or_else(|e| {
-            eprintln!("[E_INTERNAL] agentir awir compact: serialize: {e}");
+            eprintln!(
+                "{} agentir awir compact: serialize: {e}",
+                theme::err_tag("E_INTERNAL")
+            );
             std::process::exit(2);
         });
         std::fs::write(out_path, out).unwrap_or_else(|e| {
-            eprintln!("[E_INPUT] agentir awir compact: write {out_path}: {e}");
+            eprintln!(
+                "{} agentir awir compact: write {out_path}: {e}",
+                theme::err_tag("E_INPUT")
+            );
             std::process::exit(2);
         });
         println!(
-            "agentir awir compact: folded {folded} record(s) into a tombstone, kept {keep} → {out_path}"
+            "{}",
+            theme::act(&format!(
+                "compact → {out_path} (folded {folded} record(s) into a tombstone, kept {keep})"
+            ))
         );
     }
 }
@@ -1695,15 +1993,24 @@ fn awir_compact(file: &str, keep: usize, out_path: &str) {
 /// entry — compacted history stays visible.
 fn awir_export_evidence(file: &str, out_path: &str) {
     let src = std::fs::read_to_string(file).unwrap_or_else(|e| {
-        eprintln!("[E_INPUT] agentir awir export-evidence: cannot read {file}: {e}");
+        eprintln!(
+            "{} agentir awir export-evidence: cannot read {file}: {e}",
+            theme::err_tag("E_INPUT")
+        );
         std::process::exit(2);
     });
     let v: serde_json::Value = serde_json::from_str(&src).unwrap_or_else(|e| {
-        eprintln!("[E_INPUT] agentir awir export-evidence: source doc not JSON: {e}");
+        eprintln!(
+            "{} agentir awir export-evidence: source doc not JSON: {e}",
+            theme::err_tag("E_INPUT")
+        );
         std::process::exit(2);
     });
     let doc = agentir_core::parse_awir(&src).unwrap_or_else(|e| {
-        eprintln!("[E_INPUT] agentir awir export-evidence: {e}");
+        eprintln!(
+            "{} agentir awir export-evidence: {e}",
+            theme::err_tag("E_INPUT")
+        );
         std::process::exit(2);
     });
     let execs = v
@@ -1712,7 +2019,10 @@ fn awir_export_evidence(file: &str, out_path: &str) {
         .cloned()
         .unwrap_or_default();
     if execs.is_empty() {
-        eprintln!("[E_INPUT] agentir awir export-evidence: {file} has no meta.executions records");
+        eprintln!(
+            "{} agentir awir export-evidence: {file} has no meta.executions records",
+            theme::err_tag("E_INPUT")
+        );
         std::process::exit(2);
     }
     let fingerprint = agentir_core::awir::doc_fingerprint(&doc);
@@ -1727,12 +2037,18 @@ fn awir_export_evidence(file: &str, out_path: &str) {
         lines.push('\n');
     }
     std::fs::write(out_path, lines).unwrap_or_else(|e| {
-        eprintln!("[E_INPUT] agentir awir export-evidence: write {out_path}: {e}");
+        eprintln!(
+            "{} agentir awir export-evidence: write {out_path}: {e}",
+            theme::err_tag("E_INPUT")
+        );
         std::process::exit(2);
     });
     println!(
-        "agentir awir export-evidence: {} record(s) → {out_path}",
-        execs.len()
+        "{}",
+        theme::act(&format!(
+            "export → {out_path} ({} evidence record(s))",
+            execs.len()
+        ))
     );
 }
 
@@ -1819,15 +2135,24 @@ fn awir_import(
     out_path: &str,
 ) {
     let src = std::fs::read_to_string(file).unwrap_or_else(|e| {
-        eprintln!("[E_INPUT] agentir awir import: cannot read {file}: {e}");
+        eprintln!(
+            "{} agentir awir import: cannot read {file}: {e}",
+            theme::err_tag("E_INPUT")
+        );
         std::process::exit(2);
     });
     let input: serde_json::Value = serde_json::from_str(&src).unwrap_or_else(|e| {
-        eprintln!("[E_INPUT] agentir awir import: input is not JSON: {e}");
+        eprintln!(
+            "{} agentir awir import: input is not JSON: {e}",
+            theme::err_tag("E_INPUT")
+        );
         std::process::exit(2);
     });
     if mask_table_budget > 0 && tokenizer.is_none() {
-        eprintln!("[E_INPUT] agentir awir import: --mask-table-budget requires --tokenizer");
+        eprintln!(
+            "{} agentir awir import: --mask-table-budget requires --tokenizer",
+            theme::err_tag("E_INPUT")
+        );
         std::process::exit(2);
     }
 
@@ -1853,7 +2178,10 @@ fn awir_import(
 
     let vocab = tokenizer.map(|p| {
         agentir_core::HfVocab::from_file(p).unwrap_or_else(|e| {
-            eprintln!("[E_INPUT] agentir awir import: tokenizer load failed: {e}");
+            eprintln!(
+                "{} agentir awir import: tokenizer load failed: {e}",
+                theme::err_tag("E_INPUT")
+            );
             std::process::exit(2);
         })
     });
@@ -1867,7 +2195,7 @@ fn awir_import(
         )),
     }
     .unwrap_or_else(|e| {
-        eprintln!("[E_SCHEMA] agentir awir import: {e}");
+        eprintln!("{} agentir awir import: {e}", theme::err_tag("E_SCHEMA"));
         std::process::exit(2);
     });
     let ImportPlan {
@@ -1882,7 +2210,10 @@ fn awir_import(
     let mut artifact_json = Vec::new();
     for (aid, schema) in &artifacts {
         let air = compile_air(schema, vocab.as_ref(), mask_table_budget).unwrap_or_else(|e| {
-            eprintln!("[E_SCHEMA] agentir awir import: schema compile failed for {aid}: {e}");
+            eprintln!(
+                "{} agentir awir import: schema compile failed for {aid}: {e}",
+                theme::err_tag("E_SCHEMA")
+            );
             std::process::exit(2);
         });
         artifact_json.push(serde_json::json!({
@@ -1928,18 +2259,25 @@ fn awir_import(
     // Self-check: the emitted document must parse + validate.
     if let Err(e) = agentir_core::parse_awir(&text) {
         eprintln!(
-            "[E_INTERNAL] agentir awir import: internal error — emitted doc fails validation: {e}"
+            "{} agentir awir import: internal error — emitted doc fails validation: {e}",
+            theme::err_tag("E_INTERNAL")
         );
         std::process::exit(1);
     }
     std::fs::write(out_path, format!("{text}\n")).unwrap_or_else(|e| {
-        eprintln!("[E_INPUT] agentir awir import: write {out_path}: {e}");
+        eprintln!(
+            "{} agentir awir import: write {out_path}: {e}",
+            theme::err_tag("E_INPUT")
+        );
         std::process::exit(2);
     });
     println!(
-        "agentir awir import: {format} → {out_path} (workflow_id={workflow_id}, {} artifact(s), {} nodes)",
-        artifacts.len(),
-        nodes_len(&doc),
+        "{}",
+        theme::act(&format!(
+            "imported {format} → {out_path} (workflow_id={workflow_id}, {} artifact(s), {} nodes)",
+            artifacts.len(),
+            nodes_len(&doc),
+        ))
     );
 }
 
@@ -2263,16 +2601,25 @@ fn langgraph_plan(input: &serde_json::Value, prompt: &str) -> Result<ImportPlan,
 /// records. Missing provenance fails loudly — export never guesses.
 fn awir_export(file: &str, to: &str, out_path: &str) {
     let src = std::fs::read_to_string(file).unwrap_or_else(|e| {
-        eprintln!("[E_INPUT] agentir awir export: cannot read {file}: {e}");
+        eprintln!(
+            "{} agentir awir export: cannot read {file}: {e}",
+            theme::err_tag("E_INPUT")
+        );
         std::process::exit(2);
     });
     // Only export docs that validate.
     if let Err(e) = agentir_core::parse_awir(&src) {
-        eprintln!("[E_SCHEMA] agentir awir export: doc fails validation: {e}");
+        eprintln!(
+            "{} agentir awir export: doc fails validation: {e}",
+            theme::err_tag("E_SCHEMA")
+        );
         std::process::exit(1);
     }
     let doc: serde_json::Value = serde_json::from_str(&src).unwrap_or_else(|e| {
-        eprintln!("[E_INPUT] agentir awir export: doc is not JSON: {e}");
+        eprintln!(
+            "{} agentir awir export: doc is not JSON: {e}",
+            theme::err_tag("E_INPUT")
+        );
         std::process::exit(2);
     });
     let spec = match to {
@@ -2282,12 +2629,15 @@ fn awir_export(file: &str, to: &str, out_path: &str) {
         _ => unreachable!("clap restricts --to"),
     }
     .unwrap_or_else(|e| {
-        eprintln!("[E_SCHEMA] agentir awir export: {e}");
+        eprintln!("{} agentir awir export: {e}", theme::err_tag("E_SCHEMA"));
         std::process::exit(1);
     });
     let text = serde_json::to_string_pretty(&spec).unwrap_or_default();
     std::fs::write(out_path, format!("{text}\n")).unwrap_or_else(|e| {
-        eprintln!("[E_INPUT] agentir awir export: write {out_path}: {e}");
+        eprintln!(
+            "{} agentir awir export: write {out_path}: {e}",
+            theme::err_tag("E_INPUT")
+        );
         std::process::exit(2);
     });
     println!("agentir awir export: → {to} spec at {out_path}");

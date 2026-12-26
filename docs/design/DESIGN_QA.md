@@ -47,12 +47,19 @@ usability testing — the latter requires real users.
 ## Open items
 
 - [ ] Dark-theme contrast audit.
-- [ ] Mask debugger keyboard grid navigation.
-- [ ] Hi-fi mockups for remaining spec-board screens (signup/forgot-password,
-      verify-email/mfa, org/invite, benchmark run detail, enterprise admin) —
-      HTML mockups shipped for login, onboarding, playground, debugger,
-      artifacts, artifact, benchmarks, settings, billing (`ui/`), and
-      enterprise/about/blog/contact/privacy/terms (`site/`).
+- [x] Mask debugger keyboard grid navigation — `tl-step` rows are
+      focusable with ←/→ step nav + Enter (round-4 audit fix).
+- [x] Hi-fi mockups for remaining spec-board screens — all Paper
+      artboards now have code: auth flows (a290–a294), audit log (a295,
+      functional), security/deployment (a296) shipped in `ui/`;
+      enterprise members/API-keys remain hosted-phase spec only.
+- [x] CLI design surface (Paper 1C8) — `mod theme` in
+      `crates/agentir-cli/src/main.rs`: green `✓`/red `✗`/`[E_*]`/amber
+      `!`/`→`/dim semantics, `NO_COLOR`+`TERM=dumb`+pipe-aware (stdout and
+      stderr detected independently), `agentir export`/`whoami` added for
+      the spec'd command surface. Delta vs artboard: bench keeps a plain
+      stat table (data output, `--json` for machines); `whoami` reports
+      honest local identity rather than a device-auth flow (hosted-phase).
 - [ ] Responsive artboards for tablet/mobile (behavior specced on
       `RS-*` board, not drawn).
 - [ ] Usability test scheduled for J1 with ≥3 target users (not yet done —

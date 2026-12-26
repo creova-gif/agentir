@@ -17,7 +17,7 @@ SCREEN_INVENTORY for stack decision) → Tailwind/CSS-var mapping per
 | Playground (`PG-*` frames) | /console/playground | AppShell, SidebarNav, TokenStream, MetricTile, SchemaPicker | **functional** — `ui/playground.html` + `python/agentir/console.py` (`agentir-console`): validate/compile/decode APIs run live against agentir-core; D16–D19 landed 2026-12-24 (`?schema=` share links, compile→`debugger.html?air=` handoff, auto-run with saved tokenizer, instrument-dark decode pane, labeled fields, 16px stream); unconstrained side-by-side comparison still pending a model endpoint |
 | Mask Debugger (`MD-*` frames) | /console/debugger/:artifact | FsmStatePanel, CandidateMask, TokenTimeline, AnsiHint | **functional** — `ui/debugger.html` + `/api/trace` (per-step chosen token, allow/block counts, mask state, `?air=` deep link); D18/D19 landed 2026-12-24 (instrument-dark panels, labeled fields, 16px stream). D18's "schema position / lookahead depth" inspector fields are **not exposed by `MaskSession`** — the inspector shows `state_class` + mask source (table/live) instead; deeper introspection would need a session API addition or `agentir explain` |
 | Run detail (p-5-0 `a28X`) | /console/benchmarks/:run | MetricTile, KvList, EnvManifest | **functional** — `ui/run.html? id=` reads `artifacts/runs.jsonl` via `/api/runs`; env manifest recorded per run since 2026-12-24 (older runs show an honest "not recorded" note); re-trace handoff to debugger for .air runs |
-| CLI (`YW-0`, `Z0-0`) | agentir CLI | AnsiTheme, ResultLine, FixHint, DoctorReport | design only |
+| CLI (`YW-0`, `Z0-0`) | agentir CLI | `mod theme` in `crates/agentir-cli/src/main.rs` — ANSI semantics (green ✓/red ✗/amber ! →/dim), `NO_COLOR`+`TERM=dumb`+pipe detection, separate stdout/stderr TTY detection; `[E_*]` tags red; `status READY — N checks`; amber `compiled →`/`exported →`/`evidence →` action lines; `whoami` + `export` commands added for the Paper command surface | **built** |
 | Homepage (`MKT-*` frames, `1CC-0`, p-6-0) | / | `site/index.html` + `site/assets/{tokens,site}.css`, `site/assets/site.js` (MarketingNav, Hero, MaskLatticeDivider, EvidenceCard×3, HowItWorks×3, SiteFooter) | built (static HTML/CSS/JS, no framework) |
 | Features (`1CN-0`, p-6-0) | /product | `site/product.html` — PageHero, FeatureCard×6, DarkCtaPanel, MiniLattice | built |
 | Benchmarks (`1CO-0`, p-6-0) | /benchmarks | `site/benchmarks.html` — BenchTable, MetaCard×3, NotePanel (figures are design-preview placeholders per artboard) | built |
@@ -51,7 +51,8 @@ web/src/components/
                  AnsiTheme, RunCard, EnvManifest, UsageMeter, AuditLogRow
   marketing/     MarketingNav, Hero, MaskLattice, EvidenceCard, PlanCard
   shell/         AppShell, SidebarNav, Topbar, CommandPalette
-cli/src/output/  theme.rs (ANSI), render.rs (ResultLine/FixHint)
+cli/src/output/  — landed as `mod theme` inside crates/agentir-cli/src/main.rs
+                 (theme.rs/render.rs split deferred until output grows)
 ```
 
 ## Version tracking
@@ -61,7 +62,7 @@ cli/src/output/  theme.rs (ANSI), render.rs (ResultLine/FixHint)
 | Tokens | Paper v1.0 (76) | `ui/assets/console.css` + `site/assets/tokens.css` | none yet |
 | Playground | Paper v1.0 | `ui/playground.html` | keyboard: ⌘⏎ run, Esc cancel, ⌘K nav; abort-able decodes; tokenizer validated on blur via `/api/check-tokenizer` |
 | Debugger | Paper v1.0 | `ui/debugger.html` | lattice shows blocked-token samples (bounded); schema-position/lookahead-depth still not exposed by MaskSession |
-| CLI theme | Paper v1.0 | — | — |
+| CLI theme | Paper v1.0 | `crates/agentir-cli` `mod theme` | bench keeps plain stat table (data output); `agentir explain` glyph on the verdict line only; stdout/stderr TTY detected separately so piped binary output is never polluted |
 | Marketing home | Paper v1.0 | — | — |
 | Pricing | Paper v1.0 | — | — |
 

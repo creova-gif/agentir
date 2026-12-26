@@ -24,6 +24,21 @@ notes).
 - `POST /api/check-tokenizer`, `/api/config`, `/api/run`, `/api/delete`,
   `/api/clear-runs` console endpoints; run records carry env manifest +
   stored detail payloads
+- Console auth/org screens per Paper a290–a296 (signup, recover, verify,
+  org-new, invite — honest previews; audit log functional; security page
+  mixes real local facts with labeled hosted-phase previews)
+- `GET /api/export` + `agentir export --artifacts DIR -o bundle.tar.gz` —
+  workspace portability bundle (`*.air`, runs ledger, run details,
+  `audit.jsonl`); settings page Export card + typed-confirmation (`CLEAR`)
+  for destructive ops per Paper offboarding spec
+- `audit.jsonl` — append-only local audit trail written on all mutating
+  console ops (bounded 1,000 events); `GET /api/audit` + audit.html UI
+- CLI design surface per Paper "CLI & Dev Experience" (1C8): ANSI
+  semantics — green `✓` success, red `✗`/`[E_*]` errors, amber `!`/`→`
+  actions, dim metadata; glyph semantics retained under `NO_COLOR=1`,
+  `TERM=dumb`, and non-TTY streams (stdout/stderr detected separately so
+  piped binary output stays clean); `agentir whoami` (honest local
+  identity)
 
 ### Fixed
 

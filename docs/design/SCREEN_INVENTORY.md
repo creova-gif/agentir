@@ -47,12 +47,12 @@ implemented. Update this file whenever a screen ships or changes.
 
 | Command | Output spec | Status |
 |---|---|---|
-| `agentir doctor` | GPU/driver/runtime checks, fix hints | paper |
-| `agentir compile` | FSM stats, artifact path, state | paper |
-| `agentir bench` | validity %, token delta, latency, run save | paper |
-| `agentir explain` | step → state → mask reason | paper |
-| `agentir export` | bundle manifest | spec |
-| `agentir whoami` | device auth flow | spec |
+| `agentir doctor` | GPU/driver/runtime checks, fix hints | built — themed output (`✓`/`✗` per check, `status READY/FAIL — N checks`), dim metadata |
+| `agentir compile` | FSM stats, artifact path, state | built — amber `compiled → path (bytes, dialect) · artifact: DRAFT`, dim mask-table stats |
+| `agentir bench` | validity %, token delta, latency, run save | built — stat table (values plain; `--json` for machines) |
+| `agentir explain` | step → state → mask reason | built — `✓ ALLOWED` green / `✗ BLOCKED` red |
+| `agentir export` | bundle manifest | built — `agentir export --artifacts DIR -o out.tar.gz` (console `/api/export` parity) |
+| `agentir whoami` | device auth flow | built — honest local identity (`local — CLI needs no account`); device auth is hosted-phase |
 
 ## Responsive
 
