@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>API &amp; Integrations — AgentIR Console</title>
+  <link rel="icon" type="image/svg+xml" href="../site/assets/logo-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../site/assets/tokens.css">
+  <link rel="stylesheet" href="assets/console.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar__brand">
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+        <rect class="mark-a" x="2" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="2" y="13" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="13" width="9" height="9" rx="2"/>
+      </svg>
+      <span class="topbar__wordmark">AgentIR</span>
+      <span class="muted small">Console</span>
+    </div>
+    <nav class="tabs" aria-label="Console">
+      <a class="tab" href="playground.html">Playground</a>
+      <a class="tab" href="debugger.html">Mask Debugger</a>
+      <a class="tab" href="artifacts.html">Artifacts</a>
+      <a class="tab" href="benchmarks.html">Benchmarks</a>
+      <a class="tab" href="settings.html">Settings</a>
+      <a class="tab" href="billing.html">Usage</a>
+    </nav>
+    <span class="endpoint-chip"><span class="endpoint-chip__dot"></span>local</span>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <p class="sidebar__label">Workspace</p>
+      <a class="sidebar__link" href="settings.html">Settings</a>
+      <a class="sidebar__link" href="members.html">Members &amp; Roles</a>
+      <a class="sidebar__link sidebar__link--active" href="apikeys.html">API &amp; Integrations</a>
+      <a class="sidebar__link" href="whatsnew.html">What's New</a>
+      <a class="sidebar__link" href="audit.html">Audit Log</a>
+      <a class="sidebar__link" href="security.html">Security</a>
+      <a class="sidebar__link" href="governance.html">Governance</a>
+      <p class="sidebar__label u-mt-4">On this page</p>
+      <a class="sidebar__link" href="#keys">API keys</a>
+      <a class="sidebar__link" href="#integrations">Integrations</a>
+      <a class="sidebar__link" href="#mcp">MCP server</a>
+    </aside>
+
+    <main class="main section-gap">
+      <div class="page-head-row">
+        <div class="screen-icon screen-icon--sm" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--color-accent-ink)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
+          </svg>
+        </div>
+        <div class="page-head">
+          <h1 class="page-head__title">API &amp; Integrations</h1>
+          <p class="page-head__sub">Endpoint health checks below are real HTTP probes. Scoped API keys are hosted-phase.</p>
+        </div>
+      </div>
+
+      <section id="keys">
+        <p class="sidebar__label" style="padding:0 0 8px">API keys</p>
+        <div class="panel" style="padding:var(--spacing-4);border-style:dashed;border-color:var(--color-border-strong)">
+          <div class="row-between">
+            <strong class="small" style="color:var(--color-ink-secondary)">Scoped keys (compile · bench · runtime)</strong>
+            <span class="state-pill state-pill--off"><span class="mono">○</span> HOSTED-PHASE</span>
+          </div>
+          <p class="faint small">Keys authenticate the hosted API — shown once on creation, scoped per capability, expiring by policy. The local console binds 127.0.0.1 and needs no credentials; the CLI works with zero account.</p>
+        </div>
+      </section>
+
+      <section id="integrations">
+        <p class="sidebar__label" style="padding:0 0 8px">Integrations</p>
+        <div class="panel" style="padding:var(--spacing-4)">
+          <p class="muted small" style="margin-top:0">Point at a runtime endpoint and probe it — the check performs a real HTTP GET and reports status + latency.</p>
+          <div style="display:flex;gap:var(--spacing-2);align-items:center">
+            <input class="input" id="ep-url" type="url" placeholder="http://127.0.0.1:8000/v1/models" style="flex:1" spellcheck="false" aria-label="Endpoint URL">
+            <button class="btn" id="ep-test">Test connection</button>
+          </div>
+          <p class="mono faint small" id="ep-result" style="margin:var(--spacing-2) 0 0" aria-live="polite"></p>
+        </div>
+        <div class="panel" style="padding:var(--spacing-4)">
+          <div class="row-between" style="margin-bottom:var(--spacing-3)">
+            <strong class="small">Grammar-backend slots</strong>
+            <span class="mono faint small">python/agentir processors</span>
+          </div>
+          <table class="table">
+            <thead><tr><th>Backend</th><th>Processor</th><th>Status</th></tr></thead>
+            <tbody>
+              <tr><td class="mono small">vLLM</td><td class="mono faint small">vllm_logits.AgentIRVllmProcessor</td><td><span class="state-pill state-pill--on"><span class="mono">●</span> IN TREE</span></td></tr>
+              <tr><td class="mono small">SGLang</td><td class="mono faint small">sglang_grammar.AgentIRGrammarBackend</td><td><span class="state-pill state-pill--on"><span class="mono">●</span> IN TREE</span></td></tr>
+              <tr><td class="mono small">MLX</td><td class="mono faint small">mlx_logits.AgentIRMlxProcessor</td><td><span class="state-pill state-pill--on"><span class="mono">●</span> IN TREE</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="mcp">
+        <p class="sidebar__label" style="padding:0 0 8px">MCP server</p>
+        <div class="panel" style="padding:var(--spacing-4)">
+          <p class="muted small" style="margin-top:0">Four tools (compile, decode, explain, inspect) over stdio — the same engine the console calls.</p>
+          <p class="cli-hint">$ agentir-mcp install --client claude --dry-run</p>
+          <p class="faint small" style="margin-bottom:0">Install with <code>pip install 'agentir[mcp]'</code> — registers into Claude/Cursor client config. Verified end-to-end via the official MCP SDK.</p>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="assets/console.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    $("ep-test").onclick = async () => {
+      const url = $("ep-url").value.trim();
+      if (!url) { $("ep-result").textContent = "enter an endpoint URL"; return; }
+      $("ep-result").textContent = "probing…";
+      try {
+        const r = await fetch("/api/check-endpoint", {
+          method: "POST", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({url}),
+        }).then(r => r.json());
+        $("ep-result").textContent = r.ok
+          ? `✓ ${r.status} in ${r.latency_ms}ms`
+          : `✗ ${r.message || "unreachable"} (${r.latency_ms}ms)`;
+      } catch (e) {
+        $("ep-result").textContent = `✗ ${e.message}`;
+      }
+    };
+    $("ep-url").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") $("ep-test").click();
+    });
+  </script>
+</body>
+</html>

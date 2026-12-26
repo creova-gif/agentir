@@ -42,6 +42,10 @@ implemented. Update this file whenever a screen ships or changes.
 | /console/onboarding | 4-step first-run checklist — artifact, tokenizer, decode, debugger (live API checks) | built — `ui/onboarding.html` |
 | /console/audit | Audit log — real local event trail (audit.jsonl) | built — `ui/audit.html` + `GET /api/audit` (Paper a295) |
 | /console/security | Security & deployment — real local facts + hosted-phase previews | built — `ui/security.html` (Paper a296) |
+| /console/settings/members | Members & roles — real local actor; org roles/invites hosted-phase | built — `ui/members.html` (spec 1CB) |
+| /console/settings/api | API keys (hosted-phase) + integrations — real endpoint health probes, grammar-backend slots | built — `ui/apikeys.html` + `POST /api/check-endpoint` (spec 1CA) |
+| /console/settings/whatsnew | What's new — this install's CHANGELOG.md | built — `ui/whatsnew.html` + `GET /api/changelog` (spec 1CA) |
+| /console/settings/governance | Data governance + support/compliance — real retention caps + export surfaces | built — `ui/governance.html` (spec 1CB) |
 
 ## CLI (designed surface)
 

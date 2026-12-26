@@ -11,4 +11,5 @@ rsync -a "$ROOT/site/assets/tokens.css" "$ROOT/site/assets/logo-mark.svg" \
   "$ROOT/python/agentir/site/assets/"
 rsync -a --delete --exclude '__pycache__' \
   "$ROOT/examples/" "$ROOT/python/agentir/examples/"
+cp "$ROOT/CHANGELOG.md" "$ROOT/python/agentir/CHANGELOG.md"
 echo "console assets synced into python/agentir/"

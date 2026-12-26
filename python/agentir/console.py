@@ -10,6 +10,8 @@ Endpoints:
   POST /api/decode      {schema|air_path, tokenizer, policy?, max_steps?}
                                            real constrained decode loop
   GET  /api/export                        tar.gz of all artifacts, runs, audit
+  GET  /api/changelog                     parsed CHANGELOG.md releases
+  POST /api/check-endpoint {url}          real HTTP health probe (5s timeout)
 
 Everything returned is computed live — no canned results. The decode
 endpoint drives MaskSession with a deterministic policy ("greedy"
@@ -30,6 +32,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 
 import agentir
 
@@ -57,6 +60,30 @@ def _res_dir(name: str) -> Path:
 UI_DIR = _res_dir("ui")
 EXAMPLES_DIR = _res_dir("examples")
 SITE_DIR = _res_dir("site")
+
+
+def _changelog_path() -> Path:
+    """Repo CHANGELOG first; packaged copy ships inside the wheel."""
+    dev = _REPO / "CHANGELOG.md"
+    return dev if dev.is_file() else _PKG / "CHANGELOG.md"
+
+
+def _parse_changelog(path: Path) -> list[dict]:
+    """Keep-a-Changelog structure → [{version, date, groups:[{name, items}]}]."""
+    releases: list[dict] = []
+    cur = group = None
+    for line in path.read_text().splitlines():
+        if line.startswith("## "):
+            m = line[3:].strip()
+            cur = {"version": m, "groups": []}
+            releases.append(cur)
+            group = None
+        elif line.startswith("### ") and cur is not None:
+            group = {"name": line[4:].strip(), "items": []}
+            cur["groups"].append(group)
+        elif line.startswith("- ") and group is not None:
+            group["items"].append(line[2:].strip())
+    return releases
 
 
 def _json(handler: BaseHTTPRequestHandler, code: int, obj) -> None:
@@ -606,6 +633,14 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if path == "/api/changelog":
+            p = _changelog_path()
+            if not p.is_file():
+                _json(self, 404, {"error": "NoChangelog",
+                                  "message": "no CHANGELOG.md in this install"})
+                return
+            _json(self, 200, {"releases": _parse_changelog(p)})
+            return
         if path == "/api/describe":
             from urllib.parse import parse_qs
             name = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
@@ -650,6 +685,28 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         try:
             req = _read_json(self)
+            if path == "/api/check-endpoint":
+                url = (req.get("url") or "").strip()
+                if not url:
+                    raise ValueError("`url` is required")
+                parsed = urlparse(url)
+                if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                    raise ValueError("url must be http(s) with a host")
+                t0 = time.perf_counter()
+                try:
+                    r = urlopen(Request(url, method="GET"), timeout=5)
+                    status = r.status
+                    r.close()
+                    _json(self, 200, {"ok": 200 <= status < 400,
+                                      "status": status,
+                                      "latency_ms": round(
+                                          (time.perf_counter() - t0) * 1000)})
+                except Exception as e:  # noqa: BLE001 — report as result
+                    _json(self, 200, {"ok": False,
+                                      "latency_ms": round(
+                                          (time.perf_counter() - t0) * 1000),
+                                      "message": f"{type(e).__name__}: {e}"})
+                return
             if path == "/api/check-tokenizer":
                 tok_path = req.get("tokenizer") or ""
                 if not tok_path:

@@ -50,3 +50,14 @@ def test_packaged_assets_in_sync(repo_dir: Path, pkg_dir: Path, skip: set[str]):
 def test_res_dir_prefers_repo_in_checkout():
     from agentir import console
     assert console.UI_DIR == REPO / "ui"
+
+
+def test_packaged_changelog_in_sync():
+    repo = REPO / "CHANGELOG.md"
+    pkg = PKG / "CHANGELOG.md"
+    if not repo.is_file():
+        pytest.skip("no CHANGELOG.md in this checkout")
+    assert pkg.is_file(), (
+        "packaged CHANGELOG.md missing (run scripts/sync_console_assets.sh)")
+    assert filecmp.cmp(repo, pkg, shallow=False), (
+        "packaged CHANGELOG.md stale (run scripts/sync_console_assets.sh)")

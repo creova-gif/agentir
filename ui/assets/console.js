@@ -13,8 +13,12 @@
     { label: "Artifacts",          hint: ".air store",  href: "artifacts.html" },
     { label: "Benchmarks / runs",  hint: "run log",     href: "benchmarks.html" },
     { label: "Settings",           hint: "local",       href: "settings.html" },
+    { label: "Members & roles",    hint: "workspace",   href: "members.html" },
+    { label: "API & integrations", hint: "endpoints",   href: "apikeys.html" },
+    { label: "What's new",         hint: "changelog",   href: "whatsnew.html" },
     { label: "Audit log",          hint: "events",      href: "audit.html" },
     { label: "Security",           hint: "deployment",  href: "security.html" },
+    { label: "Governance",         hint: "retention",   href: "governance.html" },
     { label: "Usage",              hint: "aggregates",  href: "billing.html" },
   ];
 

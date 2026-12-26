@@ -31,6 +31,14 @@ notes).
   workspace portability bundle (`*.air`, runs ledger, run details,
   `audit.jsonl`); settings page Export card + typed-confirmation (`CLEAR`)
   for destructive ops per Paper offboarding spec
+- Settings hub pages per spec boards 1CA/1CB: Members & Roles
+  (`ui/members.html`), API & Integrations (`ui/apikeys.html`), What's
+  New (`ui/whatsnew.html`), Governance (`ui/governance.html`) — real
+  local facts where they exist, honest hosted-phase previews elsewhere
+- `GET /api/changelog` — the install's parsed `CHANGELOG.md` (shipped
+  inside the wheel); powers the What's New page
+- `POST /api/check-endpoint` — real HTTP health probe (status +
+  latency) for integration endpoint config
 - `audit.jsonl` — append-only local audit trail written on all mutating
   console ops (bounded 1,000 events); `GET /api/audit` + audit.html UI
 - CLI design surface per Paper "CLI & Dev Experience" (1C8): ANSI
@@ -39,13 +47,6 @@ notes).
   `TERM=dumb`, and non-TTY streams (stdout/stderr detected separately so
   piped binary output stays clean); `agentir whoami` (honest local
   identity)
-
-### Fixed
-
-- `agentir-mcp` exits with a readable install hint when the `[mcp]`
-  extra is absent instead of a raw ModuleNotFoundError
-- `agentir-console` served 404s on every page when pip-installed —
-  static assets were resolved relative to the repo root only
 
 ### Changed
 
@@ -92,8 +93,6 @@ notes).
 - Marketing site (`site/`, deployed on Vercel) — homepage, product,
   how-it-works, benchmarks, docs, security, pricing
 
-### Changed
-
 - Python packaging: `mcp` is an optional extra (`agentir[mcp]`), not a
   hard dependency
 - Security: `serde_json`/`pyo3` and transitive deps upgraded to resolve
@@ -135,6 +134,7 @@ notes).
 
 ### Fixed
 
+- Settings workspace nav now lists all hub sections on every page
 - mask starvation inside `\uXXXX` escapes in bounded strings — a
   pending escape's decoded prefix is empty, so one-token lookahead
   admitted hex digits whose every completion could never reach a
@@ -183,6 +183,11 @@ notes).
   populated `reasoning` + `finish_reason=length` reports
   "raise --max-tokens or disable thinking" instead of a bare
   "provider returned empty content"
+- `agentir-mcp` exits with a readable install hint when the `[mcp]`
+  extra is absent instead of a raw ModuleNotFoundError
+- `agentir-console` served 404s on every page when pip-installed —
+  static assets were resolved relative to the repo root only
+
 
 ## [0.1.0] — 2025-12
 
