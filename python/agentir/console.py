@@ -27,6 +27,7 @@ import io
 import json
 import os
 import tarfile
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -731,7 +732,6 @@ class Handler(BaseHTTPRequestHandler):
                 schema = _schema_str(req)
                 # compile_artifact is the tokenizer-free validator
                 # (same path the MCP validate tool uses).
-                import tempfile
                 with tempfile.NamedTemporaryFile(
                         suffix=".air", delete=False) as tmp:
                     tmp_path = tmp.name
@@ -785,6 +785,24 @@ class Handler(BaseHTTPRequestHandler):
                         "error": f"{name} already exists "
                                  "(pass force:true to overwrite)"})
                     return
+                # Native validation — parse the full bundle before it
+                # lands in the workspace. ArtifactError = corrupt/staged
+                # rejection; TokenizerError = bundle parsed (imports
+                # don't carry a tokenizer path, so that error is the
+                # success signal for structure).
+                fd, tmp = tempfile.mkstemp(suffix=".air")
+                try:
+                    with os.fdopen(fd, "w") as f:
+                        f.write(content)
+                    try:
+                        agentir.session_from_artifact(tmp, "/dev/null")
+                    except agentir.ArtifactError as e:
+                        raise ValueError(
+                            f"bundle rejected by artifact parser: {e}")
+                    except (agentir.TokenizerError, OSError):
+                        pass  # structure valid; tokenizer intentionally absent
+                finally:
+                    Path(tmp).unlink(missing_ok=True)
                 out.write_text(content)
                 _audit(self.artifacts_dir, "artifact.import", name,
                        self.client_address[0])

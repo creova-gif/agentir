@@ -63,4 +63,6 @@ implemented. Update this file whenever a screen ships or changes.
 Desktop 1440/1600 artboards are canonical. Tablet (768–1023): sidebar
 collapses to drawer, playground panes stack vertically. Mobile (<768):
 marketing single column; console is desktop-first — mobile gets read-only
-artifact/run views only (spec, pending).
+artifact/run views: `.panel`/`.card` scroll `overflow-x` so wide tables
+read instead of clipping (implemented in `console.css`; dedicated mobile
+layouts remain spec-pending).
