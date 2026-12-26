@@ -175,6 +175,19 @@ enum Command {
         #[arg(short, long)]
         output: String,
     },
+    /// Read the workspace audit trail — the console's audit page,
+    /// on the CLI (console equivalent: GET /api/audit).
+    Audit {
+        /// Directory holding the workspace state (default: ./artifacts)
+        #[arg(long, default_value = "artifacts")]
+        artifacts: String,
+        /// Only show events for this action (e.g. artifact.compile)
+        #[arg(long)]
+        action: Option<String>,
+        /// Only show events from the last N units — 45m, 12h, 30d
+        #[arg(long)]
+        since: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -440,6 +453,11 @@ fn main() {
         },
         Some(Command::Whoami) => whoami(),
         Some(Command::Export { artifacts, output }) => export(&artifacts, &output),
+        Some(Command::Audit {
+            artifacts,
+            action,
+            since,
+        }) => audit(&artifacts, action.as_deref(), since.as_deref()),
     }
 }
 
@@ -533,6 +551,111 @@ fn export(artifacts: &str, output: &str) {
             size
         ))
     );
+}
+
+/// Parse `--since` values ("45m", "12h", "30d") into an epoch cutoff.
+fn parse_since(s: &str) -> Result<f64, String> {
+    let (num, unit) = s.split_at(s.len().saturating_sub(1));
+    let mult = match unit {
+        "m" => 60.0,
+        "h" => 3600.0,
+        "d" => 86400.0,
+        _ => return Err(format!("bad --since {s:?} — use 45m, 12h or 30d")),
+    };
+    let n: f64 = num
+        .parse()
+        .map_err(|_| format!("bad --since {s:?} — use 45m, 12h or 30d"))?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    Ok(now - n * mult)
+}
+
+fn fmt_age(ts: f64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let ago = (now - ts).max(0.0);
+    if ago < 3600.0 {
+        format!("{}m ago", (ago / 60.0) as u64)
+    } else if ago < 86400.0 {
+        format!("{}h ago", (ago / 3600.0) as u64)
+    } else {
+        format!("{}d ago", (ago / 86400.0) as u64)
+    }
+}
+
+/// CLI mirror of the console's audit page — reads audit.jsonl and
+/// prints filtered events. The console writes it on mutating ops.
+fn audit(artifacts: &str, action: Option<&str>, since: Option<&str>) {
+    let ledger = Path::new(artifacts).join("audit.jsonl");
+    if !ledger.is_file() {
+        eprintln!(
+            "{} agentir audit: no audit trail at {} — the console writes it on mutating ops (compile, import, decode, trace, delete)",
+            theme::err_tag("E_INPUT"),
+            ledger.display()
+        );
+        std::process::exit(2);
+    }
+    let cutoff = since.map(|s| {
+        parse_since(s).unwrap_or_else(|e| {
+            eprintln!("{} agentir audit: {e}", theme::err_tag("E_INPUT"));
+            std::process::exit(2);
+        })
+    });
+    let text = std::fs::read_to_string(&ledger).unwrap_or_else(|e| {
+        eprintln!(
+            "{} agentir audit: cannot read {}: {e}",
+            theme::err_tag("E_INPUT"),
+            ledger.display()
+        );
+        std::process::exit(2);
+    });
+    let mut shown = 0usize;
+    for line in text.lines() {
+        let ev: serde_json::Value = match serde_json::from_str(line) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        if let Some(a) = action {
+            if ev.get("action").and_then(|v| v.as_str()) != Some(a) {
+                continue;
+            }
+        }
+        if let Some(cut) = cutoff {
+            let ts = ev.get("ts").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            if ts < cut {
+                continue;
+            }
+        }
+        let ts = ev.get("ts").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let act = ev.get("action").and_then(|v| v.as_str()).unwrap_or("?");
+        let resource = ev.get("resource").and_then(|v| v.as_str()).unwrap_or("—");
+        let source = ev
+            .get("source")
+            .and_then(|v| v.as_str())
+            .unwrap_or("console");
+        let ip = ev.get("ip").and_then(|v| v.as_str()).unwrap_or("—");
+        // destructive actions in error-red — same signal as the page
+        let styled = if act.contains("delete") || act.contains("clear") {
+            theme::err(act)
+        } else {
+            act.to_string()
+        };
+        println!(
+            "{:>7}  {}  {}  {}",
+            fmt_age(ts),
+            styled,
+            resource,
+            theme::dim(&format!("({source} · {ip})"))
+        );
+        shown += 1;
+    }
+    if shown == 0 {
+        println!("{}", theme::dim("no matching audit events"));
+    }
 }
 
 fn doctor(tokenizer: Option<&str>, artifact: Option<&str>) {

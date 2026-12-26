@@ -78,6 +78,10 @@ cargo build --release
 # Environment + identity
 ./target/release/agentir doctor    # health checks: core, tokenizer, artifacts dir
 ./target/release/agentir whoami    # honest local identity (CLI needs no account)
+
+# Workspace data (parity with the local console)
+./target/release/agentir audit --since 30d --action artifact.compile
+./target/release/agentir export -o bundle.tar.gz   # artifacts + runs + audit
 ```
 
 ### AW-IR workflows

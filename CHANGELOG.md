@@ -9,6 +9,12 @@ notes).
 
 ### Added
 
+- `agentir audit` — read the workspace audit trail from the CLI
+  (`--artifacts`, `--action`, `--since` filters); the console audit
+  page's promised CLI equivalent is now real
+- Console: artifacts dir growth bounded (`ARTIFACTS_MAX_BYTES`, 2 GiB)
+  with quota checks on compile/import; compiles publish via
+  tmp+`os.replace` so failed compiles never leave partial .air files
 - Marketing site: `/compare` capability matrix (vs JSON mode, retry
   loops, runtime grammars) with measured xgrammar numbers;
   `/llms.txt` LLM-readable manifest; index announcement bar and
