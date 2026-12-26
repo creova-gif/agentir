@@ -61,3 +61,16 @@ def test_packaged_changelog_in_sync():
         "packaged CHANGELOG.md missing (run scripts/sync_console_assets.sh)")
     assert filecmp.cmp(repo, pkg, shallow=False), (
         "packaged CHANGELOG.md stale (run scripts/sync_console_assets.sh)")
+
+
+def test_artifacts_quota_guard(tmp_path):
+    from agentir import console
+    (tmp_path / "a.air").write_bytes(b"x" * 100)
+    cap = console.ARTIFACTS_MAX_BYTES
+    try:
+        console.ARTIFACTS_MAX_BYTES = 150
+        console._check_artifacts_quota(tmp_path, 40)   # 100 + 40 <= 150
+        with pytest.raises(ValueError, match="quota"):
+            console._check_artifacts_quota(tmp_path, 60)  # 100 + 60 > 150
+    finally:
+        console.ARTIFACTS_MAX_BYTES = cap

@@ -231,6 +231,29 @@ def _artifact_file(artifacts_dir: Path, name: str) -> Path:
     return p
 
 
+# Bound the artifacts dir itself — the ledgers are capped, but
+# compile/import could otherwise fill the disk with .air bundles.
+# 2 GiB is generous for a workspace (largest observed bundle ~37MB).
+ARTIFACTS_MAX_BYTES = 2 * 1024 * 1024 * 1024
+
+
+def _artifacts_dir_bytes(artifacts_dir: Path) -> int:
+    if not artifacts_dir.is_dir():
+        return 0
+    return sum(f.stat().st_size for f in artifacts_dir.rglob("*")
+               if f.is_file())
+
+
+def _check_artifacts_quota(artifacts_dir: Path, incoming: int) -> None:
+    used = _artifacts_dir_bytes(artifacts_dir)
+    if used + incoming > ARTIFACTS_MAX_BYTES:
+        mib = 1024 * 1024
+        raise ValueError(
+            f"artifacts dir quota exceeded — {used // mib} MiB used of "
+            f"{ARTIFACTS_MAX_BYTES // mib} MiB cap; export or delete "
+            "artifacts first")
+
+
 # Serializes read-modify-write cycles on the ledgers (runs.jsonl,
 # audit.jsonl) — ThreadingHTTPServer can interleave concurrent
 # decode/trace/delete handlers. Writes publish via tmp+rename so a
@@ -750,7 +773,18 @@ class Handler(BaseHTTPRequestHandler):
                 out = (self.artifacts_dir / name).resolve()
                 if not out.is_relative_to(root):
                     raise ValueError("bad artifact name")
-                agentir.compile_artifact(schema, str(out))
+                # Compile beside the target, quota-check, then publish
+                # by rename — a failed compile never leaves a partial
+                # .air in the workspace.
+                tmp = out.with_name(out.name + ".tmp")
+                try:
+                    agentir.compile_artifact(schema, str(tmp))
+                    # tmp already lives inside the dir — the size walk
+                    # counts it, so the check needs no incoming delta.
+                    _check_artifacts_quota(self.artifacts_dir, 0)
+                    os.replace(tmp, out)
+                finally:
+                    tmp.unlink(missing_ok=True)
                 _audit(self.artifacts_dir, "artifact.compile", name,
                        self.client_address[0])
                 _json(self, 200, {
@@ -785,6 +819,8 @@ class Handler(BaseHTTPRequestHandler):
                         "error": f"{name} already exists "
                                  "(pass force:true to overwrite)"})
                     return
+                _check_artifacts_quota(self.artifacts_dir,
+                                       len(content.encode("utf-8")))
                 # Native validation — parse the full bundle before it
                 # lands in the workspace. ArtifactError = corrupt/staged
                 # rejection; TokenizerError = bundle parsed (imports
