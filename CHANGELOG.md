@@ -9,6 +9,10 @@ notes).
 
 ### Added
 
+- Marketing site: `/compare` capability matrix (vs JSON mode, retry
+  loops, runtime grammars) with measured xgrammar numbers;
+  `/llms.txt` LLM-readable manifest; index announcement bar and
+  measured-delta strip; security page "verifiable local facts" table
 - `agentir-console` — local UI console (playground, mask debugger,
   artifacts, benchmarks/run detail, onboarding, settings, usage) backed
   by `python -m agentir.console`; packaged inside the wheel so it works

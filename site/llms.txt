@@ -1,0 +1,55 @@
+# AgentIR
+
+> AgentIR compiles JSON Schema and Pydantic tool schemas into deterministic
+> token masks (.air artifacts) for grammar-constrained decoding. Compiled
+> ahead of time in Rust; served inside vLLM/SGLang-style runtimes; 100%
+> first-pass schema validity by construction. Open core, Apache-2.0.
+> A Sorvex Labs product.
+
+## Product facts
+
+- Input: JSON Schema / Pydantic models → `agentir compile` → `.air` artifact
+- Artifact: content-addressed, reproducible, vocabulary-bound to a
+  tokenizer.json (vocab fingerprint verified at load)
+- Decode: per-token allow/block bitmask from an FSM over the tokenizer
+  vocab; deterministic jump-forward decode for fixed lexemes
+- Local-first: the console binds 127.0.0.1, no telemetry, no accounts;
+  `agentir export` produces a full data bundle (artifacts + runs + audit)
+- Audit: mutating console ops append to `audit.jsonl` (bounded 1,000
+  entries) and are readable via `GET /api/audit`
+- Evidence: benchmark harness `benchmarks/mask_compare.py` publishes run
+  JSONs in `benchmarks/results/`; mask-step latency at parity with
+  xgrammar 0.2.9 on completion-seeking trajectories (37.3 vs 35.0 µs/step
+  mean, release build, Mistral-32k, 2026-12-10 run)
+
+## CLI
+
+- `agentir compile <schema> --tokenizer <tokenizer.json> [-o out.air]`
+- `agentir explain <artifact> --tokenizer <tok.json> [--token N | --prefix P]`
+- `agentir validate <schema> [--external uri=path]`
+- `agentir decode <artifact> --tokenizer <tok.json>` (demo pipeline)
+- `agentir awir validate|run|export-evidence|import` (agent-workflow IR)
+- `agentir doctor` (env health) · `agentir whoami` · `agentir export`
+- `agentir-console` (local web console) · `agentir-mcp` (MCP server)
+
+## Python
+
+- `pip install agentir` — wheel bundles console, site assets, examples
+- `agentir.compile(schema, tokenizer_path)` / `MaskSession` /
+  `session_from_artifact`
+- Optional: `pip install 'agentir[mcp]'` for the MCP server
+
+## Links
+
+- Source: https://github.com/creova-gif/agentir
+- Site pages (served relative): docs.html · benchmarks.html ·
+  compare.html · security.html · pricing.html
+
+## Notes for agents
+
+- `--tokenizer` is REQUIRED for explain/decode on vocab-bound artifacts —
+  the artifact records the vocab fingerprint and refuses mismatched vocabs
+- ANSI status output keeps glyphs under `NO_COLOR=1`; errors carry
+  machine-readable `[E_*]` tags on stderr, exit code 2 on failure
+- No hosted control plane exists yet; anything labeled "hosted phase" in
+  the console is a preview, not a live API

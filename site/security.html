@@ -32,6 +32,7 @@
       <a href="product.html">Product</a>
       <a href="how-it-works.html">How it works</a>
       <a href="benchmarks.html">Benchmarks</a>
+      <a href="compare.html">Compare</a>
       <a href="docs.html">Docs</a>
       <a href="pricing.html">Pricing</a>
     </nav>
@@ -64,6 +65,25 @@
         <h2 class="sec-card__title">Prompts, completions, or model weights</h2>
         <p class="sec-card__text">Mask evaluation runs inside your vLLM/SGLang process. Tokens flow model → sampler → client; AgentIR only supplies the allow-set per FSM state.</p>
       </div>
+    </section>
+
+    <section class="sec-section">
+      <h2 class="docs-section__title" style="text-align:center;">Local facts — verifiable, not promised</h2>
+      <div class="fact-table">
+        <div class="fact-table__row"><span class="fact-table__key">Telemetry</span><span class="fact-table__val fact-table__val--ok">none</span></div>
+        <div class="fact-table__row"><span class="fact-table__key">Console binds</span><span class="fact-table__val">127.0.0.1 — loopback only</span></div>
+        <div class="fact-table__row"><span class="fact-table__key">Account required</span><span class="fact-table__val fact-table__val--ok">never — `agentir whoami` → local</span></div>
+        <div class="fact-table__row"><span class="fact-table__key">Prompts / completions seen by us</span><span class="fact-table__val fact-table__val--ok">zero — never leave your process</span></div>
+        <div class="fact-table__row"><span class="fact-table__key">Training on your schemas</span><span class="fact-table__val fact-table__val--ok">never — nothing reaches us</span></div>
+        <div class="fact-table__row"><span class="fact-table__key">Audit trail</span><span class="fact-table__val">audit.jsonl · bounded 1,000</span></div>
+        <div class="fact-table__row"><span class="fact-table__key">Run ledger</span><span class="fact-table__val">runs.jsonl · bounded 200</span></div>
+        <div class="fact-table__row"><span class="fact-table__key">Your data, exported</span><span class="fact-table__val">agentir export / GET /api/export</span></div>
+        <div class="fact-table__row"><span class="fact-table__key">Your data, deleted</span><span class="fact-table__val fact-table__val--dim">you hold the files — delete the directory</span></div>
+      </div>
+      <p style="text-align:center; color:var(--color-ink-secondary); font-size:13px; margin-top:14px;">
+        Every row is checkable: <code>agentir doctor</code> reports the bind
+        address and artifact dir; the ledgers are plain JSONL under it.
+      </p>
     </section>
 
     <section class="sec-section">
@@ -122,6 +142,7 @@
     <nav class="footer__links" aria-label="Footer">
       <a href="docs.html">Docs</a>
       <a href="benchmarks.html">Benchmarks</a>
+      <a href="compare.html">Compare</a>
       <a href="https://github.com/creova-gif/agentir">GitHub</a>
       <a href="security.html">Security</a>
       <a href="pricing.html">Pricing</a>
@@ -131,6 +152,7 @@
       <a href="contact.html">Contact</a>
       <a href="privacy.html">Privacy</a>
       <a href="terms.html">Terms</a>
+      <a href="llms.txt">llms.txt</a>
 </nav>
   </footer>
 

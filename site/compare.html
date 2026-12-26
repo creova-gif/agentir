@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Compare — AgentIR vs JSON mode, retries, and runtime grammars</title>
+  <meta name="description" content="How compiled token-mask artifacts compare to JSON mode, retry loops, and in-process grammar engines — with measured numbers.">
+  <link rel="icon" type="image/svg+xml" href="assets/logo-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/tokens.css">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <header class="nav">
+    <a class="nav__brand" href="/" aria-label="AgentIR home">
+      <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="3" y="3" width="7" height="7" rx="1" fill="#E8930C"/>
+        <rect x="14" y="3" width="7" height="7" rx="1" fill="#D7DBDF"/>
+        <rect x="3" y="14" width="7" height="7" rx="1" fill="#D7DBDF"/>
+        <rect x="14" y="14" width="7" height="7" rx="1" fill="#D7DBDF"/>
+      </svg>
+      <span class="nav__wordmark">AgentIR</span>
+    </a>
+    <nav class="nav__links" aria-label="Primary">
+      <a href="product.html">Product</a>
+      <a href="how-it-works.html">How it works</a>
+      <a href="benchmarks.html">Benchmarks</a>
+      <a href="docs.html">Docs</a>
+      <a href="pricing.html">Pricing</a>
+    </nav>
+    <div class="nav__actions">
+      <a class="nav__signin" href="https://github.com/creova-gif/agentir">Sign in</a>
+      <a class="btn btn--primary btn--sm" href="https://github.com/creova-gif/agentir">Start free</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-hero">
+      <p class="page-hero__eyebrow">Compare</p>
+      <h1 class="page-hero__title">Four ways to get structured output. One compiles it.</h1>
+      <p class="page-hero__lede">
+        Every approach below can produce valid JSON sometimes. The
+        difference is when the constraint is applied, what an invalid
+        token costs, and whether the result is an artifact you can
+        inspect, diff, and audit.
+      </p>
+    </section>
+
+    <section class="bench" aria-label="Capability matrix">
+      <div class="bench-table">
+        <div class="bench-table__head" role="row">
+          <span class="bench-table__cell bench-table__cell--run">Capability</span>
+          <span class="bench-table__cell">AgentIR (.air)</span>
+          <span class="bench-table__cell">JSON mode</span>
+          <span class="bench-table__cell">Generate → validate → retry</span>
+          <span class="bench-table__cell">Runtime grammars</span>
+        </div>
+
+        <div class="bench-table__row" role="row">
+          <span class="bench-table__cell bench-table__cell--run">Guarantee</span>
+          <span class="bench-table__cell bench-table__cell--ok">Schema conformance, compiled</span>
+          <span class="bench-table__cell bench-table__cell--warn">Valid JSON only — not your schema</span>
+          <span class="bench-table__cell bench-table__cell--warn">Probabilistic — retries can exhaust</span>
+          <span class="bench-table__cell bench-table__cell--ok">Schema conformance</span>
+        </div>
+        <div class="bench-table__row" role="row">
+          <span class="bench-table__cell bench-table__cell--run">When constraint applies</span>
+          <span class="bench-table__cell">Before decode — compiled artifact</span>
+          <span class="bench-table__cell">Provider-side, opaque</span>
+          <span class="bench-table__cell">After generation — post-hoc</span>
+          <span class="bench-table__cell">At decode — per-request compile</span>
+        </div>
+        <div class="bench-table__row" role="row">
+          <span class="bench-table__cell bench-table__cell--run">Cost of an invalid token</span>
+          <span class="bench-table__cell bench-table__cell--ok">Zero — masked before sampling</span>
+          <span class="bench-table__cell">—</span>
+          <span class="bench-table__cell bench-table__cell--err">A full generation, per failure</span>
+          <span class="bench-table__cell bench-table__cell--ok">Zero — masked before sampling</span>
+        </div>
+        <div class="bench-table__row" role="row">
+          <span class="bench-table__cell bench-table__cell--run">Artifact you can diff &amp; verify</span>
+          <span class="bench-table__cell bench-table__cell--ok">.air — content-addressed, reproducible</span>
+          <span class="bench-table__cell bench-table__cell--err">None</span>
+          <span class="bench-table__cell bench-table__cell--err">None</span>
+          <span class="bench-table__cell bench-table__cell--warn">In-process only — nothing to ship</span>
+        </div>
+        <div class="bench-table__row" role="row">
+          <span class="bench-table__cell bench-table__cell--run">Evidence trail</span>
+          <span class="bench-table__cell bench-table__cell--ok">audit.jsonl + .awir trajectory replay</span>
+          <span class="bench-table__cell bench-table__cell--err">None</span>
+          <span class="bench-table__cell bench-table__cell--err">Log of failures</span>
+          <span class="bench-table__cell bench-table__cell--warn">Whatever you build yourself</span>
+        </div>
+        <div class="bench-table__row" role="row">
+          <span class="bench-table__cell bench-table__cell--run">Runs fully offline / in-VPC</span>
+          <span class="bench-table__cell bench-table__cell--ok">Yes — Rust lib, loopback console</span>
+          <span class="bench-table__cell bench-table__cell--err">Hosted API only</span>
+          <span class="bench-table__cell">Depends on the model API</span>
+          <span class="bench-table__cell bench-table__cell--ok">Yes</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="docs-section" style="max-width:960px; margin:0 auto; padding:0 40px;">
+      <h2 class="docs-section__title">Measured, not asserted — vs xgrammar 0.2.9</h2>
+      <div class="codeblock">
+        <p class="codeblock__line"><span class="tok-dim"># benchmarks/mask_compare.py · mistral32k_walk_table_v2 · release build</span></p>
+        <p class="codeblock__line"><span class="tok-plain">agentir · table path · walk    </span><span class="tok-ok">29.3 µs/step</span><span class="tok-plain">   table hit 100%   ratio 0.89×</span></p>
+        <p class="codeblock__line"><span class="tok-plain">agentir · table path · greedy  </span><span class="tok-ok">37.3 µs/step</span><span class="tok-plain">   table hit 100%   ratio 1.07×</span></p>
+        <p class="codeblock__line"><span class="tok-plain">xgrammar 0.2.9 · baseline      </span><span class="tok-plain">33.0 / 35.0 µs/step</span></p>
+        <p class="codeblock__line"><span class="tok-dim"># honest read: parity on realistic trajectories; treat walk deltas as noise-level</span></p>
+      </div>
+      <p style="color:var(--color-ink-secondary); font-size:14px; max-width:68ch;">
+        Raw run JSONs live in <code>benchmarks/results/</code>; methodology in
+        <code>benchmarks/RESULTS.md</code> — including the run where we lost
+        265× on an adversarial trajectory, and what fixed it. We publish the
+        loss too, because a benchmark you can't re-run is an advertisement.
+      </p>
+    </section>
+
+    <section class="docs-section" style="max-width:960px; margin:0 auto; padding:24px 40px 0;">
+      <h2 class="docs-section__title">When the alternatives are the right call</h2>
+      <div class="integration-card">
+        <div class="integration-card__item">
+          <span class="integration-card__dot integration-card__dot--amber" aria-hidden="true"></span>
+          <p class="integration-card__name">JSON mode — quick prototypes</p>
+          <p class="integration-card__text">If you need "probably parseable" for a throwaway script, provider JSON mode is the fastest thing that exists. It does not promise your schema — fields will drift, types will be strings.</p>
+        </div>
+        <div class="integration-card__item">
+          <span class="integration-card__dot integration-card__dot--amber" aria-hidden="true"></span>
+          <p class="integration-card__name">Retry loops — one-off extractions</p>
+          <p class="integration-card__text">Generate, validate, retry is three lines of code and often enough. Each retry is a full generation: latency and tokens you pay every time the model misbehaves.</p>
+        </div>
+        <div class="integration-card__item">
+          <span class="integration-card__dot integration-card__dot--blue" aria-hidden="true"></span>
+          <p class="integration-card__name">Runtime grammars — schema churn</p>
+          <p class="integration-card__text">If schemas change per request and you never need to prove what ran, in-process grammars are excellent — xgrammar's per-step cost is the number we benchmark against. AgentIR's edge is the artifact: compile once, ship, verify, replay.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="docs-section" style="max-width:960px; margin:0 auto; padding:24px 40px 64px;">
+      <h2 class="docs-section__title">What AgentIR is for</h2>
+      <p style="color:var(--color-ink-secondary); font-size:15px; max-width:72ch; line-height:1.6;">
+        Agents in production — tool calls that must parse every time, under
+        load, with evidence. The .air artifact is the unit: it records the
+        vocab fingerprint it was compiled against, diffs cleanly in review,
+        and replays a recorded trajectory token-for-token to prove what the
+        mask allowed. Constraint enforcement is the floor; the artifact and
+        the evidence trail are the product.
+      </p>
+      <div style="display:flex; gap:12px; margin-top:16px;">
+        <a class="btn btn--primary" href="https://github.com/creova-gif/agentir">Get the CLI</a>
+        <a class="btn btn--ghost" href="benchmarks.html">Read the benchmark methodology</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p class="footer__copy">© 2025 AgentIR — grammar-constrained inference, compiled. A <a href="https://github.com/creova-gif">Sorvex Labs</a> product.</p>
+    <nav class="footer__links" aria-label="Footer">
+      <a href="docs.html">Docs</a>
+      <a href="benchmarks.html">Benchmarks</a>
+      <a href="compare.html">Compare</a>
+      <a href="https://github.com/creova-gif/agentir">GitHub</a>
+      <a href="security.html">Security</a>
+      <a href="pricing.html">Pricing</a>
+      <a href="enterprise.html">Enterprise</a>
+      <a href="about.html">About</a>
+      <a href="blog.html">Blog</a>
+      <a href="contact.html">Contact</a>
+      <a href="privacy.html">Privacy</a>
+      <a href="terms.html">Terms</a>
+      <a href="llms.txt">llms.txt</a>
+    </nav>
+  </footer>
+
+  <script src="assets/site.js" defer></script>
+</body>
+</html>

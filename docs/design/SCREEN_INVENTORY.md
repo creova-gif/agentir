@@ -19,6 +19,8 @@ implemented. Update this file whenever a screen ships or changes.
 | /blog | Post index — dated entries, tags | built — `site/blog.html` |
 | /contact | Contact — channel directory + form | built — `site/contact.html` |
 | legal: /privacy, /terms | Privacy policy, terms of service | built — `site/privacy.html`, `site/terms.html` |
+| /compare | Capability matrix — vs JSON mode / retry loops / runtime grammars + measured xgrammar table | built — `site/compare.html` |
+| /llms.txt | LLM-readable site manifest (product facts, CLI, links) | built — `site/llms.txt` |
 | /brand/* | Brand kit boards — logo system, color/type, applications | built — `brand/` (HTML boards, Paper p-3-0 is visual source) |
 
 ## Console (console.agentir.dev)

@@ -13,6 +13,10 @@
   <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
+  <div class="announce" role="note">
+    <span class="announce__tag">New</span>
+    <span>Local console ships in the wheel — audit log, trace debugger, data export. <a href="docs.html">Docs</a></span>
+  </div>
   <header class="nav">
     <a class="nav__brand" href="/" aria-label="AgentIR home">
       <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
@@ -27,6 +31,7 @@
       <a href="product.html">Product</a>
       <a href="how-it-works.html">How it works</a>
       <a href="benchmarks.html">Benchmarks</a>
+      <a href="compare.html">Compare</a>
       <a href="docs.html">Docs</a>
       <a href="pricing.html">Pricing</a>
     </nav>
@@ -82,6 +87,28 @@
       </article>
     </section>
 
+    <section class="evidence" aria-label="What changed when we measured">
+      <article class="evidence__card">
+        <p class="evidence__label">vs xgrammar · walk</p>
+        <p class="delta"><span class="delta__from">265× slower</span><span class="delta__arrow">→</span><span class="delta__to">0.89×</span></p>
+        <p class="evidence__text">The adversarial walk's fallback cliff was a
+          stale-artifact coverage gap — closed by the decoded-prefix
+          quotient. 100% table hits, release build.</p>
+      </article>
+      <article class="evidence__card">
+        <p class="evidence__label">vs xgrammar · greedy</p>
+        <p class="delta"><span class="delta__from">265×</span><span class="delta__arrow">→</span><span class="delta__to">1.07×</span></p>
+        <p class="evidence__text">Parity on completion-seeking trajectories —
+          37.3 vs 35.0 µs/step, mask_compare_mistral32k_greedy_r5.</p>
+      </article>
+      <article class="evidence__card">
+        <p class="evidence__label">Artifact size · 151k vocab</p>
+        <p class="delta"><span class="delta__from">36.9MB</span><span class="delta__arrow">→</span><span class="delta__to">1.5MB</span></p>
+        <p class="evidence__text">fprint-bitmask-v2 dedupes the mask pool —
+          971 entries collapse to 38 unique masks. Mistral-32k: 289KB.</p>
+      </article>
+    </section>
+
     <section class="how">
       <h2 class="how__title">Schema in. Mask out. No retries.</h2>
       <div class="how__steps">
@@ -112,6 +139,7 @@
     <nav class="footer__links" aria-label="Footer">
       <a href="docs.html">Docs</a>
       <a href="benchmarks.html">Benchmarks</a>
+      <a href="compare.html">Compare</a>
       <a href="https://github.com/creova-gif/agentir">GitHub</a>
       <a href="security.html">Security</a>
       <a href="pricing.html">Pricing</a>
@@ -121,6 +149,7 @@
       <a href="contact.html">Contact</a>
       <a href="privacy.html">Privacy</a>
       <a href="terms.html">Terms</a>
+      <a href="llms.txt">llms.txt</a>
 </nav>
   </footer>
 
