@@ -157,7 +157,7 @@
       if (!selectedAir && !inlineSchema && r.artifacts.length) selectedAir = r.artifacts[0].name;
       $("dbg-sub").innerHTML = inlineSchema && !selectedAir
         ? `<span class="mono">inline schema</span> · handed off from playground — pick tokenizer + run trace`
-        : `<span class="mono">${selectedAir || "no artifact"}</span> · pick tokenizer + run trace`;
+        : `<span class="mono">${escapeHtml(selectedAir || "no artifact")}</span> · pick tokenizer + run trace`;
     } catch { $("art-list").innerHTML = '<span class="faint small">could not list artifacts</span>'; }
   }
 
@@ -225,7 +225,7 @@
     }
     const note = document.createElement("p");
     note.className = "faint small";
-    note.style.marginTop = "8px";
+    note.style.marginTop = "var(--spacing-2)";
     note.textContent = `top ${s.allowed_top.length} of ${s.allowed_count.toLocaleString()} allowed; every other vocab token is BLOCK`;
     rows.appendChild(note);
     // mask cells: allowed samples + chosen + a sample of the blocked set —

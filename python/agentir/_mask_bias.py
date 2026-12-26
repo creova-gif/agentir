@@ -71,8 +71,9 @@ def liveness_decision(
     - ``block_ids``: remove from the allowed set (hard mask).
     - ``bias_ids``: stay allowed; subtract ``progress_bias`` (soft).
     """
-    if session.state_class() != "clean":
-        return (), ()
+    if session.state_class() != "clean" or (not strict_progress
+                                            and progress_bias <= 0.0):
+        return (), ()  # nothing to do — skip the O(vocab) vacuous_ids scan
     vacuous = list(session.vacuous_ids())
     if not vacuous:
         return (), ()

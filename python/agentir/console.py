@@ -23,13 +23,20 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import tarfile
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
 import agentir
+
+try:
+    import tokenizers as _hf_tokenizers  # display-only: id→token text
+except ImportError:  # the wheel doesn't require it; decodes work without
+    _hf_tokenizers = None
 
 _PKG = Path(__file__).resolve().parent
 _REPO = _PKG.parent.parent
@@ -95,10 +102,13 @@ def _open_session(req: dict):
 
 
 def _load_tokenizer(req: dict):
+    """HF tokenizer for display text only — optional; the Rust core loads
+    tokenizer.json itself, so decodes work without the Python package."""
+    if _hf_tokenizers is None:
+        return None
     try:
-        from tokenizers import Tokenizer
-        return Tokenizer.from_file(req["tokenizer"])
-    except (ImportError, OSError, ValueError, RuntimeError, KeyError):
+        return _hf_tokenizers.Tokenizer.from_file(req["tokenizer"])
+    except (OSError, ValueError, RuntimeError, KeyError):
         return None
 
 
@@ -132,8 +142,11 @@ def _air_meta(path: Path) -> dict:
         d = json.loads(path.read_text())
     except (OSError, ValueError) as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
-    ir = d.get("ir") or {}
-    fields = ir.get("fields") or []
+    ir = d.get("ir")
+    if not isinstance(ir, dict):
+        return {"ok": False,
+                "error": f"malformed .air bundle: ir is {type(ir).__name__}"}
+    fields = [f for f in (ir.get("fields") or []) if isinstance(f, dict)]
     enums = 0
 
     def _walk(ty, depth):
@@ -177,10 +190,30 @@ def _air_meta(path: Path) -> dict:
 
 
 def _artifact_file(artifacts_dir: Path, name: str) -> Path:
+    """Resolve an artifact name strictly inside the artifacts dir.
+
+    Component-aware containment (a string prefix check lets
+    ``../artifacts-private/x.air`` escape a dir named ``artifacts``);
+    downloads/describes are restricted to ``.air`` bundles."""
     p = (artifacts_dir / name).resolve()
-    if not str(p).startswith(str(artifacts_dir.resolve())) or not p.is_file():
+    root = artifacts_dir.resolve()
+    if (not p.is_relative_to(root) or p == root
+            or p.suffix != ".air" or not p.is_file()):
         raise FileNotFoundError(f"no artifact named {name!r}")
     return p
+
+
+# Serializes read-modify-write cycles on the ledgers (runs.jsonl,
+# audit.jsonl) — ThreadingHTTPServer can interleave concurrent
+# decode/trace/delete handlers. Writes publish via tmp+rename so a
+# reader never observes a truncated file.
+_LEDGER_LOCK = threading.Lock()
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
 
 
 _run_counter = 0
@@ -239,19 +272,22 @@ def _record_run(artifacts_dir: Path, rec: dict) -> None:
     runs_file = artifacts_dir / "runs.jsonl"
     line = json.dumps(rec)
     try:
-        prior = runs_file.read_text().splitlines() if runs_file.exists() else []
-        prior = [l for l in prior if l.strip()]
-        evicted = prior[:-199] if len(prior) > 199 else []
-        prior = prior[-199:]
-        prior.append(line)
-        runs_file.write_text("\n".join(prior) + "\n")
-        for line_ in evicted:  # drop detail payloads of evicted runs
-            try:
-                rid = json.loads(line_).get("run_id")
-                if rid:
-                    (artifacts_dir / "runs" / f"{rid}.json").unlink(missing_ok=True)
-            except (ValueError, OSError):
-                continue
+        with _LEDGER_LOCK:
+            prior = (runs_file.read_text().splitlines()
+                     if runs_file.exists() else [])
+            prior = [l for l in prior if l.strip()]
+            evicted = prior[:-199] if len(prior) > 199 else []
+            prior = prior[-199:]
+            prior.append(line)
+            _atomic_write(runs_file, "\n".join(prior) + "\n")
+            for line_ in evicted:  # drop detail payloads of evicted runs
+                try:
+                    rid = json.loads(line_).get("run_id")
+                    if rid:
+                        (artifacts_dir / "runs" / f"{rid}.json").unlink(
+                            missing_ok=True)
+                except (ValueError, OSError):
+                    continue
     except OSError:
         pass  # run history is best-effort; never fail the request
 
@@ -281,11 +317,12 @@ def _audit(artifacts_dir: Path, action: str, resource: str,
         rec = {"ts": time.time(), "actor": "local", "action": action,
                "resource": resource, "source": "console", "ip": client}
         audit_file = artifacts_dir / "audit.jsonl"
-        prior = (audit_file.read_text().splitlines()
-                 if audit_file.exists() else [])
-        prior = [l for l in prior if l.strip()][-999:]
-        prior.append(json.dumps(rec))
-        audit_file.write_text("\n".join(prior) + "\n")
+        with _LEDGER_LOCK:
+            prior = (audit_file.read_text().splitlines()
+                     if audit_file.exists() else [])
+            prior = [l for l in prior if l.strip()][-999:]
+            prior.append(json.dumps(rec))
+            _atomic_write(audit_file, "\n".join(prior) + "\n")
     except OSError:
         pass  # audit is best-effort; never fail the request
 
@@ -330,15 +367,20 @@ def _trace(req: dict, artifacts_dir: Path) -> dict:
     t_start = time.perf_counter()
     try:
         while not sess.is_complete() and step < max_steps:
+            # hits captured BEFORE allowed_ids() — that call is what does
+            # the mask-table lookup, so the delta isolates this step's src
+            hits_before = (sess.table_hits()
+                           if hasattr(sess, "table_hits") else None)
             allowed = sess.allowed_ids()
             if not allowed:
                 break
-            hits_before = sess.table_hits() if hasattr(sess, "table_hits") else None
+            hits_after = (sess.table_hits()
+                          if hits_before is not None else None)
             tid = _pick(allowed, step, policy, rank_key)
             sess.feed_ids([tid])
             src = None
             if hits_before is not None:
-                src = "table" if sess.table_hits() > hits_before else "live"
+                src = "table" if hits_after > hits_before else "live"
             top = sorted(allowed, key=rank_key)[:sample_k]
             allowed_set = set(allowed)
             blocked_sample = []
@@ -612,16 +654,21 @@ class Handler(BaseHTTPRequestHandler):
                 tok_path = req.get("tokenizer") or ""
                 if not tok_path:
                     raise ValueError("`tokenizer` is required")
+                # Validate through the same loader decode uses — the
+                # Rust core reads tokenizer.json natively. The Python
+                # `tokenizers` package is display-only (id→text), never
+                # a hard requirement.
                 try:
-                    from tokenizers import Tokenizer
-                    tok = Tokenizer.from_file(tok_path)
-                except (ImportError, OSError, ValueError, RuntimeError,
-                        KeyError) as e:
+                    sess = agentir.compile(
+                        '{"type":"object","properties":{"ok":{"type":"boolean"}}}',
+                        tok_path)
+                    _json(self, 200, {"ok": True,
+                                      "vocab_size": sess.vocab_size(),
+                                      "token_text": _hf_tokenizers is not None})
+                except (agentir.TokenizerError, agentir.SchemaError,
+                        OSError, ValueError, RuntimeError) as e:
                     _json(self, 200, {"ok": False,
                                       "message": f"{type(e).__name__}: {e}"})
-                    return
-                _json(self, 200, {"ok": True,
-                                  "vocab_size": tok.get_vocab_size()})
                 return
             if path == "/api/validate":
                 schema = _schema_str(req)
@@ -642,7 +689,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not name.endswith(".air"):
                     name += ".air"
                 self.artifacts_dir.mkdir(parents=True, exist_ok=True)
-                out = self.artifacts_dir / name
+                root = self.artifacts_dir.resolve()
+                out = (self.artifacts_dir / name).resolve()
+                if not out.is_relative_to(root):
+                    raise ValueError("bad artifact name")
                 agentir.compile_artifact(schema, str(out))
                 _audit(self.artifacts_dir, "artifact.compile", name,
                        self.client_address[0])
@@ -661,12 +711,23 @@ class Handler(BaseHTTPRequestHandler):
                     d = json.loads(content)
                 except ValueError as e:
                     raise ValueError(f"not valid .air JSON: {e}")
-                if "air_version" not in d or "ir" not in d:
-                    raise ValueError("not an .air bundle (missing air_version/ir)")
+                # structural validation — a malformed `ir` (e.g. an int)
+                # would save fine then poison _air_meta for every listing
+                if not isinstance(d.get("air_version"), int) \
+                        or not isinstance(d.get("ir"), dict):
+                    raise ValueError(
+                        "not an .air bundle (air_version:int + ir:object)")
                 self.artifacts_dir.mkdir(parents=True, exist_ok=True)
+                root = self.artifacts_dir.resolve()
                 out = (self.artifacts_dir / name).resolve()
-                if not str(out).startswith(str(self.artifacts_dir.resolve())):
+                if not out.is_relative_to(root):
                     raise ValueError("bad artifact name")
+                if out.exists() and not req.get("force"):
+                    _json(self, 409, {
+                        "ok": False,
+                        "error": f"{name} already exists "
+                                 "(pass force:true to overwrite)"})
+                    return
                 out.write_text(content)
                 _audit(self.artifacts_dir, "artifact.import", name,
                        self.client_address[0])
@@ -738,9 +799,10 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/clear-runs":
                 runs_file = self.artifacts_dir / "runs.jsonl"
                 n = len(_read_runs(self.artifacts_dir))
-                runs_file.write_text("")
-                for p in (self.artifacts_dir / "runs").glob("*.json"):
-                    p.unlink(missing_ok=True)
+                with _LEDGER_LOCK:
+                    _atomic_write(runs_file, "")
+                    for p in (self.artifacts_dir / "runs").glob("*.json"):
+                        p.unlink(missing_ok=True)
                 _audit(self.artifacts_dir, "runs.clear",
                        f"{n} recorded runs", self.client_address[0])
                 _json(self, 200, {"ok": True, "cleared": n})
