@@ -74,6 +74,10 @@ cargo build --release
     --prefix '{"name":' --token 7            # per-position allow/block + reason
 ./target/release/agentir validate examples/tool_call.schema.json \
     --external eslintrc.json=./eslintrc.json   # resolver for external $ref
+
+# Environment + identity
+./target/release/agentir doctor    # health checks: core, tokenizer, artifacts dir
+./target/release/agentir whoami    # honest local identity (CLI needs no account)
 ```
 
 ### AW-IR workflows

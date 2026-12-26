@@ -51,8 +51,10 @@ usability testing — the latter requires real users.
       focusable with ←/→ step nav + Enter (round-4 audit fix).
 - [x] Hi-fi mockups for remaining spec-board screens — all Paper
       artboards now have code: auth flows (a290–a294), audit log (a295,
-      functional), security/deployment (a296) shipped in `ui/`;
-      enterprise members/API-keys remain hosted-phase spec only.
+      functional), security/deployment (a296) shipped in `ui/`; spec
+      boards 1CA/1CB covered by members, API & integrations, what's-new
+      and governance pages (real local facts + honest hosted-phase
+      previews).
 - [x] CLI design surface (Paper 1C8) — `mod theme` in
       `crates/agentir-cli/src/main.rs`: green `✓`/red `✗`/`[E_*]`/amber
       `!`/`→`/dim semantics, `NO_COLOR`+`TERM=dumb`+pipe-aware (stdout and
