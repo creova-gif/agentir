@@ -9,6 +9,7 @@ Endpoints:
   POST /api/compile     {schema, name?}   compile -> .air artifact file
   POST /api/decode      {schema|air_path, tokenizer, policy?, max_steps?}
                                            real constrained decode loop
+  GET  /api/export                        tar.gz of all artifacts, runs, audit
 
 Everything returned is computed live — no canned results. The decode
 endpoint drives MaskSession with a deterministic policy ("greedy"
@@ -20,7 +21,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
+import tarfile
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -524,6 +527,39 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/octet-stream")
             self.send_header("Content-Disposition",
                              f'attachment; filename="{p.name}"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if path == "/api/export":
+            # Offboarding/portability bundle: everything the console
+            # persists in the artifacts dir — *.air artifacts, the run
+            # ledger, run details, and the audit trail.
+            d = self.artifacts_dir
+            members = sorted(d.glob("*.air")) if d.is_dir() else []
+            for extra in ("runs.jsonl", "audit.jsonl"):
+                p = d / extra
+                if p.is_file():
+                    members.append(p)
+            runs_dir = d / "runs"
+            if runs_dir.is_dir():
+                members.extend(sorted(runs_dir.glob("*.json")))
+            if not members:
+                _json(self, 404, {"error": "NothingToExport",
+                                  "message": "artifacts dir is empty"})
+                return
+            _audit(d, "workspace.export", f"{len(members)} files",
+                   self.client_address[0])
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+                for p in members:
+                    tar.add(str(p), arcname=str(p.relative_to(d)))
+            data = buf.getvalue()
+            name = f"agentir-export-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/gzip")
+            self.send_header("Content-Disposition",
+                             f'attachment; filename="{name}"')
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)

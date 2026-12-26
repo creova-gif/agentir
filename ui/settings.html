@@ -85,6 +85,18 @@
         <dl class="kv" id="env-kv"></dl>
       </section>
 
+      <section class="card card--pad-lg section-gap">
+        <h2 class="panel__title">Export</h2>
+        <div class="row-between">
+          <div>
+            <p class="panel__label">Workspace bundle</p>
+            <p class="faint small u-mt-1">Everything the console persists — <span class="mono">*.air</span> artifacts, <span class="mono">runs.jsonl</span>, run details, <span class="mono">audit.jsonl</span> — as a single <span class="mono">.tar.gz</span>. Export before clearing.</p>
+          </div>
+          <a class="btn btn--sm" href="/api/export" id="btn-export">Export bundle</a>
+        </div>
+        <p class="faint small" id="export-status"></p>
+      </section>
+
       <section class="card card--pad-lg section-gap card--danger">
         <h2 class="panel__title text-error">Danger zone</h2>
         <div class="row-between">
@@ -93,6 +105,10 @@
             <p class="faint small u-mt-1"><span class="mono">runs.jsonl</span> + per-run detail payloads — bounded at 200 entries.</p>
           </div>
           <button class="btn btn--danger btn--sm" type="button" id="btn-clear-runs">Clear run log</button>
+        </div>
+        <div class="row u-mt-2" id="clear-confirm" hidden>
+          <input class="input mono" id="clear-confirm-input" type="text" placeholder="type CLEAR to confirm" autocomplete="off" aria-label="Type CLEAR to confirm deletion">
+          <button class="btn btn--danger btn--sm" type="button" id="btn-clear-confirm" disabled>Delete permanently</button>
         </div>
         <p class="faint small" id="clear-status"></p>
         <p class="muted small">Delete individual artifacts from the <a href="artifacts.html">Artifacts</a> page. There is no bulk delete in local mode.</p>
@@ -141,8 +157,18 @@
           "console API unreachable";
       });
 
+      var confirmRow = document.getElementById("clear-confirm");
+      var confirmInput = document.getElementById("clear-confirm-input");
+      var confirmBtn = document.getElementById("btn-clear-confirm");
       document.getElementById("btn-clear-runs").addEventListener("click", function () {
-        if (!window.confirm("Clear the recorded run log? Artifacts are kept.")) return;
+        confirmRow.hidden = false;
+        confirmInput.focus();
+      });
+      confirmInput.addEventListener("input", function () {
+        confirmBtn.disabled = confirmInput.value.trim() !== "CLEAR";
+      });
+      confirmBtn.addEventListener("click", function () {
+        confirmBtn.disabled = true;
         fetch("/api/clear-runs", {
           method: "POST",
           headers: {"Content-Type": "application/json"},
@@ -150,8 +176,15 @@
         }).then(function (r) { return r.json(); }).then(function (d) {
           document.getElementById("clear-status").textContent =
             d.ok ? "Cleared " + d.cleared + " recorded runs." : "Clear failed.";
-          document.getElementById("run-count").textContent = "0";
+          if (d.ok) document.getElementById("run-count").textContent = "0";
+          confirmRow.hidden = true;
+          confirmInput.value = "";
         });
+      });
+
+      document.getElementById("btn-export").addEventListener("click", function () {
+        document.getElementById("export-status").textContent =
+          "Downloading — recorded in the audit log as workspace.export.";
       });
     })();
   </script>
