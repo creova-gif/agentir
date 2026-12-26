@@ -13,6 +13,8 @@
     { label: "Artifacts",          hint: ".air store",  href: "artifacts.html" },
     { label: "Benchmarks / runs",  hint: "run log",     href: "benchmarks.html" },
     { label: "Settings",           hint: "local",       href: "settings.html" },
+    { label: "Audit log",          hint: "events",      href: "audit.html" },
+    { label: "Security",           hint: "deployment",  href: "security.html" },
     { label: "Usage",              hint: "aggregates",  href: "billing.html" },
   ];
 

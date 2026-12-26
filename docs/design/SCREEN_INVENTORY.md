@@ -25,10 +25,12 @@ implemented. Update this file whenever a screen ships or changes.
 
 | Route | Screen | Status |
 |---|---|---|
-| /login | Sign In — SSO + email/password, workspace selector | built — `ui/login.html` |
-| /signup /forgot-password | Auth | spec — not built (login covers primary path) |
-| /verify-email, /mfa | Auth completion | spec — not built |
-| /org/new, /invite/:token | Org creation, invites | spec — not built |
+| /login | Sign In — SSO + email/password | built — `ui/login.html` (preview) |
+| /signup | Sign Up — GitHub + email/password, terms | built — `ui/signup.html` (preview, Paper a290) |
+| /forgot-password | Account recovery + sent state | built — `ui/recover.html` (preview, Paper a291) |
+| /verify-email, /mfa | 6-digit code + MFA setup card | built — `ui/verify.html` (preview, Paper a292) |
+| /org/new | Org creation — name, slug, deployment pick | built — `ui/org-new.html` (preview, Paper a293) |
+| /invite/:token | Invite acceptance — org/role/expiry card | built — `ui/invite.html` (preview, Paper a294) |
 | /console/playground | Side-by-side constrained/unconstrained decode | built — `ui/playground.html` |
 | /console/debugger/:artifact | Token→FSM→mask inspector | built — `ui/debugger.html` |
 | /console/artifacts | Library table w/ lifecycle states | built — `ui/artifacts.html` |
@@ -38,7 +40,8 @@ implemented. Update this file whenever a screen ships or changes.
 | /console/settings | Settings — tokenizer default, env manifest, run-log mgmt (local); workspace/org is hosted-phase | built — `ui/settings.html` (live `/api/config` + `/api/clear-runs`) |
 | /console/billing | Usage — run-log aggregates, per-artifact table, recent runs (billing is hosted-phase) | built — `ui/billing.html` (live `/api/runs`) |
 | /console/onboarding | 4-step first-run checklist — artifact, tokenizer, decode, debugger (live API checks) | built — `ui/onboarding.html` |
-| /console/settings/audit, /security, /deployment | Enterprise admin | spec — not built |
+| /console/audit | Audit log — real local event trail (audit.jsonl) | built — `ui/audit.html` + `GET /api/audit` (Paper a295) |
+| /console/security | Security & deployment — real local facts + hosted-phase previews | built — `ui/security.html` (Paper a296) |
 
 ## CLI (designed surface)
 

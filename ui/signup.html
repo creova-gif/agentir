@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sign up — AgentIR Console</title>
+  <link rel="icon" type="image/svg+xml" href="../site/assets/logo-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../site/assets/tokens.css">
+  <link rel="stylesheet" href="assets/console.css">
+</head>
+<body>
+  <main class="auth">
+    <div class="auth__brand u-mb-4">
+      <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true">
+        <rect class="mark-a" x="2" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="2" y="13" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="13" width="9" height="9" rx="2"/>
+      </svg>
+      <span class="brand-wordmark--lg">AgentIR</span>
+    </div>
+
+    <div class="auth__card">
+      <div>
+        <h1 class="auth__title">Create your account</h1>
+        <p class="auth__sub">Start compiling schemas to token masks in minutes.</p>
+      </div>
+
+      <div class="screen-icon" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--color-accent-ink)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>
+        </svg>
+      </div>
+
+      <div class="notice notice--warn u-ta-left">
+        <span><strong>Design preview.</strong> Accounts are hosted-phase — this
+        screen shows the intended sign-up flow with controls disabled. The local
+        console needs no account: <a href="playground.html">enter the playground</a>.</span>
+      </div>
+
+      <button disabled class="btn btn--ghost u-w-full" type="button">
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1a7 7 0 0 0-7 7c0 3.1 2 5.7 4.7 6.6v-4.7H4v-1.9h1.7V7.4c0-1.7 1-2.6 2.5-2.6.7 0 1.5.1 1.5.1v1.7h-.9c-.9 0-1.1.5-1.1 1.1v1.4h1.9l-.3 1.9H9.7v4.7C12.4 13.7 14.4 11.1 14.4 8a7 7 0 0 0-6.4-7z" fill="currentColor"/></svg>
+        Continue with GitHub
+      </button>
+
+      <div class="divider">or</div>
+
+      <form class="section-gap u-gap-4" onsubmit="return false">
+        <div class="field">
+          <label class="field__label" for="email">Work email</label>
+          <input disabled class="input" id="email" type="email" placeholder="you@company.com" autocomplete="email">
+        </div>
+        <div class="field">
+          <label class="field__label" for="password">Password</label>
+          <input disabled class="input" id="password" type="password" placeholder="••••••••••" autocomplete="new-password">
+        </div>
+        <label class="auth__check">
+          <input type="checkbox" disabled>
+          <span>I agree to the <a href="../site/terms.html">Terms</a> and <a href="../site/privacy.html">Privacy Policy</a></span>
+        </label>
+        <button disabled class="btn btn--primary u-w-full" type="submit">Create account</button>
+      </form>
+
+      <p class="auth__links">Already have an account? <a href="login.html">Sign in</a></p>
+    </div>
+    <p class="cli-hint">$ agentir auth signup --sso github</p>
+  </main>
+  <script src="assets/console.js"></script>
+</body>
+</html>

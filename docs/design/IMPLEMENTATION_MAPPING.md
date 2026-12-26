@@ -33,6 +33,9 @@ SCREEN_INVENTORY for stack decision) → Tailwind/CSS-var mapping per
 | Billing (`1CM-0`, p-5-0, 1440×900) | /console/billing | `ui/billing.html` — PlanCard, QuotaMeter, InvoiceTable | built — mirrors Paper `1CM-0` |
 | Onboarding (p-5-0) | /console/onboarding | `ui/onboarding.html` — 3-step setup (provider, endpoint, first artifact) | built |
 | Console shell (p-5-0) | /console/* | `ui/` — `assets/console.css` + login, playground, debugger, artifacts, artifact, benchmarks, settings | playground, artifacts (list+detail), debugger, benchmarks functional via `agentir-console` (local server, real API); login/settings/billing/onboarding labeled design previews with controls disabled |
+| Audit Log (`a295`, p-5-0) | /console/audit | `ui/audit.html` — AuditBar, FilterChips, AuditTable, CSV export | **functional** — `GET /api/audit` reads `artifacts/audit.jsonl`, written by compile/import/delete/clear/decode/trace handlers (actor `local`, source `console`, client IP); sidebar + chip filters; hosted-phase auth/SSO events honestly absent |
+| Security & Deployment (`a296`, p-5-0) | /console/security | `ui/security.html` — DeployCards, SecGrid, MfaPolicy | **built** — local deployment card + loopback rule + artifacts dir are real (`/api/config`, `location.host`); SSO/MFA/VPC rendered as disabled hosted-phase previews |
+| Auth flows (`a290`–`a294`, p-5-0) | /signup /recover /verify /org/new /invite | `ui/signup.html`, `ui/recover.html`, `ui/verify.html`, `ui/org-new.html`, `ui/invite.html` — AuthWrap, Card, ScreenIcon, CodeBoxes, SegChips, InviteKv | built — honest design previews (disabled controls + `notice--warn`), matching Paper artboards |
 | Handoff/QA (p-8-0) | n/a | TokenExporter spec | design only |
 
 Node IDs are re-discovered per session via `get_basic_info` — see

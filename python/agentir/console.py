@@ -267,6 +267,40 @@ def _read_runs(artifacts_dir: Path) -> list:
     return list(reversed(runs))
 
 
+def _audit(artifacts_dir: Path, action: str, resource: str,
+           client: str = "local") -> None:
+    """Append a console action to audit.jsonl (bounded, newest kept).
+
+    Local-mode events only — actor is `local`, source `console`.
+    Workspace/auth/SSO events exist only in hosted mode."""
+    try:
+        artifacts_dir.mkdir(parents=True, exist_ok=True)
+        rec = {"ts": time.time(), "actor": "local", "action": action,
+               "resource": resource, "source": "console", "ip": client}
+        audit_file = artifacts_dir / "audit.jsonl"
+        prior = (audit_file.read_text().splitlines()
+                 if audit_file.exists() else [])
+        prior = [l for l in prior if l.strip()][-999:]
+        prior.append(json.dumps(rec))
+        audit_file.write_text("\n".join(prior) + "\n")
+    except OSError:
+        pass  # audit is best-effort; never fail the request
+
+
+def _read_audit(artifacts_dir: Path) -> list:
+    audit_file = artifacts_dir / "audit.jsonl"
+    if not audit_file.is_file():
+        return []
+    events = []
+    for line in audit_file.read_text().splitlines():
+        if line.strip():
+            try:
+                events.append(json.loads(line))
+            except ValueError:
+                continue
+    return list(reversed(events))
+
+
 def _pick(allowed: list, step: int, policy: str, rank_key) -> int:
     if policy == "walk":
         return allowed[(step * 37 + 11) % len(allowed)]
@@ -473,6 +507,10 @@ class Handler(BaseHTTPRequestHandler):
                 "env": _env_manifest(),
             })
             return
+        if path == "/api/audit":
+            events = _read_audit(self.artifacts_dir)[:500]
+            _json(self, 200, {"events": events})
+            return
         if path == "/api/download":
             from urllib.parse import parse_qs
             name = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
@@ -570,6 +608,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.artifacts_dir.mkdir(parents=True, exist_ok=True)
                 out = self.artifacts_dir / name
                 agentir.compile_artifact(schema, str(out))
+                _audit(self.artifacts_dir, "artifact.compile", name,
+                       self.client_address[0])
                 _json(self, 200, {
                     "ok": True, "name": name,
                     "size_bytes": out.stat().st_size,
@@ -592,6 +632,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not str(out).startswith(str(self.artifacts_dir.resolve())):
                     raise ValueError("bad artifact name")
                 out.write_text(content)
+                _audit(self.artifacts_dir, "artifact.import", name,
+                       self.client_address[0])
                 _json(self, 200, {"ok": True, "name": name,
                                   "size_bytes": out.stat().st_size})
             elif path == "/api/decode":
@@ -621,6 +663,9 @@ class Handler(BaseHTTPRequestHandler):
                                "text": r["text"],
                                "tokens_truncated": r["tokens_truncated"]},
                 })
+                _audit(self.artifacts_dir, "run.decode",
+                       req.get("air") or "inline-schema",
+                       self.client_address[0])
                 _json(self, 200, r)
             elif path == "/api/trace":
                 r = _trace(req, self.artifacts_dir)
@@ -643,11 +688,16 @@ class Handler(BaseHTTPRequestHandler):
                                "steps_truncated": len(r["steps"]) > 200,
                                "text": r["text"]},
                 })
+                _audit(self.artifacts_dir, "run.trace",
+                       req.get("air") or "inline-schema",
+                       self.client_address[0])
                 _json(self, 200, r)
             elif path == "/api/delete":
                 name = req.get("name") or ""
                 p = _artifact_file(self.artifacts_dir, name)
                 p.unlink()
+                _audit(self.artifacts_dir, "artifact.delete", p.name,
+                       self.client_address[0])
                 _json(self, 200, {"ok": True, "deleted": p.name})
             elif path == "/api/clear-runs":
                 runs_file = self.artifacts_dir / "runs.jsonl"
@@ -655,6 +705,8 @@ class Handler(BaseHTTPRequestHandler):
                 runs_file.write_text("")
                 for p in (self.artifacts_dir / "runs").glob("*.json"):
                     p.unlink(missing_ok=True)
+                _audit(self.artifacts_dir, "runs.clear",
+                       f"{n} recorded runs", self.client_address[0])
                 _json(self, 200, {"ok": True, "cleared": n})
             else:
                 _json(self, 404, {"error": "NotFound", "message": path})
