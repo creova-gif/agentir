@@ -88,7 +88,7 @@
           </div>
           <div id="mask-rows"><span class="faint small">select a step</span></div>
           <div class="mask-row" role="img" aria-label="Sampled mask cells — allowed, active, and blocked candidates" id="mask-cells"></div>
-          <p class="cli-footer" id="cli-line">$ agentir explain &lt;artifact&gt; --step N</p>
+          <p class="cli-footer" id="cli-line">$ agentir explain &lt;artifact&gt; --tokenizer tokenizer.json --token &lt;id&gt;</p>
         </section>
       </div>
 
@@ -243,7 +243,7 @@
       cells.appendChild(cell);
     }
     $("cli-line").textContent = selectedAir
-      ? `$ agentir explain ${selectedAir} --step ${s.step}`
+      ? `$ agentir explain ${selectedAir} --tokenizer ${$("tok-input").value.trim() || "tokenizer.json"} --token ${s.chosen.id}`
       : `inline schema — compile to .air for agentir explain`;
   }
 

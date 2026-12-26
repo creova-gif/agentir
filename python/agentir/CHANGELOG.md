@@ -9,9 +9,9 @@ notes).
 
 ### Added
 
-- `agentir audit` — read the workspace audit trail from the CLI
-  (`--artifacts`, `--action`, `--since` filters); the console audit
-  page's promised CLI equivalent is now real
+- `agentir audit` / `agentir run list` — the workspace audit trail and
+  run ledger on the CLI (`--artifacts`, `--action`, `--since` filters);
+  the console pages' promised CLI equivalents are now real
 - Console: artifacts dir growth bounded (`ARTIFACTS_MAX_BYTES`, 2 GiB)
   with quota checks on compile/import; compiles publish via
   tmp+`os.replace` so failed compiles never leave partial .air files

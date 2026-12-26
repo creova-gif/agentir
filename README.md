@@ -81,6 +81,7 @@ cargo build --release
 
 # Workspace data (parity with the local console)
 ./target/release/agentir audit --since 30d --action artifact.compile
+./target/release/agentir run list --since 12h      # decode/trace run ledger
 ./target/release/agentir export -o bundle.tar.gz   # artifacts + runs + audit
 ```
 

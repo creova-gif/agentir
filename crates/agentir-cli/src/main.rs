@@ -175,6 +175,12 @@ enum Command {
         #[arg(short, long)]
         output: String,
     },
+    /// Workspace run ledger (artifacts/runs.jsonl) — the console's
+    /// runs list + usage derivation, on the CLI.
+    Run {
+        #[command(subcommand)]
+        cmd: RunCmd,
+    },
     /// Read the workspace audit trail — the console's audit page,
     /// on the CLI (console equivalent: GET /api/audit).
     Audit {
@@ -185,6 +191,19 @@ enum Command {
         #[arg(long)]
         action: Option<String>,
         /// Only show events from the last N units — 45m, 12h, 30d
+        #[arg(long)]
+        since: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum RunCmd {
+    /// List recorded decode/trace runs, newest last.
+    List {
+        /// Directory holding the workspace state (default: ./artifacts)
+        #[arg(long, default_value = "artifacts")]
+        artifacts: String,
+        /// Only show runs from the last N units — 45m, 12h, 30d
         #[arg(long)]
         since: Option<String>,
     },
@@ -458,6 +477,9 @@ fn main() {
             action,
             since,
         }) => audit(&artifacts, action.as_deref(), since.as_deref()),
+        Some(Command::Run {
+            cmd: RunCmd::List { artifacts, since },
+        }) => run_list(&artifacts, since.as_deref()),
     }
 }
 
@@ -655,6 +677,76 @@ fn audit(artifacts: &str, action: Option<&str>, since: Option<&str>) {
     }
     if shown == 0 {
         println!("{}", theme::dim("no matching audit events"));
+    }
+}
+
+/// CLI mirror of the console's run list — reads runs.jsonl, the same
+/// ledger billing/usage derives from.
+fn run_list(artifacts: &str, since: Option<&str>) {
+    let ledger = Path::new(artifacts).join("runs.jsonl");
+    if !ledger.is_file() {
+        eprintln!(
+            "{} agentir run list: no run ledger at {} — the console records decode/trace runs there",
+            theme::err_tag("E_INPUT"),
+            ledger.display()
+        );
+        std::process::exit(2);
+    }
+    let cutoff = since.map(|s| {
+        parse_since(s).unwrap_or_else(|e| {
+            eprintln!("{} agentir run list: {e}", theme::err_tag("E_INPUT"));
+            std::process::exit(2);
+        })
+    });
+    let text = std::fs::read_to_string(&ledger).unwrap_or_else(|e| {
+        eprintln!(
+            "{} agentir run list: cannot read {}: {e}",
+            theme::err_tag("E_INPUT"),
+            ledger.display()
+        );
+        std::process::exit(2);
+    });
+    let mut shown = 0usize;
+    for line in text.lines() {
+        let ev: serde_json::Value = match serde_json::from_str(line) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        if let Some(cut) = cutoff {
+            let ts = ev.get("ts").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            if ts < cut {
+                continue;
+            }
+        }
+        let ts = ev.get("ts").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let kind = ev.get("kind").and_then(|v| v.as_str()).unwrap_or("?");
+        let artifact = ev.get("artifact").and_then(|v| v.as_str()).unwrap_or("—");
+        let steps = ev.get("steps").and_then(|v| v.as_u64()).unwrap_or(0);
+        let rid = ev.get("run_id").and_then(|v| v.as_str()).unwrap_or("—");
+        let status = match ev.get("finished").and_then(|v| v.as_bool()) {
+            Some(true) => theme::ok("done"),
+            Some(false) => theme::act("partial"),
+            None => theme::dim("?"),
+        };
+        let mean = ev
+            .get("mean_us")
+            .and_then(|v| v.as_f64())
+            .map(|m| format!("{m:.0}µs/step"))
+            .unwrap_or_else(|| "—".to_string());
+        println!(
+            "{:>7}  {:<6} {:<24} {} steps · {} · {} {}",
+            fmt_age(ts),
+            kind,
+            artifact,
+            steps,
+            mean,
+            status,
+            theme::dim(rid)
+        );
+        shown += 1;
+    }
+    if shown == 0 {
+        println!("{}", theme::dim("no matching runs"));
     }
 }
 
