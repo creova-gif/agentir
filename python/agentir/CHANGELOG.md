@@ -15,6 +15,11 @@ notes).
 - Console: artifacts dir growth bounded (`ARTIFACTS_MAX_BYTES`, 2 GiB)
   with quota checks on compile/import; compiles publish via
   tmp+`os.replace` so failed compiles never leave partial .air files
+- Marketing site: first real blog post (`/blog/air-artifact-format`,
+  a field walkthrough of the .air v1 envelope); unwritten posts marked
+  Draft instead of linking nowhere; `:focus-visible` ring on all
+  links/buttons; canonical 2×2 logo mark on every page; contact form
+  composes a real mailto; © 2026 footers
 - Marketing site: `/compare` capability matrix (vs JSON mode, retry
   loops, runtime grammars) with measured xgrammar numbers;
   `/llms.txt` LLM-readable manifest; index announcement bar and

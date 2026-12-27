@@ -16,7 +16,8 @@ implemented. Update this file whenever a screen ships or changes.
 | /enterprise | VPC, SSO, SLA, audit | built — `site/enterprise.html` |
 | /security | Trust page — data-flow diagram, controls grid | built — `site/security.html` |
 | /about | Company/misson page — why, principles, working style | built — `site/about.html` |
-| /blog | Post index — dated entries, tags | built — `site/blog.html` |
+| /blog | Post index — dated entries, tags; unpublished titles marked Draft | built — `site/blog.html` |
+| /blog/air-artifact-format | Post — .air v1 envelope field walkthrough (cites ARTIFACT.md) | built — `site/blog/air-artifact-format.html` |
 | /contact | Contact — channel directory + form | built — `site/contact.html` |
 | legal: /privacy, /terms | Privacy policy, terms of service | built — `site/privacy.html`, `site/terms.html` |
 | /compare | Capability matrix — vs JSON mode / retry loops / runtime grammars + measured xgrammar table | built — `site/compare.html` |

@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Inside the .air artifact format — AgentIR</title>
+  <meta name="description" content="What a compiled AgentIR artifact actually contains: the grammar IR, the optional tokenizer binding, the mask table, and the self-hash — field by field.">
+  <link rel="icon" type="image/svg+xml" href="../assets/logo-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../assets/tokens.css">
+  <link rel="stylesheet" href="../assets/site.css">
+  <link rel="stylesheet" href="../assets/pages.css">
+</head>
+<body>
+  <header class="nav nav--sub">
+    <a class="nav__brand" href="/" aria-label="AgentIR home">
+      <svg width="22" height="22" viewBox="2 2 20 20" aria-hidden="true">
+        <rect x="2" y="2" width="9" height="9" rx="2" fill="#E8930C"/>
+        <rect x="13" y="2" width="9" height="9" rx="2" fill="#D7DBDF"/>
+        <rect x="2" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
+        <rect x="13" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
+      </svg>
+      <span class="nav__wordmark">AgentIR</span>
+    </a>
+    <nav class="nav__links" aria-label="Primary">
+      <a href="../product.html">Product</a>
+      <a href="../how-it-works.html">How it works</a>
+      <a href="../benchmarks.html">Benchmarks</a>
+      <a href="../compare.html">Compare</a>
+      <a href="../docs.html">Docs</a>
+      <a href="../pricing.html">Pricing</a>
+      <a href="../enterprise.html">Enterprise</a>
+      <a href="../llms.txt">llms.txt</a>
+    </nav>
+    <div class="nav__actions">
+      <a class="nav__signin" href="https://github.com/creova-gif/agentir">Sign in</a>
+      <a class="btn btn--primary btn--nav" href="https://github.com/creova-gif/agentir">Start free</a>
+    </div>
+  </header>
+
+  <main>
+    <div class="prose">
+      <p class="post-item__date" style="margin-bottom:8px"><a href="../blog.html" style="text-decoration:none">Blog</a> · Dec 27, 2026 · Engineering</p>
+      <h1 style="margin-top:0">Inside the .air artifact format</h1>
+
+      <p>Everything AgentIR ships to a runtime is one file: a <code>.air</code>
+      artifact. It is the handoff point between the slow work — compiling a
+      schema, enumerating states, precomputing masks — and the fast work, where
+      the decode loop has a microsecond budget and no time to think about JSON
+      Schema at all. This post walks the v1 envelope field by field. The spec it
+      describes is <code>docs/architecture/ARTIFACT.md</code>; the loader is
+      <code>agentir-core/src/artifact.rs</code>.</p>
+
+      <h2>The envelope</h2>
+
+      <pre><code>{
+  "air_version": 1,
+  "dialect": "agentir-schema/0.1",
+  "ir": { "kind": "object", "fields": [...] },
+  "tokenizer": { "kind": "hf-tokenizer-json",
+                 "fingerprint": N, "vocab_size": N } | null,
+  "mask_table": null,
+  "sha256": "<64-hex>"
+}</code></pre>
+
+      <p>A JSON envelope, deliberately. There is a reserved magic
+      (<code>AIR1</code>) for a future binary framing, but v1 is plain JSON you
+      can diff, grep, and inspect — <code>agentir inspect order.air</code>
+      prints the dialect, binding, table coverage, and IR tree of anything you
+      hand it.</p>
+
+      <h2><code>ir</code> — the grammar, not the schema</h2>
+
+      <p>The IR is what the schema compiled <em>to</em>: a small tree of node
+      kinds the mask engine can walk directly. Objects carry ordered fields
+      with a required bit; arrays carry an element node; enums carry typed
+      values.</p>
+
+      <pre><code>{"kind":"object","fields":[{"name":..,"required":bool,"ty":&lt;node&gt;}...]}
+{"kind":"array","elem":&lt;node&gt;}
+{"kind":"string"}
+{"kind":"integer"}
+{"kind":"enum","values":[{"type":"str","value":..}|{"type":"int","value":..}]}</code></pre>
+
+      <p><code>$ref</code>s are resolved through a sibling <code>defs</code>
+      arena — the tree carries <code>{"kind":"ref","id":N}</code> markers
+      instead of inlined copies, so recursive schemas stay finite. Ref-free
+      artifacts omit <code>defs</code> entirely. Loading is defensive: IR
+      nesting is capped at 128 levels and anything deeper is rejected with
+      <code>InvalidStructure</code> rather than trusted.</p>
+
+      <h2><code>tokenizer</code> — a binding, not a suggestion</h2>
+
+      <p>Masks are computed over a vocabulary, so an artifact can record exactly
+      which vocabulary it was compiled against:</p>
+
+      <pre><code>{"kind":"hf-tokenizer-json","fingerprint":&lt;u64&gt;,"vocab_size":&lt;usize&gt;}</code></pre>
+
+      <p>The fingerprint is a stable hash over the vocab length and every
+      token's decoded text — special tokens contribute a sentinel rather than
+      silently passing. At serve time the loader recomputes the fingerprint of
+      whatever vocab it's handed and raises <code>TokenizerMismatch</code> on
+      any difference. This is the guarantee that matters operationally: a bound
+      artifact can <strong>never be silently served by the wrong
+      tokenizer</strong>. Version skew fails loudly at load, not silently at
+      token 400 of a generation.</p>
+
+      <p>Set <code>tokenizer: null</code> and the artifact stays portable — any
+      vocab may serve it, with masks computed live. Binding trades portability
+      for the fingerprint check and unlocks the mask table below.</p>
+
+      <h2><code>mask_table</code> — a cache, never a crutch</h2>
+
+      <p>Compiling with <code>--mask-table-budget N</code> precomputes the
+      per-state allowed-token bitmasks up to N states and serializes them as a
+      <code>fprint-bitmask-v3</code> table keyed by canonical state. Two design
+      choices worth noting:</p>
+
+      <ul>
+        <li><strong>Canonical states, not raw prefixes.</strong> Equivalent
+        decode states quotient to one key, which is what makes enumeration
+        finite at all.</li>
+        <li><strong>Partial tables are legal.</strong> States the budget didn't
+        reach — and byte-exact escape states excluded by design — fall back to
+        live <code>compute_mask</code> at runtime. The table is an
+        optimization cache, never a correctness dependency, and its coverage
+        fields (<code>explored</code>, <code>frontier</code>,
+        <code>skipped_exact</code>, <code>budget_exceeded</code>) are
+        serialized so the artifact reports honestly what it does and doesn't
+        cover.</li>
+      </ul>
+
+      <p>Tables also carry a <code>canon_key_version</code>: if the
+      canonicalization formula ever changes, stale-keyed tables are rejected at
+      load instead of producing subtly wrong masks.</p>
+
+      <h2><code>sha256</code> — integrity, not authenticity</h2>
+
+      <p>Writers emit a SHA-256 of the canonical envelope (with the field
+      stripped); loaders verify it and raise <code>Corrupt</code> on mismatch.
+      Pre-hash v1 artifacts that lack the field still load.</p>
+
+      <p>One honest caveat, straight from the spec: the hash detects bit-rot
+      and pipeline corruption, <em>not</em> adversarial rewriting — a forged
+      hash over tampered content still verifies. Authenticity is a signing
+      problem, and it's hosted-phase work; we don't pretend the self-hash is
+      one.</p>
+
+      <h2>Versioning rules</h2>
+
+      <ul>
+        <li><code>air_version</code> bump = breaking envelope change; old
+        loaders reject.</li>
+        <li><code>dialect</code> bump = schema-language change; the recorded
+        dialect makes skew detectable rather than silent.</li>
+        <li>In the console, an artifact's status badge isn't declared — it's
+        derived from run evidence in <code>runs.jsonl</code>: verified when
+        runs against it passed, partial when coverage is incomplete, failed
+        when verification failed.</li>
+      </ul>
+
+      <h2>Try it</h2>
+
+      <pre><code>agentir compile order.schema.json \
+  --tokenizer tokenizer.json \
+  --mask-table-budget 50000 \
+  -o order.air
+agentir inspect order.air</code></pre>
+
+      <p>The compile is offline and deterministic; everything in the file above
+      is reproducible from the schema and the tokenizer. That's the point of
+      the format: what the decode loop serves at 30&nbsp;µs a step is something
+      you already verified, on purpose, beforehand.</p>
+    </div>
+
+    <section class="cta-panel">
+      <h2 class="cta-panel__title">Read the spec.</h2>
+      <div class="cta-panel__actions">
+        <a class="btn btn--primary btn--lg" href="https://github.com/creova-gif/agentir">GitHub</a>
+        <a class="btn btn--ghost-dark" href="../docs.html">Docs</a>
+      </div>
+      <div class="mini-lattice" id="mini-lattice" aria-hidden="true"></div>
+      <p class="cta-panel__caption">blog — engineering notes</p>
+    </section>
+  </main>
+
+  <footer class="footer footer--light">
+    <p class="footer__copy">© 2026 AgentIR — grammar-constrained inference, compiled.</p>
+    <nav class="footer__links" aria-label="Footer">
+      <a href="../docs.html">Docs</a>
+      <a href="../benchmarks.html">Benchmarks</a>
+      <a href="../compare.html">Compare</a>
+      <a href="https://github.com/creova-gif/agentir">GitHub</a>
+      <a href="../security.html">Security</a>
+      <a href="../pricing.html">Pricing</a>
+      <a href="../enterprise.html">Enterprise</a>
+      <a href="../llms.txt">llms.txt</a>
+    </nav>
+  </footer>
+
+  <script src="../assets/site.js" defer></script>
+</body>
+</html>

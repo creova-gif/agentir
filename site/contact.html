@@ -16,16 +16,11 @@
 <body>
   <header class="nav nav--sub">
     <a class="nav__brand" href="/" aria-label="AgentIR home">
-      <svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true">
-        <rect x="1" y="1" width="7" height="7" rx="1.5" fill="#12151A"/>
-        <rect x="10" y="1" width="7" height="7" rx="1.5" fill="#E8930C"/>
-        <rect x="19" y="1" width="6" height="7" rx="1.5" fill="#C6CBD1"/>
-        <rect x="1" y="10" width="7" height="7" rx="1.5" fill="#C6CBD1"/>
-        <rect x="10" y="10" width="7" height="7" rx="1.5" fill="#12151A"/>
-        <rect x="19" y="10" width="6" height="7" rx="1.5" fill="#4B525B"/>
-        <rect x="1" y="19" width="7" height="6" rx="1.5" fill="#E8930C"/>
-        <rect x="10" y="19" width="7" height="6" rx="1.5" fill="#C6CBD1"/>
-        <rect x="19" y="19" width="6" height="6" rx="1.5" fill="#12151A"/>
+      <svg width="22" height="22" viewBox="2 2 20 20" aria-hidden="true">
+        <rect x="2" y="2" width="9" height="9" rx="2" fill="#E8930C"/>
+        <rect x="13" y="2" width="9" height="9" rx="2" fill="#D7DBDF"/>
+        <rect x="2" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
+        <rect x="13" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
       </svg>
       <span class="nav__wordmark">AgentIR</span>
     </a>
@@ -75,7 +70,7 @@
       <div id="contact-form">
         <p class="split__label">Form</p>
         <h2 class="split__title" style="font-size:var(--text-2xl)">Send a message.</h2>
-        <form class="form" style="margin-top:20px" action="mailto:hello@agentir.dev" method="post" enctype="text/plain">
+        <form class="form" style="margin-top:20px" id="contact-form-el">
           <div class="field">
             <label class="field__label" for="cf-name">Name</label>
             <input class="input" id="cf-name" name="name" type="text" autocomplete="name" required>
@@ -99,8 +94,19 @@
             <textarea class="textarea" id="cf-msg" name="message" required placeholder="Stack, scale, timeline — anything that helps us route this."></textarea>
           </div>
           <button class="btn btn--primary" type="submit">Send message</button>
-          <p class="field__hint">By submitting you agree to our <a href="privacy.html">privacy policy</a>.</p>
+          <p class="field__hint">Opens your mail client addressed to <a href="mailto:hello@agentir.dev">hello@agentir.dev</a>. By submitting you agree to our <a href="privacy.html">privacy policy</a>.</p>
         </form>
+        <script>
+        document.getElementById("contact-form-el").addEventListener("submit", function (ev) {
+          ev.preventDefault();
+          var topic = document.getElementById("cf-topic").value;
+          var body = "From: " + document.getElementById("cf-name").value +
+                     " <" + document.getElementById("cf-email").value + ">\n\n" +
+                     document.getElementById("cf-msg").value;
+          window.location.href = "mailto:hello@agentir.dev?subject=" +
+            encodeURIComponent("[AgentIR] " + topic) + "&body=" + encodeURIComponent(body);
+        });
+        </script>
       </div>
     </div>
 
@@ -116,7 +122,7 @@
   </main>
 
   <footer class="footer footer--light">
-    <p class="footer__copy">© 2025 AgentIR — grammar-constrained inference, compiled.</p>
+    <p class="footer__copy">© 2026 AgentIR — grammar-constrained inference, compiled.</p>
     <nav class="footer__links" aria-label="Footer">
       <a href="docs.html">Docs</a>
       <a href="benchmarks.html">Benchmarks</a>
