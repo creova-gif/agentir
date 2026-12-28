@@ -28,13 +28,13 @@ Last audited: 2026-12-28 (branch `devin/design-audit-20261220`, PR #1).
 
 | Item | Required outcome | Status | Blocker |
 |---|---|---|---|
-| PyPI `agentir` | `pip install agentir` resolves | In progress | Name squatted (0.0.0.dev0). PEP 541 claim to file; interim PEP 503 index on GitHub Pages |
-| crates.io | `agentir-cli` / `agentir-core` published | Not started | Names free; needs `CARGO_REGISTRY_TOKEN` + tag |
-| GitHub release wheels | 5-platform wheels + binaries on tag | Implemented (unrun) | release.yml ready; needs `v0.1.0` tag |
-| PEP 503 wheel index | `--index-url` install path day one | Implemented | `scripts/build_wheel_index.sh`; needs gh-pages enabled |
-| Repo public + PR #1 merge | Public repo | PR open | GitHub billing + user merge action |
+| Repo public + PR #1 merge | Public repo, green CI | **Deployed** | Merged `e28de38`; test/bench/mcp green on public runners |
+| GitHub release wheels | 5-platform wheels + binaries on tag | In progress | `v0.1.0` tagged; release run building |
+| PEP 503 wheel index | `--index-url` install path day one | Deployed (scaffold) | Pages live at creova-gif.github.io/agentir; index fills after release assets land |
+| PyPI `agentir` | `pip install agentir` resolves | In progress | PEP 541 claim drafted (`docs/business/PEP541_CLAIM.md`), needs PyPI account to file |
+| crates.io | `agentir-cli` / `agentir-core` published | Not started | Names free; dry-run clean; needs `CARGO_REGISTRY_TOKEN` |
 | Marketing site | `site/` — 15 pages, OG meta, real copy | Implemented | Deploy target (domain/Pages) undecided |
-| OG/social assets | `site/assets/og.png` + og:/twitter: meta | Implemented | Committed; image URL points at raw.githubusercontent post-merge |
+| OG/social assets | `site/assets/og.png` + og:/twitter: meta | Implemented | org-name typo fixed (`creova-gif`); resolves post-merge |
 | Blog | Real posts, no fabricated dates | Implemented | 1 real post (air-artifact-format); 4 marked Draft |
 
 ## Engineering quality
@@ -52,8 +52,8 @@ Last audited: 2026-12-28 (branch `devin/design-audit-20261220`, PR #1).
 
 ## Blockers (all external — none agent-side)
 
-1. GitHub billing → merge PR #1 → tag `v0.1.0`
-2. Enable GitHub Pages on `gh-pages` (wheel index + og.png canonical URL)
+1. ~~Repo public + merge~~ ✅ done 2026-12-28
+2. ~~Pages on gh-pages~~ ✅ live at creova-gif.github.io/agentir
 3. `CARGO_REGISTRY_TOKEN` for crates.io publish
-4. PEP 541 claim for PyPI `agentir` (file in parallel, weeks)
+4. PEP 541 claim for PyPI `agentir` — drafted, needs filing (weeks)
 5. Public-site domain decision (`agentir.dev` vs GitHub Pages URL)
