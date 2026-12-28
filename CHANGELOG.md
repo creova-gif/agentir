@@ -9,6 +9,72 @@ notes).
 
 ### Added
 
+- `agentir audit` / `agentir run list` — the workspace audit trail and
+  run ledger on the CLI (`--artifacts`, `--action`, `--since` filters);
+  the console pages' promised CLI equivalents are now real
+- Console: artifacts dir growth bounded (`ARTIFACTS_MAX_BYTES`, 2 GiB)
+  with quota checks on compile/import; compiles publish via
+  tmp+`os.replace` so failed compiles never leave partial .air files
+- Marketing site: first real blog post (`/blog/air-artifact-format`,
+  a field walkthrough of the .air v1 envelope); unwritten posts marked
+  Draft instead of linking nowhere; `:focus-visible` ring on all
+  links/buttons; canonical 2×2 logo mark on every page; contact form
+  composes a real mailto; © 2026 footers
+- Marketing site: `/compare` capability matrix (vs JSON mode, retry
+  loops, runtime grammars) with measured xgrammar numbers;
+  `/llms.txt` LLM-readable manifest; index announcement bar and
+  measured-delta strip; security page "verifiable local facts" table
+- `agentir-console` — local UI console (playground, mask debugger,
+  artifacts, benchmarks/run detail, onboarding, settings, usage) backed
+  by `python -m agentir.console`; packaged inside the wheel so it works
+  from `pip install` (static assets under `agentir/{ui,site,examples}`,
+  dev-checkout resolution preferred, `scripts/sync_console_assets.sh`
+  + drift-guard test)
+- `agentir.sglang_grammar` — SGLang grammar backend via
+  `register_grammar_backend` (native `json_schema` path, no fork;
+  contract-verified against sglang 1.0.1 types in
+  `scripts/sglang_contract_check.py`)
+- `agentir.vllm_logits` — vLLM custom LogitsProcessor (no fork;
+  contract-verified against vLLM 0.35.0 types)
+- `POST /api/check-tokenizer`, `/api/config`, `/api/run`, `/api/delete`,
+  `/api/clear-runs` console endpoints; run records carry env manifest +
+  stored detail payloads
+- Console auth/org screens per Paper a290–a296 (signup, recover, verify,
+  org-new, invite — honest previews; audit log functional; security page
+  mixes real local facts with labeled hosted-phase previews)
+- `GET /api/export` + `agentir export --artifacts DIR -o bundle.tar.gz` —
+  workspace portability bundle (`*.air`, runs ledger, run details,
+  `audit.jsonl`); settings page Export card + typed-confirmation (`CLEAR`)
+  for destructive ops per Paper offboarding spec
+- Settings hub pages per spec boards 1CA/1CB: Members & Roles
+  (`ui/members.html`), API & Integrations (`ui/apikeys.html`), What's
+  New (`ui/whatsnew.html`), Governance (`ui/governance.html`) — real
+  local facts where they exist, honest hosted-phase previews elsewhere
+- `GET /api/changelog` — the install's parsed `CHANGELOG.md` (shipped
+  inside the wheel); powers the What's New page
+- `POST /api/check-endpoint` — real HTTP health probe (status +
+  latency) for integration endpoint config
+- `audit.jsonl` — append-only local audit trail written on all mutating
+  console ops (bounded 1,000 events); `GET /api/audit` + audit.html UI
+- CLI design surface per Paper "CLI & Dev Experience" (1C8): ANSI
+  semantics — green `✓` success, red `✗`/`[E_*]` errors, amber `!`/`→`
+  actions, dim metadata; glyph semantics retained under `NO_COLOR=1`,
+  `TERM=dumb`, and non-TTY streams (stdout/stderr detected separately so
+  piped binary output stays clean); `agentir whoami` (honest local
+  identity)
+
+### Changed
+
+- Release workflow: wheel build is now an OS matrix (manylinux
+  x86_64/aarch64, macOS arm64/x86_64, Windows amd64 + sdist) via
+  maturin-action; added opt-in publish jobs for PyPI (trusted
+  publishing or `PYPI_API_TOKEN`) and crates.io (`CARGO_REGISTRY_TOKEN`,
+  core before cli)
+- Console: accessibility fixes (focus rings, aria-live, keyboard trace
+  nav), cancelable decodes/traces, ⌘K palette, honest run badges
+  (finished/partial vs artifact lifecycle), blocked-token cells in the
+  mask lattice
+
 - `agentir doctor` — environment checks (core health, optional
   tokenizer/artifact validation) with exit codes
 - `agentir inspect` — artifact metadata, tokenizer fingerprint,
@@ -41,8 +107,6 @@ notes).
 - `examples/` — dialect-valid sample schemas + Python walkthrough
 - Marketing site (`site/`, deployed on Vercel) — homepage, product,
   how-it-works, benchmarks, docs, security, pricing
-
-### Changed
 
 - Python packaging: `mcp` is an optional extra (`agentir[mcp]`), not a
   hard dependency
@@ -85,6 +149,7 @@ notes).
 
 ### Fixed
 
+- Settings workspace nav now lists all hub sections on every page
 - mask starvation inside `\uXXXX` escapes in bounded strings — a
   pending escape's decoded prefix is empty, so one-token lookahead
   admitted hex digits whose every completion could never reach a
@@ -133,6 +198,11 @@ notes).
   populated `reasoning` + `finish_reason=length` reports
   "raise --max-tokens or disable thinking" instead of a bare
   "provider returned empty content"
+- `agentir-mcp` exits with a readable install hint when the `[mcp]`
+  extra is absent instead of a raw ModuleNotFoundError
+- `agentir-console` served 404s on every page when pip-installed —
+  static assets were resolved relative to the repo root only
+
 
 ## [0.1.0] — 2025-12
 

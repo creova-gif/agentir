@@ -18,7 +18,7 @@ Usage:
       --schema examples/tool_call.schema.json \
       --tokenizer /path/to/tokenizer.json \
       [--artifact /path/to/artifact.air] \
-      [--batch-sizes 1,2,4,8,16,32] [--steps 24] [--repeats 3] \
+      [--batch-sizes 1,8,64,256] [--steps 24] [--repeats 3] \
       [--out benchmarks/results/<name>.json]
 
 Requires: agentir (maturin develop or in-place build), torch.
@@ -35,9 +35,11 @@ from pathlib import Path
 
 import torch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
 import agentir
 from agentir.logits import AgentIRBatchProcessor
+from env_manifest import env_manifest
 
 
 def pct(ts, p):
@@ -117,7 +119,7 @@ def main() -> None:
     ap.add_argument("--schema", required=True)
     ap.add_argument("--tokenizer", required=True)
     ap.add_argument("--artifact", default=None)
-    ap.add_argument("--batch-sizes", default="1,2,4,8,16,32")
+    ap.add_argument("--batch-sizes", default="1,8,64,256")
     ap.add_argument("--steps", type=int, default=24)
     ap.add_argument("--repeats", type=int, default=3)
     ap.add_argument("--out", default=None)
@@ -147,11 +149,7 @@ def main() -> None:
         "artifact": args.artifact,
         "tokenizer": args.tokenizer,
         "batch_sizes": rows,
-        "env": {
-            "python": sys.version.split()[0],
-            "torch": torch.__version__,
-            "agentir": getattr(agentir, "__version__", "in-place"),
-        },
+        "env": env_manifest(torch=torch, agentir=agentir),
     }
     if args.out:
         Path(args.out).write_text(json.dumps(result, indent=2) + "\n")

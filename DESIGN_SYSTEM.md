@@ -1,7 +1,7 @@
 # DESIGN_SYSTEM.md — AgentIR Tokens & Foundations
 
 Source of truth: Paper file `01M8Z5D67VTMGF3165992C5KHR`, tokens collection
-(74 tokens). This file is the human-readable mirror; generated code tokens
+(76 tokens). This file is the human-readable mirror; generated code tokens
 live in `src/design/tokens.*` once the frontend lands (see
 `docs/design/IMPLEMENTATION_MAPPING.md`).
 
@@ -34,6 +34,7 @@ collection; do not drift:
 | accent-ink | #8A5A00 | amber text on light (AA) |
 | on-accent | #1A1206 | text/icons on amber fills |
 | success / -subtle | #1E8E4F / #E7F4EC | valid, CERTIFIED |
+| success-ink | #14663B | green text on light (AA) |
 | warning / -subtle | #B96F05 / #FBF1DE | STALE, caution |
 | error / -subtle | #C0392B / #FAEBE8 | invalid, FAILED |
 | info / -subtle | #2F6FED / #EBF1FD | links, neutral notices |
@@ -50,8 +51,8 @@ color collapses to plain text — glyphs carry meaning.
 
 | Role | Family | Weights | Notes |
 |---|---|---|---|
-| display | Space Grotesk | 500, 700 | headings, hero, numbers in marketing |
-| sans | Inter | 400, 500, 600 | all UI text |
+| display | IBM Plex Sans Condensed | 500, 700 | headings, hero, numbers in marketing |
+| sans | IBM Plex Sans | 400, 500, 600 | all UI text |
 | mono | JetBrains Mono | 400, 600 | code, tokens, CLI, FSM states, metrics |
 
 Type scale tokens (px): xs 12, sm 14, base 16, lg 18, xl 20, 2xl 24,
@@ -72,7 +73,7 @@ Section gaps: 48–96.
 - Max content width: ~1200px marketing, 1440px console.
 - Grid: console uses fixed ~220px sidebar + fluid main; marketing centered
   single column.
-- Radius tokens: sm 6, md 10, lg 14, full 999.
+- Radius tokens: xs 3, sm 6, md 10, lg 14, full 999.
 - Borders: 1px hairline `--color-border`; elevation via surface step +
   subtle shadow `0 1px 2px rgba(18,21,26,.06)`.
 

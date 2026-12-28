@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Governance — AgentIR Console</title>
+  <link rel="icon" type="image/svg+xml" href="../site/assets/logo-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../site/assets/tokens.css">
+  <link rel="stylesheet" href="assets/console.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar__brand">
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+        <rect class="mark-a" x="2" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="2" y="13" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="13" width="9" height="9" rx="2"/>
+      </svg>
+      <span class="topbar__wordmark">AgentIR</span>
+      <span class="muted small">Console</span>
+    </div>
+    <nav class="tabs" aria-label="Console">
+      <a class="tab" href="playground.html">Playground</a>
+      <a class="tab" href="debugger.html">Mask Debugger</a>
+      <a class="tab" href="artifacts.html">Artifacts</a>
+      <a class="tab" href="benchmarks.html">Benchmarks</a>
+      <a class="tab" href="settings.html">Settings</a>
+      <a class="tab" href="billing.html">Usage</a>
+    </nav>
+    <span class="endpoint-chip"><span class="endpoint-chip__dot"></span>local</span>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <p class="sidebar__label">Workspace</p>
+      <a class="sidebar__link" href="settings.html">Settings</a>
+      <a class="sidebar__link" href="members.html">Members &amp; Roles</a>
+      <a class="sidebar__link" href="apikeys.html">API &amp; Integrations</a>
+      <a class="sidebar__link" href="whatsnew.html">What's New</a>
+      <a class="sidebar__link" href="audit.html">Audit Log</a>
+      <a class="sidebar__link" href="security.html">Security</a>
+      <a class="sidebar__link sidebar__link--active" href="governance.html">Governance</a>
+      <p class="sidebar__label u-mt-4">On this page</p>
+      <a class="sidebar__link" href="#data">Data &amp; residency</a>
+      <a class="sidebar__link" href="#retention">Retention</a>
+      <a class="sidebar__link" href="#compliance">Support &amp; compliance</a>
+    </aside>
+
+    <main class="main section-gap">
+      <div class="page-head-row">
+        <div class="screen-icon screen-icon--sm" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--color-accent-ink)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 6l9-4 9 4v5c0 5-4 9-9 11-5-2-9-6-9-11V6z"/><path d="M8 12h8M8 8h8M8 16h5"/>
+          </svg>
+        </div>
+        <div class="page-head">
+          <h1 class="page-head__title">Data Governance</h1>
+          <p class="page-head__sub">Retention numbers and export paths below are real — read from the code that enforces them.</p>
+        </div>
+      </div>
+
+      <section id="data">
+        <p class="sidebar__label" style="padding:0 0 8px">Data &amp; residency</p>
+        <div class="panel" style="padding:var(--spacing-4)">
+          <div class="row-between">
+            <strong class="small">Residency</strong>
+            <span class="state-pill state-pill--on"><span class="mono">●</span> LOCAL-ONLY</span>
+          </div>
+          <p class="muted small">Everything the console writes stays on this machine: <span class="mono" id="gov-dir">artifacts/</span> (bundles, ledgers, audit). No telemetry, no phoning home — outbound requests happen only when you probe an endpoint yourself.</p>
+          <p class="muted small" style="margin-bottom:0"><strong>No training on customer schemas.</strong> Schemas, artifacts and traces are yours; AgentIR does not train on or reuse them. This holds for the hosted phase too — it's in the terms, not just the docs.</p>
+        </div>
+      </section>
+
+      <section id="retention">
+        <p class="sidebar__label" style="padding:0 0 8px">Retention (enforced in code)</p>
+        <div class="panel" style="padding:var(--spacing-4)">
+          <table class="table">
+            <thead><tr><th>Store</th><th>Cap</th><th>Eviction</th><th>Lives in</th></tr></thead>
+            <tbody>
+              <tr><td class="mono small">runs.jsonl</td><td class="mono small">200 entries</td><td class="muted small">oldest dropped; detail payloads deleted with them</td><td class="mono faint small" id="r-runs">artifacts/</td></tr>
+              <tr><td class="mono small">audit.jsonl</td><td class="mono small">1,000 entries</td><td class="muted small">oldest dropped</td><td class="mono faint small" id="r-audit">artifacts/</td></tr>
+              <tr><td class="mono small">*.air bundles</td><td class="mono small">uncapped</td><td class="muted small">manual — delete via library or Danger zone</td><td class="mono faint small" id="r-air">artifacts/</td></tr>
+            </tbody>
+          </table>
+          <p class="faint small" style="margin:var(--spacing-3) 0 0">Ledger writes are serialized and published atomically — a reader never sees a truncated file.</p>
+        </div>
+      </section>
+
+      <section id="compliance">
+        <p class="sidebar__label" style="padding:0 0 8px">Support &amp; compliance exports</p>
+        <div class="panel" style="padding:var(--spacing-4)">
+          <div class="row-between" style="margin-bottom:var(--spacing-3)">
+            <strong class="small">Export surfaces — all live</strong>
+          </div>
+          <table class="table">
+            <thead><tr><th>Export</th><th>Path</th><th></th></tr></thead>
+            <tbody>
+              <tr><td class="small">Workspace bundle — artifacts + runs + audit</td><td class="mono faint small">GET /api/export</td><td><a class="btn" href="/api/export" download>Download .tar.gz</a></td></tr>
+              <tr><td class="small">Audit trail (JSON)</td><td class="mono faint small">GET /api/audit</td><td><a class="btn" href="/api/audit">View JSON</a></td></tr>
+              <tr><td class="small">Per-artifact bundle</td><td class="mono faint small">GET /api/download?name=…</td><td><a class="btn" href="artifacts.html">Library</a></td></tr>
+              <tr><td class="small">CLI parity</td><td class="mono faint small" colspan="2">$ agentir export --artifacts DIR -o bundle.tar.gz</td></tr>
+            </tbody>
+          </table>
+          <p class="faint small" style="margin:var(--spacing-3) 0 0">Debug bundles contain everything in the artifacts dir — review before sharing externally. Signed exports and SLA status are hosted-phase; see the enterprise page on the marketing site.</p>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="assets/console.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    fetch("/api/config").then(r => r.json()).then(c => {
+      const dir = c.artifacts_dir || "artifacts/";
+      for (const id of ["gov-dir", "r-runs", "r-audit", "r-air"])
+        $(id).textContent = dir;
+    }).catch(() => {});
+  </script>
+</body>
+</html>

@@ -145,12 +145,104 @@ pub enum AwNodeKind {
         args_schema_artifact: Option<String>,
         input_from: Option<String>,
     },
-    /// Conditional control flow (v0: parses, executor rejects).
-    Branch { condition: String },
+    /// Conditional control flow: `condition` is a JSON pointer into the
+    /// sole control predecessor's output; `cases` route on predicate
+    /// ops (`eq/ne/exists/lt/gt`) or serve as fallback (`default`). A
+    /// branch with no cases (e.g. a `router:*` import) still parses —
+    /// the executor rejects it honestly.
+    Branch {
+        condition: String,
+        cases: Vec<AwBranchCase>,
+    },
+    /// Bounded repetition: `body` names a single-node body (declared as
+    /// a control successor — edges stay truth) re-executed until the
+    /// `until` predicate matches its output or `max_iterations` trips.
+    /// The loop is internal to this node — no cycle edges exist, so
+    /// "unbounded cycles are a compile error" stays intact.
+    Repeat {
+        body: String,
+        max_iterations: u32,
+        until: Option<AwPredicate>,
+    },
     /// Fan-out/fan-in (v0: parses, executor rejects).
     ParallelJoin,
     /// Workflow end; emits the final output.
     Terminate { output_from: Option<String> },
+}
+
+/// §10a branch predicate operators, evaluated deterministically on
+/// scalar condition values — never LLM-in-the-loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AwBranchOp {
+    Eq,
+    Ne,
+    /// Condition pointer resolves at all (ignores `value`).
+    Exists,
+    Lt,
+    Gt,
+    /// Fallback arm — evaluated only when no real case matches.
+    Default,
+}
+
+/// One route out of a branch node.
+#[derive(Debug)]
+pub struct AwBranchCase {
+    pub op: AwBranchOp,
+    pub value: Option<serde_json::Value>,
+    pub to: String,
+}
+
+/// An `until`-style exit predicate: `condition` is a JSON pointer
+/// (leading `/` optional) resolved against a node's output; `op` is
+/// evaluated against `value`. No `Default` — exits need a real test.
+#[derive(Debug)]
+pub struct AwPredicate {
+    pub condition: String,
+    pub op: AwBranchOp,
+    pub value: Option<serde_json::Value>,
+}
+
+/// Resolve `condition` in `input` and evaluate `op` against `value`.
+/// A missing pointer matches `ne` (absent ≠ anything) and `exists`
+/// (negatively); everything else never matches.
+pub fn eval_predicate(
+    input: &serde_json::Value,
+    condition: &str,
+    op: AwBranchOp,
+    value: Option<&serde_json::Value>,
+) -> bool {
+    let ptr = if condition.starts_with('/') {
+        condition.to_string()
+    } else {
+        format!("/{condition}")
+    };
+    let resolved = input.pointer(&ptr);
+    match op {
+        AwBranchOp::Eq => resolved == value,
+        AwBranchOp::Ne => resolved != value,
+        AwBranchOp::Exists => resolved.is_some(),
+        AwBranchOp::Lt => resolved
+            .zip(value)
+            .and_then(|(r, v)| scalar_cmp(r, v))
+            .is_some_and(|o| o == std::cmp::Ordering::Less),
+        AwBranchOp::Gt => resolved
+            .zip(value)
+            .and_then(|(r, v)| scalar_cmp(r, v))
+            .is_some_and(|o| o == std::cmp::Ordering::Greater),
+        AwBranchOp::Default => false,
+    }
+}
+
+/// Numeric-then-lexical scalar comparison for `lt`/`gt`. Mismatched or
+/// non-scalar types never match — an honest miss, not a guess.
+pub fn scalar_cmp(a: &serde_json::Value, b: &serde_json::Value) -> Option<std::cmp::Ordering> {
+    match (a, b) {
+        (serde_json::Value::Number(x), serde_json::Value::Number(y)) => {
+            x.as_f64().and_then(|x| y.as_f64().map(|y| x.total_cmp(&y)))
+        }
+        (serde_json::Value::String(x), serde_json::Value::String(y)) => Some(x.cmp(y)),
+        _ => None,
+    }
 }
 
 #[derive(Debug)]
@@ -208,11 +300,55 @@ enum RawNodeKind {
     },
     Branch {
         condition: String,
+        #[serde(default)]
+        cases: Vec<RawBranchCase>,
+    },
+    Repeat {
+        body: String,
+        max_iterations: u32,
+        until: Option<RawUntil>,
     },
     ParallelJoin,
     Terminate {
         output_from: Option<String>,
     },
+}
+
+/// `{"eq": <lit>, "to": <node>}` (sugar for `{"op":"eq","value":<lit>}`),
+/// `{"op": "eq|ne|exists|lt|gt", "value": <lit>, "to": <node>}`, or
+/// `{"default": true, "to": <node>}`.
+#[derive(Deserialize)]
+struct RawBranchCase {
+    eq: Option<serde_json::Value>,
+    op: Option<String>,
+    #[serde(default)]
+    value: Option<serde_json::Value>,
+    #[serde(default)]
+    default: Option<bool>,
+    to: String,
+}
+
+/// `{"condition": <pointer>, "op": "eq|ne|exists|lt|gt", "value": <lit>}`
+/// — an exit predicate evaluated against a repeat body's output.
+#[derive(Deserialize)]
+struct RawUntil {
+    condition: String,
+    op: String,
+    #[serde(default)]
+    value: Option<serde_json::Value>,
+}
+
+fn parse_branch_op(name: &str) -> Result<AwBranchOp, AwError> {
+    match name {
+        "eq" => Ok(AwBranchOp::Eq),
+        "ne" => Ok(AwBranchOp::Ne),
+        "exists" => Ok(AwBranchOp::Exists),
+        "lt" => Ok(AwBranchOp::Lt),
+        "gt" => Ok(AwBranchOp::Gt),
+        other => Err(AwError::IRInvalid(format!(
+            "predicate op `{other}` is not in eq/ne/exists/lt/gt"
+        ))),
+    }
 }
 
 #[derive(Deserialize)]
@@ -275,7 +411,52 @@ pub fn parse_awir(source: &str) -> Result<AwDoc, AwError> {
                 args_schema_artifact,
                 input_from,
             },
-            RawNodeKind::Branch { condition } => AwNodeKind::Branch { condition },
+            RawNodeKind::Branch { condition, cases } => AwNodeKind::Branch {
+                condition,
+                cases: cases
+                    .into_iter()
+                    .map(|c| {
+                        if c.default.unwrap_or(false) {
+                            return Ok(AwBranchCase {
+                                op: AwBranchOp::Default,
+                                value: None,
+                                to: c.to,
+                            });
+                        }
+                        let (op, value) = match (c.op.as_deref(), c.eq) {
+                            (None, Some(eq)) => (AwBranchOp::Eq, Some(eq)),
+                            (Some(name), None) => (parse_branch_op(name)?, c.value),
+                            _ => {
+                                return Err(AwError::IRInvalid(
+                                    "branch case needs `eq`, `op`, or `default: true`".into(),
+                                ))
+                            }
+                        };
+                        Ok(AwBranchCase {
+                            op,
+                            value,
+                            to: c.to,
+                        })
+                    })
+                    .collect::<Result<_, AwError>>()?,
+            },
+            RawNodeKind::Repeat {
+                body,
+                max_iterations,
+                until,
+            } => AwNodeKind::Repeat {
+                body,
+                max_iterations,
+                until: until
+                    .map(|u| {
+                        Ok::<AwPredicate, AwError>(AwPredicate {
+                            condition: u.condition,
+                            op: parse_branch_op(&u.op)?,
+                            value: u.value,
+                        })
+                    })
+                    .transpose()?,
+            },
             RawNodeKind::ParallelJoin => AwNodeKind::ParallelJoin,
             RawNodeKind::Terminate { output_from } => AwNodeKind::Terminate { output_from },
         };
@@ -402,6 +583,121 @@ pub fn parse_awir(source: &str) -> Result<AwDoc, AwError> {
             to: e.to,
             kind,
         });
+    }
+
+    // Branch cases must route to declared control successors — the edge
+    // set is the honest control graph; cases only select among it.
+    for n in &nodes {
+        if let AwNodeKind::Branch { cases, .. } = &n.kind {
+            let succs: HashSet<&str> = edges
+                .iter()
+                .filter(|e| e.kind == EdgeKind::Control && e.from == n.id)
+                .map(|e| e.to.as_str())
+                .collect();
+            for c in cases {
+                if !succs.contains(c.to.as_str()) {
+                    return Err(AwError::IRInvalid(format!(
+                        "branch `{}` case targets `{}`, which is not a control successor",
+                        n.id, c.to
+                    )));
+                }
+            }
+            if !cases.is_empty() {
+                for s in succs {
+                    if !cases.iter().any(|c| c.to == s) {
+                        warnings.push(format!(
+                            "branch `{}` has control edge to `{s}` no case reaches — dead path",
+                            n.id
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    // Repeat bodies: the body is a single-node subroutine — declared as
+    // a control successor of the repeat (edges stay truth), owned
+    // solely by it, and edge-free of its own. The loop is internal to
+    // the repeat node, so the control graph stays acyclic and
+    // `max_iterations` is the boundedness guarantee.
+    for n in &nodes {
+        if let AwNodeKind::Repeat {
+            body,
+            max_iterations,
+            ..
+        } = &n.kind
+        {
+            if *max_iterations == 0 {
+                return Err(AwError::IRInvalid(format!(
+                    "repeat `{}` has max_iterations 0 — nothing is bounded",
+                    n.id
+                )));
+            }
+            let Some(&bi) = id_to_idx.get(body.as_str()) else {
+                return Err(AwError::IRInvalid(format!(
+                    "repeat `{}` body `{body}` is not a declared node",
+                    n.id
+                )));
+            };
+            match &nodes[bi].kind {
+                AwNodeKind::LlmStep { .. } | AwNodeKind::ToolCall { .. } => {}
+                AwNodeKind::Repeat { .. } => {
+                    return Err(AwError::IRUnsupported {
+                        ty: "nested repeat body — v0 bodies are llm_step or tool_call".into(),
+                        path: n.id.clone(),
+                    })
+                }
+                AwNodeKind::Branch { .. } => {
+                    return Err(AwError::IRUnsupported {
+                        ty: "branch repeat body — v0 bodies are llm_step or tool_call".into(),
+                        path: n.id.clone(),
+                    })
+                }
+                AwNodeKind::ParallelJoin => {
+                    return Err(AwError::IRUnsupported {
+                        ty: "parallel_join repeat body — v0 bodies are llm_step or tool_call"
+                            .into(),
+                        path: n.id.clone(),
+                    })
+                }
+                AwNodeKind::Terminate { .. } => {
+                    return Err(AwError::IRInvalid(format!(
+                        "repeat `{}` body `{body}` is terminate — a loop that ends the workflow is malformed",
+                        n.id
+                    )))
+                }
+            }
+            let succs: Vec<&str> = edges
+                .iter()
+                .filter(|e| e.kind == EdgeKind::Control && e.from == n.id)
+                .map(|e| e.to.as_str())
+                .collect();
+            if succs.len() != 2 || !succs.contains(&body.as_str()) {
+                return Err(AwError::IRInvalid(format!(
+                    "repeat `{}` needs exactly two control successors: its body `{body}` and one exit node",
+                    n.id
+                )));
+            }
+            let body_preds: Vec<&str> = edges
+                .iter()
+                .filter(|e| e.kind == EdgeKind::Control && e.to == *body)
+                .map(|e| e.from.as_str())
+                .collect();
+            if body_preds != [n.id.as_str()] {
+                return Err(AwError::IRInvalid(format!(
+                    "repeat body `{body}` must be entered only from repeat `{}`",
+                    n.id
+                )));
+            }
+            if edges
+                .iter()
+                .any(|e| e.kind == EdgeKind::Control && e.from == *body)
+            {
+                return Err(AwError::IRInvalid(format!(
+                    "repeat body `{body}` has outgoing control edges — v0 bodies are single nodes",
+                )));
+            }
+        }
     }
 
     // Iterative DFS three-color cycle check on control edges.

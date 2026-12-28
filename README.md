@@ -13,9 +13,9 @@ no parse-and-repair loops, no wasted tokens.
 A product of **Sorvex Labs**.
 
 > **Status: alpha.** The core compiler, `.air` artifact format, Python
-> bindings, and HF `LogitsProcessor` integration work today and are tested
-> against real tokenizers (Qwen2.5, Mistral). `doctor`, `bench`, and the
-> playground UI are planned. APIs will change until 1.0.
+> bindings, HF `LogitsProcessor` integration, `doctor`, `bench`, and the
+> dev-console playground work today and are tested against real
+> tokenizers (Qwen2.5, Mistral). APIs will change until 1.0.
 
 ## Install
 
@@ -34,14 +34,23 @@ python3 -m maturin build --release
 pip install target/wheels/agentir-*.whl
 ```
 
-> `agentir` is not on PyPI yet. Once a `v*` tag is pushed, GitHub
-> Releases carry prebuilt CLI binaries (macOS/Linux/Windows) and an
-> abi3 wheel (`cp310-abi3`, Python ≥3.10, all platforms) — see
-> `.github/workflows/release.yml`. Until then, install from source
-> as above.
+> `agentir` is not on PyPI yet — the release workflow
+> (`.github/workflows/release.yml`) builds it on every `v*` tag:
+> prebuilt CLI binaries (macOS/Linux/Windows, arm64+x86_64) and abi3
+> wheels (`cp310-abi3`, Python ≥3.10) for manylinux x86_64+aarch64,
+> macOS x86_64+arm64, and Windows amd64. PyPI/crates.io publishing is
+> wired and gated on the `PUBLISH_PYPI` / `PUBLISH_CRATES` repo
+> variables — see "Releasing" in CONTRIBUTING.md. Until a tag lands,
+> install from source as above.
+>
+> The wheel is self-contained: `agentir-console` (local UI console)
+> and `agentir-mcp` (MCP server, needs `pip install 'agentir[mcp]'`)
+> both work from a pip install — no repo checkout required.
 
 Runnable examples live in [`examples/`](examples/) — sample schemas and
-a Python walkthrough (`python examples/quickstart.py schema.json tokenizer.json`).
+a Python walkthrough (`python examples/quickstart.py examples/order.schema.json tokenizer.json`).
+A `tokenizer.json` comes from the model repo on HuggingFace (e.g.
+`Qwen/Qwen2.5-7B-Instruct` → `tokenizer.json`).
 
 ## Quickstart
 
@@ -51,19 +60,29 @@ a Python walkthrough (`python examples/quickstart.py schema.json tokenizer.json`
 git clone https://github.com/creova-gif/agentir && cd agentir
 cargo build --release
 
-# Compile a schema into a .air artifact (optionally with a mask table)
-./target/release/agentir compile schema.json \
-    --tokenizer qwen25-tokenizer.json \
+# Compile a schema into a .air artifact (optionally with a mask table).
+# tokenizer.json comes from the model's HuggingFace repo (e.g. Qwen/Qwen2.5-7B-Instruct).
+./target/release/agentir compile examples/tool_call.schema.json \
+    --tokenizer tokenizer.json \
     --mask-table-budget 2000 \
     -o out.air
 
 # Inspect / explain an artifact; validate a schema against the dialect
 ./target/release/agentir inspect out.air
-./target/release/agentir explain out.air --tokenizer tok.json --token 42
-./target/release/agentir explain out.air --tokenizer tok.json \
+./target/release/agentir explain out.air --tokenizer tokenizer.json --token 42
+./target/release/agentir explain out.air --tokenizer tokenizer.json \
     --prefix '{"name":' --token 7            # per-position allow/block + reason
-./target/release/agentir validate schema.json \
+./target/release/agentir validate examples/tool_call.schema.json \
     --external eslintrc.json=./eslintrc.json   # resolver for external $ref
+
+# Environment + identity
+./target/release/agentir doctor    # health checks: core, tokenizer, artifacts dir
+./target/release/agentir whoami    # honest local identity (CLI needs no account)
+
+# Workspace data (parity with the local console)
+./target/release/agentir audit --since 30d --action artifact.compile
+./target/release/agentir run list --since 12h      # decode/trace run ledger
+./target/release/agentir export -o bundle.tar.gz   # artifacts + runs + audit
 ```
 
 ### AW-IR workflows
@@ -72,12 +91,12 @@ cargo build --release
 artifacts with a conformance-evidence trail:
 
 ```bash
-./target/release/agentir awir validate invoice-audit.awir
-./target/release/agentir awir run invoice-audit.awir \
-    --tokenizer qwen25-tokenizer.json \
+./target/release/agentir awir validate examples/support-triage.awir
+./target/release/agentir awir run examples/support-triage.awir \
+    --tokenizer tokenizer.json \
     --endpoint http://localhost:8000/v1   # OpenAI-compatible serving
     # (local vLLM/SGLang: --api-key-env '' --response-format json_schema)
-./target/release/agentir awir export-evidence invoice-audit.awir --out trail.jsonl
+./target/release/agentir awir export-evidence examples/support-triage.awir --out trail.jsonl
 ./target/release/agentir awir import openai-tools.json --out flow.awir
 ./target/release/agentir awir export flow.awir --to openai-tools --out tools.json
 ```
@@ -113,7 +132,7 @@ AgentIR ships an MCP server so agents and MCP-enabled tools can compile,
 validate, and inspect schemas directly:
 
 ```bash
-pip install 'agentir[mcp]'   # once published; until then: maturin build + pip install target/wheels/agentir-*.whl '.[mcp]'
+pip install 'agentir[mcp]'   # once on PyPI; until then: maturin build --release && pip install 'target/wheels/agentir-*.whl[mcp]'
 ```
 
 Client config (Claude Desktop, Cursor, etc.):
@@ -147,6 +166,9 @@ Every number the playground shows is measured live — schema
 validation, `.air` compilation, and deterministic constrained decode
 (greedy or adversarial-walk policy) against a `tokenizer.json` you
 supply. See [`python/agentir/console.py`](python/agentir/console.py).
+Everything the console persists can leave with one command —
+`agentir export --artifacts artifacts -o workspace.tar.gz` packs the
+artifacts, run ledger and audit trail into a portable bundle.
 
 ## How it works
 

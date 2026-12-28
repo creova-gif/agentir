@@ -56,6 +56,25 @@ use crate::error::SchemaError;
 
 pub const MAX_DEPTH: usize = 16;
 
+/// Schema-document byte cap — untrusted schemas are a DoS surface
+/// (MASTER_PLAN T3). 1 MiB is far above any legitimate tool schema.
+const MAX_SCHEMA_BYTES: usize = 1 << 20;
+/// `enum` member cap — each member becomes mask states; tens is
+/// typical, 1024 is generous.
+const MAX_ENUM_MEMBERS: usize = 1024;
+/// `pattern`/`patternProperties` source byte cap. The denylist for
+/// catastrophic regexes is structural — the engine compiles to a dense
+/// DFA (no backtracking) and regex-automata's own size limit fires
+/// first; this bounds the *source* input.
+const MAX_PATTERN_BYTES: usize = 4096;
+
+fn budget_exceeded(path: &str, stat: String) -> SchemaError {
+    SchemaError::CompileBudgetExceeded {
+        path: path.to_string(),
+        stat,
+    }
+}
+
 /// Keywords recognized by the v0 dialect — constraint-bearing terms plus
 /// ignorable annotations (non-validating metadata real schemas carry:
 /// defaults, comments, formats, editor hints, vendor docs).
@@ -370,6 +389,12 @@ pub fn parse_schema(source: &str) -> Result<Schema, SchemaError> {
 /// against the document root into the `defs` arena (cycle-safe:
 /// `Schema::Ref` is an arena index, never inlined).
 pub fn parse_schema_doc(source: &str) -> Result<SchemaDoc, SchemaError> {
+    if source.len() > MAX_SCHEMA_BYTES {
+        return Err(budget_exceeded(
+            "$",
+            format!("schema_bytes={} cap={MAX_SCHEMA_BYTES}", source.len()),
+        ));
+    }
     let value: Value = serde_json::from_str(source).map_err(|e| SchemaError::Parse {
         line: e.line(),
         column: e.column(),
@@ -396,6 +421,12 @@ pub fn parse_schema_doc_with<R: FnMut(&str) -> Result<Value, SchemaError>>(
     source: &str,
     resolver: &mut R,
 ) -> Result<SchemaDoc, SchemaError> {
+    if source.len() > MAX_SCHEMA_BYTES {
+        return Err(budget_exceeded(
+            "$",
+            format!("schema_bytes={} cap={MAX_SCHEMA_BYTES}", source.len()),
+        ));
+    }
     let value: Value = serde_json::from_str(source).map_err(|e| SchemaError::Parse {
         line: e.line(),
         column: e.column(),
@@ -1342,6 +1373,12 @@ fn parse_cons(obj: &serde_json::Map<String, Value>, path: &str) -> Result<Cons, 
                     column: 0,
                     message: format!("pattern at {path} must be a string"),
                 })?;
+                if src.len() > MAX_PATTERN_BYTES {
+                    return Err(budget_exceeded(
+                        path,
+                        format!("pattern_bytes={} cap={MAX_PATTERN_BYTES}", src.len()),
+                    ));
+                }
                 Some(Arc::new(crate::pattern::PatternDfa::compile(src).map_err(
                     |e| SchemaError::Parse {
                         line: 0,
@@ -1489,6 +1526,12 @@ fn parse_enum(value: &Value, path: &str) -> Result<Schema, SchemaError> {
             reason: "enum must be non-empty".into(),
         });
     }
+    if arr.len() > MAX_ENUM_MEMBERS {
+        return Err(budget_exceeded(
+            path,
+            format!("enum_members={} cap={MAX_ENUM_MEMBERS}", arr.len()),
+        ));
+    }
     let mut values = Vec::with_capacity(arr.len());
     for (i, v) in arr.iter().enumerate() {
         let member = match v {
@@ -1535,6 +1578,12 @@ where
         })?;
         for (src, subschema) in pp {
             let p = child_path(path, &format!("patternProperties.{src}"));
+            if src.len() > MAX_PATTERN_BYTES {
+                return Err(budget_exceeded(
+                    &p,
+                    format!("pattern_bytes={} cap={MAX_PATTERN_BYTES}", src.len()),
+                ));
+            }
             let dfa = Arc::new(crate::pattern::PatternDfa::compile(src).map_err(|e| {
                 SchemaError::Parse {
                     line: 0,

@@ -4,6 +4,7 @@ description = "AgentIR compiler core: schema → grammar IR → token-mask FSM, 
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 serde.workspace = true
@@ -14,3 +15,4 @@ rayon = "1.10"
 flate2 = "1.1.11"
 base64 = "0.23.1"
 regex-automata = "0.4"
+sha2 = "0.10"

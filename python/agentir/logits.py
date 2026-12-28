@@ -27,7 +27,10 @@ Contract notes (v0):
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
+
+from agentir._mask_bias import liveness_decision, resolve_prompt_length
 
 
 class AgentIRLogitsProcessor:
@@ -41,14 +44,14 @@ class AgentIRLogitsProcessor:
     def __init__(
         self,
         session: Any,
-        prompt_length: int = 0,
+        prompt_length: int | None = None,
         progress_bias: float = 0.0,
         strict_progress: bool = False,
     ) -> None:
         self.session = session
         # Absolute index into input_ids of the next *generated* token
         # not yet fed to the session.
-        self._next_idx = prompt_length
+        self._next_idx = resolve_prompt_length(prompt_length)
         # Optional anti-livelock nudges (liveness, not conformance):
         # `progress_bias` subtracts from allowed whitespace-only tokens
         # at `clean` between-lexeme states; `strict_progress` masks them
@@ -111,20 +114,21 @@ class AgentIRLogitsProcessor:
             pad = torch.zeros(target - allowed.numel(), dtype=torch.bool)
             allowed = torch.cat([allowed, pad])
         allowed = allowed.to(device=scores.device)
-        clean = self.session.state_class() == "clean"
-        if clean and (self._progress_bias > 0.0 or self._strict_progress):
+        block_ids, bias_ids = liveness_decision(
+            self.session, self._progress_bias, self._strict_progress
+        )
+        if block_ids or bias_ids:
             if self._vacuous_ids is None:
                 self._vacuous_ids = torch.tensor(
-                    self.session.vacuous_ids(), dtype=torch.long, device=scores.device
+                    block_ids or bias_ids, dtype=torch.long, device=scores.device
                 )
-            if self._vacuous_ids.numel():
-                if self._strict_progress:
-                    allowed = allowed.clone()
-                    allowed[self._vacuous_ids] = False
-                else:
-                    # Bias before masking — disallowed ids get -inf anyway.
-                    scores = scores.clone()
-                    scores[..., self._vacuous_ids] -= self._progress_bias
+            if block_ids:
+                allowed = allowed.clone()
+                allowed[self._vacuous_ids] = False
+            else:
+                # Bias before masking — disallowed ids get -inf anyway.
+                scores = scores.clone()
+                scores[..., self._vacuous_ids] -= self._progress_bias
         neg = torch.finfo(scores.dtype).min
         return scores.masked_fill(~allowed, neg)
 
@@ -158,12 +162,13 @@ class AgentIRBatchProcessor:
     def __init__(
         self,
         sessions: Sequence[Any],
-        prompt_length: int = 0,
+        prompt_length: int | None = None,
         progress_bias: float = 0.0,
         strict_progress: bool = False,
     ) -> None:
         if not sessions:
             raise ValueError("AgentIRBatchProcessor needs >= 1 session")
+        prompt_length = resolve_prompt_length(prompt_length)
         # Reuse the single-row machinery per session — one delegate per
         # row keeps the mask/vacuous-cache logic in exactly one place.
         self._rows = [

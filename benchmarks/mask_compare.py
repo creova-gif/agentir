@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AgentIR vs XGrammar — per-step constrained-decoding latency.
+"""AgentIR vs XGrammar vs LLGuidance — per-step constrained-decoding latency.
 
 Both systems run a GREEDY constrained-generation trajectory over the
 same schema and same tokenizer: at each step they materialize the
@@ -21,15 +21,19 @@ Usage:
       --tokenizer /path/to/tokenizer.json \
       --max-steps 512 --repeats 5 --out benchmarks/results/<name>.json
 
-Requires: agentir (maturin develop), xgrammar, transformers,
-tokenizers, torch, numpy.
+Requires: agentir (maturin develop), xgrammar, llguidance,
+transformers, tokenizers, torch, numpy.
 """
 
 import argparse
 import json
 import statistics
+import sys
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from env_manifest import env_manifest
 
 
 def pct(ts, p):
@@ -154,6 +158,8 @@ def bench_agentir(schema_src, tok_path, hf_tok, max_steps, repeats,
            "steps_completed": steps_done, "finish_ok": finished,
            "cliff_steps_over_1ms": cliff,
            "step_latency": summarize(all_ts), "error": err}
+    fsm = getattr(sess, "fsm_states", None)
+    out["fsm_states"] = fsm() if callable(fsm) else None
     if has_stats:
         out["table_hits"] = table_hits
         out["live_computes"] = live_computes
@@ -216,6 +222,58 @@ def bench_xgrammar(schema_obj, tok_hf, hf_tok, vocab_size, max_steps,
             "error": err}
 
 
+def bench_llguidance(schema_src, tok_hf, hf_tok, vocab_size, max_steps,
+                     repeats, policy="walk"):
+    import llguidance
+    import llguidance.hf
+    import numpy as np
+
+    t0 = time.perf_counter()
+    ll_tok = llguidance.hf.from_tokenizer(tok_hf)
+    ti_s = time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    grm = llguidance.grammar_from("json_schema", schema_src)
+    compile_s = time.perf_counter() - t0
+
+    all_ts = []
+    steps_done = 0
+    finished = False
+    err = None
+    for _ in range(repeats):
+        matcher = llguidance.LLMatcher(ll_tok, grm)
+        ts = []
+        try:
+            step = 0
+            while not matcher.is_stopped() and step < max_steps:
+                t = time.perf_counter_ns()
+                mask = matcher.compute_bitmask()
+                bits = np.unpackbits(
+                    np.frombuffer(mask, dtype=np.uint8), bitorder="little")
+                allowed = np.nonzero(bits[:vocab_size])[0]
+                if len(allowed) == 0:
+                    break
+                if policy == "greedy":
+                    tid = int(pick_greedy(hf_tok, allowed))
+                else:
+                    tid = int(allowed[(step * 37 + 11) % len(allowed)])
+                matcher.consume_token(tid)
+                if matcher.is_error():
+                    err = f"consume_token({tid}) errored after bitmask allowed it: {matcher.get_error()}"
+                    break
+                ts.append((time.perf_counter_ns() - t) / 1e9)
+                step += 1
+            finished = matcher.is_accepting() or matcher.is_stopped()
+        except Exception as e:  # noqa: BLE001
+            err = f"{type(e).__name__}: {e}"
+        all_ts.extend(ts)
+        steps_done = max(steps_done, len(ts))
+    return {"compile_s": compile_s, "tokenizer_info_s": ti_s,
+            "vocab": vocab_size, "steps_completed": steps_done,
+            "finish_ok": finished, "step_latency": summarize(all_ts),
+            "error": err}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--schema", required=True)
@@ -235,6 +293,7 @@ def main():
     schema_src = Path(args.schema).read_text()
     schema_obj = json.loads(schema_src)
 
+    import agentir as agentir_mod
     from tokenizers import Tokenizer
     hf_tok = Tokenizer.from_file(args.tokenizer)
 
@@ -243,22 +302,37 @@ def main():
         "schema": str(args.schema),
         "tokenizer": str(args.tokenizer),
         "vocab_size": hf_tok.get_vocab_size(),
+        # FSM-state count of the compiled schema+vocab — matrix dimension
+        # (populated from the agentir artifact run below; null when the
+        # session serves live-only with no enumerated mask table).
+        "fsm_states": None,
         "max_steps": args.max_steps,
         "repeats": args.repeats,
+        "env": env_manifest(agentir=agentir_mod),
         "agentir": bench_agentir(
             schema_src, args.tokenizer, hf_tok, args.max_steps,
             args.repeats, artifact=args.artifact, policy=args.policy),
     }
+    result["fsm_states"] = result["agentir"].get("fsm_states")
+
+    from transformers import PreTrainedTokenizerFast
+    tok_hf = PreTrainedTokenizerFast(tokenizer_file=args.tokenizer)
 
     try:
-        from transformers import PreTrainedTokenizerFast
-        tok_hf = PreTrainedTokenizerFast(tokenizer_file=args.tokenizer)
         result["xgrammar"] = bench_xgrammar(
             schema_obj, tok_hf, hf_tok,
             result["agentir"]["vocab"], args.max_steps, args.repeats,
             policy=args.policy)
     except Exception as e:  # noqa: BLE001
         result["xgrammar"] = {"error": f"{type(e).__name__}: {e}"}
+
+    try:
+        result["llguidance"] = bench_llguidance(
+            schema_src, tok_hf, hf_tok,
+            result["agentir"]["vocab"], args.max_steps, args.repeats,
+            policy=args.policy)
+    except Exception as e:  # noqa: BLE001
+        result["llguidance"] = {"error": f"{type(e).__name__}: {e}"}
 
     a = result["agentir"]["step_latency"]
     x = result.get("xgrammar", {}).get("step_latency", {})
@@ -267,6 +341,11 @@ def main():
         result["xgrammar_mean_us"] = x["mean_us"]
         result["ratio_agentir_over_xgrammar"] = round(
             a["mean_us"] / x["mean_us"], 2)
+    lg = result.get("llguidance", {}).get("step_latency", {})
+    if a.get("mean_us") and lg.get("mean_us"):
+        result["llguidance_mean_us"] = lg["mean_us"]
+        result["ratio_agentir_over_llguidance"] = round(
+            a["mean_us"] / lg["mean_us"], 2)
 
     print(json.dumps(result, indent=2))
     if args.out:

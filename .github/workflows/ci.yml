@@ -13,9 +13,17 @@ jobs:
           python-version: "3.12"
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check && cargo clippy --workspace -- -D warnings && cargo test --workspace
+        # publishability gate: agentir-core is fully dry-runnable; agentir-cli
+        # resolves agentir-core from crates.io, so it can only publish after
+        # core is indexed — the release job publishes core first, then cli
+      - run: cargo publish -p agentir-core --dry-run --allow-dirty --locked
       - uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+      # full history so gitleaks can diff base..head on PR events
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Secret scan
         uses: gitleaks/gitleaks-action@v2
         env:
@@ -55,6 +63,10 @@ jobs:
             ./target/release/agentir awir run benchmarks/workflows/traces/person-card.awir \
               --tokenizer $T --replay benchmarks/workflows/traces/$t.txt
           done
+          ./target/release/agentir awir run benchmarks/workflows/metricgate-interpret.awir \
+            --tokenizer $T --replay benchmarks/workflows/traces/metricgate-qwen35-metricquery.txt
+          ./target/release/agentir awir run benchmarks/workflows/keelway-policy.awir \
+            --tokenizer $T --replay benchmarks/workflows/traces/keelway-policy-qwen35-evidencepolicy.txt
 
   mcp:
     # Protocol-level MCP verification (moat-F): builds the wheel, then

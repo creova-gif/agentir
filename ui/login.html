@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="../site/assets/logo-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../site/assets/tokens.css">
   <link rel="stylesheet" href="assets/console.css">
 </head>
@@ -16,12 +16,12 @@
     <div class="auth__card">
       <div class="auth__brand">
         <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="2" y="2" width="9" height="9" rx="2" fill="#E8930C"/>
-          <rect x="13" y="2" width="9" height="9" rx="2" fill="#D7DBDF"/>
-          <rect x="2" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
-          <rect x="13" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
+          <rect class="mark-a" x="2" y="2" width="9" height="9" rx="2"/>
+          <rect class="mark-m" x="13" y="2" width="9" height="9" rx="2"/>
+          <rect class="mark-m" x="2" y="13" width="9" height="9" rx="2"/>
+          <rect class="mark-m" x="13" y="13" width="9" height="9" rx="2"/>
         </svg>
-        <span style="font-family:var(--font-display);font-weight:700;font-size:20px">AgentIR</span>
+        <span class="brand-wordmark--lg">AgentIR</span>
       </div>
 
       <div>
@@ -29,41 +29,49 @@
         <p class="auth__sub">Grammar-constrained inference, compiled.</p>
       </div>
 
-      <form class="section-gap" style="gap:14px" onsubmit="return false">
+      <div class="notice notice--warn u-ta-left">
+        <span><strong>Design preview.</strong> The local console has no accounts — this
+        screen shows the intended auth flow with controls disabled.
+        <a href="playground.html">Enter the playground</a>.</span>
+      </div>
+
+      <form class="section-gap u-gap-4" onsubmit="return false">
         <div class="field">
           <label class="field__label" for="email">Work email</label>
-          <input class="input" id="email" type="email" placeholder="you@company.com" autocomplete="email">
+          <input disabled class="input" id="email" type="email" placeholder="you@company.com" autocomplete="email">
         </div>
         <div class="field">
           <div class="row-between">
             <label class="field__label" for="password">Password</label>
-            <a href="#" class="faint small" style="font-size:11px">Forgot password?</a>
+            <a class="small" href="recover.html" style="color:var(--color-accent-ink)">Forgot password?</a>
           </div>
-          <input class="input" id="password" type="password" placeholder="••••••••••" autocomplete="current-password">
+          <input disabled class="input" id="password" type="password" placeholder="••••••••••" autocomplete="current-password">
         </div>
-        <button class="btn btn--primary" type="submit" style="width:100%">Sign in</button>
+        <button disabled class="btn btn--primary u-w-full" type="submit">Sign in</button>
       </form>
 
       <div class="divider">or continue with</div>
 
       <div class="oauth-row">
-        <button class="btn btn--ghost" type="button">
+        <button disabled class="btn btn--ghost" type="button">
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor"/><path d="M5.5 8.5c1 1.5 4 1.5 5-0.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
           Google
         </button>
-        <button class="btn btn--ghost" type="button">
+        <button disabled class="btn btn--ghost" type="button">
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l1.8 3.7 4 .5-3 2.8.8 4L8 10.4l-3.6 2 .8-4-3-2.8 4-.5z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>
           GitHub
         </button>
-        <button class="btn btn--ghost" type="button">
+        <button disabled class="btn btn--ghost" type="button">
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="3" width="13" height="10" rx="1.5" fill="none" stroke="currentColor"/><path d="M1.5 6h13" stroke="currentColor"/></svg>
           SSO
         </button>
       </div>
 
-      <p class="auth__foot">New to AgentIR? <a href="onboarding.html">Create a workspace</a> — free tier includes 10k constrained decodes.</p>
+      <p class="auth__foot">Hosted-phase preview — no sign-in in local mode. <a href="onboarding.html">First-run checklist →</a></p>
+      <p class="auth__links">No account? <a href="signup.html">Create one</a></p>
       <p class="cli-hint">$ agentir auth login --sso</p>
     </div>
   </main>
+  <script src="assets/console.js"></script>
 </body>
 </html>

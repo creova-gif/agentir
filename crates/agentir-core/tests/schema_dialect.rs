@@ -1067,3 +1067,52 @@ fn allof_sibling_keys_conjoin() {
     };
     assert_eq!(fields.len(), 1);
 }
+
+// ---- compile-budget caps (MASTER_PLAN T3 — untrusted-schema DoS) ----
+
+#[test]
+fn schema_bytes_cap_rejected() {
+    // 1 MiB + change of whitespace around a valid doc.
+    let mut src = String::with_capacity((1 << 20) + 64);
+    src.push_str(r#"{"type":"string"}"#);
+    src.push_str(&" ".repeat(1 << 20));
+    let e = err(&src);
+    assert!(
+        matches!(e, SchemaError::CompileBudgetExceeded { .. }),
+        "expected CompileBudgetExceeded, got {e:?}"
+    );
+}
+
+#[test]
+fn enum_members_cap_rejected() {
+    let members: Vec<String> = (0..1100).map(|i| format!("\"m{i}\"")).collect();
+    let src = format!("{{\"type\":\"string\",\"enum\":[{}]}}", members.join(","));
+    let e = err(&src);
+    assert!(
+        matches!(e, SchemaError::CompileBudgetExceeded { ref stat, .. } if stat.contains("enum_members")),
+        "expected enum_members budget error, got {e:?}"
+    );
+}
+
+#[test]
+fn pattern_bytes_cap_rejected() {
+    let long_pattern = "a".repeat(5000);
+    let src = format!(r#"{{"type":"string","pattern":"{long_pattern}"}}"#);
+    let e = err(&src);
+    assert!(
+        matches!(e, SchemaError::CompileBudgetExceeded { ref stat, .. } if stat.contains("pattern_bytes")),
+        "expected pattern_bytes budget error, got {e:?}"
+    );
+}
+
+#[test]
+fn pattern_properties_key_bytes_cap_rejected() {
+    let long_key = "b".repeat(5000);
+    let src =
+        format!(r#"{{"type":"object","patternProperties":{{"{long_key}":{{"type":"string"}}}}}}"#);
+    let e = err(&src);
+    assert!(
+        matches!(e, SchemaError::CompileBudgetExceeded { ref stat, .. } if stat.contains("pattern_bytes")),
+        "expected pattern_bytes budget error, got {e:?}"
+    );
+}

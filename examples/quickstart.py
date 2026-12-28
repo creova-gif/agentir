@@ -9,6 +9,7 @@ Usage:
 """
 
 import sys
+from pathlib import Path
 
 import agentir
 
@@ -19,7 +20,7 @@ def main() -> int:
         return 2
 
     schema_path, tokenizer_path = sys.argv[1], sys.argv[2]
-    schema_json = open(schema_path).read()
+    schema_json = Path(schema_path).read_text()
 
     # 1. Compile: schema -> IR -> decode session bound to the tokenizer.
     session = agentir.compile(schema_json, tokenizer_path)
@@ -27,7 +28,7 @@ def main() -> int:
 
     # 2. Inspect the start-state mask: bit i set = token i allowed.
     mask = session.bitmask()
-    ones = sum(bin(b).count("1") for b in mask)
+    ones = sum(b.bit_count() for b in mask)
     print(f"start state: {ones} / {session.vocab_size()} tokens allowed")
 
     # 3. Feed decode steps. In a real run these ids come from the sampler;

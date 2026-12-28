@@ -219,14 +219,30 @@ runtimes (the moat candidate).
 
 ## 11. Integration surface (per target runtime)
 
-- **vLLM:** Python integration via logits-processor-compatible bitmask
-  delivery; exact mechanism (structured-output backend entry point vs
-  maintained patch vs fork) is a Phase-4 spike — vLLM's guided-decoding
-  backend registry is closed in most releases, "no fork" is UNVERIFIED.
-- **SGLang:** `--grammar-backend` accepts a fixed enum
-  (xgrammar/outlines/lm-format-enforcer) in current releases — custom
-  backend likely needs upstream PR or maintained patch; decide in Phase-4
-  spike. AW-IR RadixAttention-aware planning is the differentiator here.
+- **vLLM:** RESOLVED mechanism (2026-12-22) — custom
+  `LogitsProcessor` subclass is a first-class no-fork path
+  (`--logits-processors` / `LLM(logits_processors=[...])`); shipped as
+  `agentir.vllm_logits.AgentIRVllmProcessor` with per-request artifact
+  selection via `extra_args`/`vllm_xargs`. Verified against the real
+  vLLM 0.35.0 interface (subclass check, real `LogitsProcRequestState`/
+  `LogitsContext`, 17-position exact-mask lifecycle —
+  `scripts/vllm_contract_check.py`); full engine e2e blocked on this
+  host by an upstream gate — aarch64's standalone CPU model runner
+  rejects all custom LPs (no Triton CPU backend); x86 CPU or GPU needed
+  (`scripts/vllm_cpu_e2e.py`). Follow-up: a native structured-output
+  backend if upstream RFC (vllm-project/vllm#50966) lands.
+- **SGLang:** RESOLVED mechanism (2026-12-22) —
+  `register_grammar_backend` is a first-class no-fork path, consulted
+  *before* built-in backends in `create_grammar_backend`; shipped as
+  `agentir.sglang_grammar` (`import` registers + extends
+  `--grammar-backend` choices). Better than the vLLM route: it plugs
+  the *native* `json_schema` request path — `dispatch_json` receives
+  the schema per request, `response_format` works unchanged. Verified
+  against the real sglang 1.0.1 wheel (real `BaseGrammarObject`/
+  `BaseGrammarBackend`, real Qwen tokenizer → artifact → 11-step
+  conformant decode — `scripts/sglang_contract_check.py`). Engine e2e
+  still needs GPU-capable sglang. AW-IR RadixAttention-aware planning
+  is the differentiator here.
 - **llama.cpp:** GBNF export path only (lowest priority; research
   comparison, not integration target for v1).
 - **PyO3:** `agentir` Python package exposing compile() + mask provider;
@@ -625,31 +641,31 @@ See §6: stub → MDP (AW-IR v0 + parity compiler + first benchmark) →
 
 ## Implementation Tasks
 
-- [ ] **T1 (P1, human: ~2h / CC: ~10min)** — repo — `git init` in agent-ir/, initial commit, .gitignore, verify toplevel resolves locally
+- [x] **T1 (P1, human: ~2h / CC: ~10min)** — repo — `git init` in agent-ir/, initial commit, .gitignore, verify toplevel resolves locally — landed: `9ab3e6b` initial commit; `rev-parse --show-toplevel` → agent-ir
   - Surfaced by: System Audit — git toplevel is ~/Documents, no commits
   - Files: agent-ir/ root
   - Verify: `git -C agent-ir rev-parse --show-toplevel` → agent-ir
-- [ ] **T2 (P1, human: ~1d / CC: ~30min)** — evals — KV-prefix invalidation correctness test fixture (context mutation mid-workflow asserts no stale reuse)
+- [x] **T2 (P1, human: ~1d / CC: ~30min)** — evals — KV-prefix invalidation correctness test fixture (context mutation mid-workflow asserts no stale reuse) — landed: `PrefixCache::record` rejects hash mismatch; tests `divergent_prompts_under_one_prefix_are_rejected`, `shared_cache_flags_stale_prefix_across_runs`, `shared_kv_prefix_second_step_is_hit` (awexec.rs)
   - Surfaced by: Section 4 — the load-bearing AW-IR correctness invariant lacks a named test
   - Files: evals/ (new), benchmarks/
   - Verify: test fails if prefix hash check removed (mutation check)
-- [ ] **T3 (P1, human: ~1d / CC: ~30min)** — compiler — schema input caps (file size, enum count, nesting, regex denylist) + compile-budget metrics logged
+- [x] **T3 (P1, human: ~1d / CC: ~30min)** — compiler — schema input caps (file size, enum count, nesting, regex denylist) + compile-budget metrics logged — landed 2026-12-22: `MAX_DEPTH=16`+`CONJOIN_ARMS_CAP=64` (pre-existing) + `MAX_SCHEMA_BYTES=1MiB`/`MAX_ENUM_MEMBERS=1024`/`MAX_PATTERN_BYTES=4KiB` all → `CompileBudgetExceeded{path,stat}` (stat = the logged metric); regex denylist is structural (dense-DFA engine, no backtracking); 5 fixtures in schema_dialect.rs
   - Surfaced by: Section 3 — untrusted-schema DoS surface
   - Files: crates/compiler (new)
   - Verify: adversarial schema fixtures rejected within budget; metrics emitted
-- [ ] **T4 (P2, human: ~2h / CC: ~10min)** — artifact — sha256 self-hash + compat metadata in .air format v0
+- [x] **T4 (P2, human: ~2h / CC: ~10min)** — artifact — sha256 self-hash + compat metadata in .air format v0 — landed 2026-12-22: `sha256` field = SHA-256 of canonical envelope (field stripped); verified at load → `Corrupt` on mismatch; absent = pre-hash v1 back-compat; `self_hash_roundtrip_and_tamper_rejected` test; documented integrity-not-authenticity in ARTIFACT.md
   - Surfaced by: Section 3/9 — artifact integrity + versioning
   - Files: crates/artifact, docs/architecture/MOAT_ARCHITECTURE.md
   - Verify: tampered artifact rejected on load; version skew diagnostic
-- [ ] **T5 (P2, human: ~1d / CC: ~20min)** — bench — batch-size dimension (1/8/64/256) + env manifest (GPU/driver/CUDA/git sha) in results schema
+- [x] **T5 (P2, human: ~1d / CC: ~20min)** — bench — batch-size dimension (1/8/64/256) + env manifest (GPU/driver/CUDA/git sha) in results schema — landed 2026-12-22: `env_manifest.py` shared helper (utc/git_sha/git_dirty/platform/cpu/python/torch/gpu/cuda/driver/device, degrades to null on driverless boxes); `batch_scale.py` defaults → 1/8/64/256; `mask_compare.py` emits `env`
   - Surfaced by: Section 7 — guided-decoding overhead scales with batch; single-bs benchmarks would mislead
   - Files: benchmarks/ (new), evals/
   - Verify: results JSON contains batch_size + env manifest fields
-- [ ] **T6 (P2, human: ~4h / CC: ~30min)** — docs — create the 19 evidence-register docs as stubs citing MASTER_PLAN + "no evidence yet" where applicable; moat-register.yaml schema per §14
+- [x] **T6 (P2, human: ~4h / CC: ~30min)** — docs — create the 19 evidence-register docs as stubs citing MASTER_PLAN + "no evidence yet" where applicable; moat-register.yaml schema per §14 — landed 2026-12-22: all 19 §13 paths exist (15 stubs added); root moat-register.yaml validates against §14 fields
   - Surfaced by: venture program Phase 8 + directive §15/16
   - Files: docs/{strategy,research,business,evaluation,legal,roadmap,architecture}/
   - Verify: all 19 paths exist; register validates against schema
-- [ ] **T7 (P3, human: ~1d / CC: ~20min)** — repo — AGENTS.md moat-policy section + PR template moat fields (fields activate Phase 3 per §14)
+- [x] **T7 (P3, human: ~1d / CC: ~20min)** — repo — AGENTS.md moat-policy section + PR template moat fields (fields activate Phase 3 per §14) — landed: AGENTS.md "Moat Policy" + "Moat-Driven Product Engineering Policy" sections; `.github/PULL_REQUEST_TEMPLATE.md` Moat-Driven Engineering Checklist
   - Surfaced by: moat directive §14
   - Files: AGENTS.md, .github/
   - Verify: policy text present; template renders
@@ -846,30 +862,42 @@ the findings were substantive and user-approved (D15: apply all):
 
 ### Eng Implementation Tasks (synthesized from eng findings)
 
-- [ ] **ET1 (P1, human: ~1h / CC: ~5min)** — repo — `git init` in agent-ir/ as FIRST action; initial commit; verify `git rev-parse` responds <5s
+- [x] **ET1 (P1, human: ~1h / CC: ~5min)** — repo — `git init` in agent-ir/ as FIRST action; initial commit; verify `git rev-parse` responds <5s — landed: repo at `9ab3e6b` (chore: dedicated repo init), toplevel resolves instantly
   - Surfaced by: Scope Challenge SC-1 — git commands hang; blocks all git-dependent tooling
   - Files: agent-ir/ root
   - Verify: `git -C agent-ir rev-parse --show-toplevel` → agent-ir, <5s
-- [ ] **ET2 (P1, human: ~1d / CC: ~30min)** — evals — `IncompleteOutput` contract tests (budget exhaustion + premature EOS → explicit error pre-tool-execution)
+- [x] **ET2 (P1, human: ~1d / CC: ~30min)** — evals — `IncompleteOutput` contract tests (budget exhaustion + premature EOS → explicit error pre-tool-execution) — landed: `incomplete_output_contract` (tests/mask.rs: premature end mid-doc, mid-string pending lexeme, complete→Ok), `eof_mid_document_is_incomplete_output` (tests/decode_machine.rs); `finish()` is the single caller gate for both EOS and budget exhaustion per §17.7
   - Surfaced by: Test review T-1 / §17.7 approved contract lacked test row
   - Files: evals/, compiler error paths
   - Verify: tests fail if IncompleteOutput error removed
-- [ ] **ET3 (P1, human: ~1d / CC: ~30min)** — evals — schema-dialect conformance corpus (per-keyword valid/invalid fixtures)
+- [x] **ET3 (P1, human: ~1d / CC: ~30min)** — evals — schema-dialect conformance corpus (per-keyword valid/invalid fixtures) — landed: `tests/schema_dialect.rs` (~30 fixtures: per-keyword valid/invalid, $ref/combinator rejection, oneOf/anyOf/type-array lowering, enum cardinality/type rules, depth + conjoin caps, constraint validation, malformed JSON position)
   - Surfaced by: Test review T-2 / §17.7 dialect spec needs fixtures
   - Files: evals/fixtures/
   - Verify: corpus validates against dialect spec; invalid fixtures rejected
-- [ ] **ET4 (P2, human: ~2d / CC: ~45min)** — evals — AW-IR semantics integration tests (branch, bounded repeat, name-binding, <runtime>/pin rejection)
+- [x] **ET4 (P2, human: ~2d / CC: ~45min)** — evals — AW-IR semantics integration tests (branch, bounded repeat, name-binding, <runtime>/pin rejection) — done 2026-12-22: 13 tests in `awexec.rs` covering the full §10a operator set (eq/ne/exists/lt/gt), bounded `repeat` (implemented: `{body, max_iterations, until}`, DAG-preserving subroutine design), name-binding, `<runtime>`/`pin` contract (documented spec-vs-v0 gap in AW_IR.md)
   - Surfaced by: Test review T-3 / §10a demo requirement
   - Files: evals/, crates/agentir-core aw-ir executor tests
   - Verify: each §10a semantic has a failing-if-removed test
-- [ ] **ET5 (P2, human: ~2h / CC: ~10min)** — bench — add vocab-size + FSM-state-count dimensions to bench matrix schema
+- [x] **ET5 (P2, human: ~2h / CC: ~10min)** — bench — add vocab-size + FSM-state-count dimensions to bench matrix schema
   - Surfaced by: Performance PF-1
   - Files: benchmarks/ results schema
   - Verify: results JSON carries vocab_size + fsm_states fields
-- [ ] **ET6 (P2, human: ~2h / CC: ~10min)** — packaging — maturin/wheel build path + FFI error-mapping spec doc
+  - Landed: `MaskProvider::table_states` plumbs `MaskTable::explored`
+    through `Artifact::provider` → `MaskSession.fsm_states()`; results
+    JSON carries `fsm_states` top-level + per-run (197 for the
+    tool_call schema at Qwen 151k vocab; `null` for live-compile —
+    states unenumerated there). `compile_artifact` gained an optional
+    `mask_table_budget`+`tokenizer_json_path` so Python can emit
+    table-bound artifacts (previously CLI-only).
+- [x] **ET6 (P2, human: ~2h / CC: ~10min)** — packaging — maturin/wheel build path + FFI error-mapping spec doc
   - Surfaced by: A-3 + Q-2
   - Files: agentir-py crate, docs/architecture/
   - Verify: `pip install` from wheel works; error mapping table committed
+  - Landed: PYTHON_API.md "Packaging route (A-3)" + error-mapping table
+    (ArtifactError row added; hash_artifact→ValueError corrected); wheel
+    `pip install` verified macOS arm64 + linux aarch64 (Docker agentir-ci);
+    `test_ffi_errors.py` pins the SchemaError/TokenizerError/ArtifactError/
+    ValueError mapping (7 tests).
 
 ## 19. Design-review decisions (plan-design-review, text-only, 2026-12-03)
 
@@ -910,9 +938,9 @@ debugger empty/error states detail, full DESIGN.md token system.
 
 ### Design Implementation Tasks
 
-- [ ] **DT1 (P2, Phase-4)** — playground — implement per D16/D17/D19: routes, preloaded sample schema, token spec, states from §11
-- [ ] **DT2 (P2, Phase-4)** — debugger — implement per D16/D18/D19: token stream + inspector panel, deep-link handoff from playground
-- [ ] **DT3 (P3, Phase-4 prep)** — run /design-consultation for DESIGN.md before UI build
+- [x] **DT1 (P2, Phase-4)** — playground — implement per D16/D17/D19: routes, preloaded sample schema, token spec, states from §11 — DONE 2026-12-24: `?schema=` share link, compile→debugger `?air=` handoff, tokenizer persistence + auto-run on open, instrument-dark decode pane, labeled fields; verified live vs `agentir-console` API
+- [x] **DT2 (P2, Phase-4)** — debugger — implement per D16/D18/D19: token stream + inspector panel, deep-link handoff from playground — DONE 2026-12-24: instrument-dark panels, labeled fields, 16px stream; NOTE: D18's schema-position/lookahead-depth fields are not exposed by `MaskSession` — inspector shows state_class + mask source instead (see IMPLEMENTATION_MAPPING.md)
+- [x] **DT3 (P3, Phase-4 prep)** — run /design-consultation for DESIGN.md before UI build — DONE 2026-12-24: DESIGN.md gained canonical-spec normative sections (Colors/Typography/Layout/Shapes/Components/Do's & Don'ts) verified against the Paper tokens collection (76 tokens); PAPER_DESIGN_REFERENCE.md refreshed to the current file (19 pages, 23 p-5-0 artboards incl. auth/artifact/benchmark screens previously listed as deferred); impeccable doctor coverage finding cleared
 
 ## Design Review Completion Summary
 

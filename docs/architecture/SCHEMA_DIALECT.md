@@ -162,7 +162,12 @@ and any other unlisted keyword.
   `CompileBudgetExceeded`, never a truncated mask. Recursive schemas have
   unbounded canonical state spaces; `compile_table` stays budget-bounded
   and table misses fall back to live mask computation.
-- Input size/enum-count caps: enforced at the API boundary.
+- Input caps (T3, all → `CompileBudgetExceeded{path, stat}` where `stat`
+  carries the metric): schema document ≤ 1 MiB (`schema_bytes`),
+  `enum` ≤ 1024 members (`enum_members`), `pattern`/`patternProperties`
+  source ≤ 4 KiB (`pattern_bytes`). Regex ReDoS is structural — the
+  engine compiles to a dense DFA (no backtracking) and regex-automata's
+  own size limit fires on oversized automata.
 
 ## Output contract
 

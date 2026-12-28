@@ -34,6 +34,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from agentir._mask_bias import liveness_decision, resolve_prompt_length
+
 
 class AgentIRMlxProcessor:
     """MLX-compatible logits processor applying an AgentIR `MaskSession`.
@@ -46,13 +48,17 @@ class AgentIRMlxProcessor:
     def __init__(
         self,
         session: Any,
-        prompt_length: int = 0,
+        prompt_length: int | None = None,
+        progress_bias: float = 0.0,
         strict_progress: bool = False,
     ) -> None:
         self.session = session
         # Absolute index into the token history of the next *generated*
         # token not yet fed to the session.
-        self._next_idx = prompt_length
+        self._next_idx = resolve_prompt_length(prompt_length)
+        # Same liveness knobs as the HF adapter — see
+        # agentir._mask_bias.liveness_decision for the shared truth.
+        self._progress_bias = float(progress_bias)
         self._strict_progress = bool(strict_progress)
 
     def _feed_new_tokens(self, tokens: Any) -> None:
@@ -71,6 +77,11 @@ class AgentIRMlxProcessor:
             self.session.feed_ids([tid])
 
     def __call__(self, tokens: Any, logits: Any) -> Any:
+        if getattr(tokens, "ndim", 1) != 1:
+            raise ValueError(
+                "tokens must be a 1-D history — single sequence only; "
+                "batch>1 needs one processor+MaskSession per row"
+            )
         import mlx.core as mx
 
         self._feed_new_tokens(tokens)
@@ -89,14 +100,27 @@ class AgentIRMlxProcessor:
         bits = np.unpackbits(
             np.frombuffer(bytearray(raw), dtype=np.uint8), bitorder="little"
         )[:vocab].astype(bool)
-        if self._strict_progress and self.session.state_class() == "clean":
-            bits[self.session.vacuous_ids()] = False
+        block_ids, bias_ids = liveness_decision(
+            self.session, self._progress_bias, self._strict_progress
+        )
+        if block_ids:
+            bits[block_ids] = False
         target = logits.shape[-1]
         if bits.shape[0] < target:
             bits = np.concatenate([bits, np.zeros(target - bits.shape[0], bool)])
         bias = np.where(bits, np.float32(0.0), np.float32(-np.inf))
+        if bias_ids:
+            bias[bias_ids] -= np.float32(self._progress_bias)
         return logits + mx.array(bias)[None, :]
 
     # Convenience for callers that drive the decode loop manually.
     def feed(self, new_ids: Sequence[int]) -> None:
-        self.session.feed_ids([int(i) for i in new_ids])
+        ids = [int(i) for i in new_ids]
+        # Manually-fed tokens are generated tokens — advance _next_idx
+        # past them so a later __call__ doesn't re-feed the same slice
+        # (double-feed → mask misalignment).
+        self._next_idx += len(ids)
+        for tid in ids:
+            if self.session.is_complete():
+                break
+            self.session.feed_ids([tid])

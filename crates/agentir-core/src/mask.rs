@@ -119,6 +119,9 @@ pub struct MaskProvider {
     /// `table_index` dedups, so a 971-entry table may hold ~38
     /// distinct bitsets. Misses fall through to `compute_mask`.
     table: HashMap<u64, Arc<Mask>>,
+    /// Canonical FSM states enumerated into the precomputed table
+    /// (`MaskTable::explored`); `None` when serving live-only.
+    table_states: Option<usize>,
     /// Observability counters: table lookups that hit, and live
     /// `compute_mask` calls (cache misses). Cache hits count as neither.
     table_hits: u64,
@@ -144,6 +147,7 @@ impl MaskProvider {
             lexer: Lexer::new(),
             cache: HashMap::new(),
             table: HashMap::new(),
+            table_states: None,
             table_hits: 0,
             live_computes: 0,
         }
@@ -165,9 +169,23 @@ impl MaskProvider {
         p
     }
 
+    /// Record the enumerated FSM-state count of the table this provider
+    /// serves (`MaskTable::explored`). Observability only — the table
+    /// hash map itself is dedup'd and loses the count.
+    pub fn with_table_states(mut self, states: usize) -> Self {
+        self.table_states = Some(states);
+        self
+    }
+
     /// Vocab size covered by masks from this provider.
     pub fn vocab_len(&self) -> usize {
         self.vocab.len()
+    }
+
+    /// Canonical FSM states enumerated into the served table; `None`
+    /// when no mask table was bound (live-compute path).
+    pub fn table_states(&self) -> Option<usize> {
+        self.table_states
     }
 
     /// Mask lookups served by the precomputed table.

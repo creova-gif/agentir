@@ -124,6 +124,13 @@ impl MaskSession {
         self.inner.live_computes()
     }
 
+    /// Canonical FSM states enumerated into the served mask table
+    /// (`None` for live-compile sessions — states are then
+    /// unenumerated and masks computed on demand).
+    fn fsm_states(&self) -> Option<usize> {
+        self.inner.table_states()
+    }
+
     /// Quotient-class tag of the current decode state —
     /// hit/miss observability (e.g. "clean", "str-prefix").
     fn state_class(&self) -> &'static str {
@@ -148,11 +155,33 @@ fn compile(schema_json: &str, tokenizer_json_path: &str) -> PyResult<MaskSession
     })
 }
 
-/// Compile a schema into a `.air` artifact file (portable IR, no
-/// tokenizer binding — any vocab may serve it).
+/// Compile a schema into a `.air` artifact file. `mask_table_budget`
+/// precomputes the mask table up to that many states against
+/// `tokenizer_json_path` (binding the artifact to that vocab — same
+/// contract as `agentir compile --mask-table-budget`); without it the
+/// artifact stays portable IR with masks computed live at runtime.
 #[pyfunction]
-fn compile_artifact(schema_json: &str, air_path: &str) -> PyResult<()> {
-    let artifact = Artifact::compile(schema_json).map_err(schema_err)?;
+#[pyo3(signature = (schema_json, air_path, mask_table_budget=None, tokenizer_json_path=None))]
+fn compile_artifact(
+    schema_json: &str,
+    air_path: &str,
+    mask_table_budget: Option<usize>,
+    tokenizer_json_path: Option<&str>,
+) -> PyResult<()> {
+    let artifact = match mask_table_budget {
+        Some(budget) => {
+            let tok = tokenizer_json_path.ok_or_else(|| {
+                pyo3::exceptions::PyValueError::new_err(
+                    "mask_table_budget requires tokenizer_json_path",
+                )
+            })?;
+            let vocab = HfVocab::from_file(tok).map_err(tok_err)?;
+            Artifact::compile_with_table(schema_json, &vocab, budget)
+                .map_err(schema_err)?
+                .0
+        }
+        None => Artifact::compile(schema_json).map_err(schema_err)?,
+    };
     let bytes = artifact.to_bytes().map_err(artifact_err)?;
     std::fs::write(air_path, bytes)
         .map_err(|e| pyo3::exceptions::PyOSError::new_err(format!("write {air_path}: {e}")))

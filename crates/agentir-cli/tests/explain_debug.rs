@@ -55,15 +55,15 @@ fn explain(dir: &Path, air: &Path, extra: &[&str]) -> Output {
     agentir().args(&args).output().unwrap()
 }
 
-fn fixture() -> PathBuf {
-    let dir = workdir("cases");
+fn fixture(tag: &str) -> PathBuf {
+    let dir = workdir(tag);
     std::fs::write(dir.join("tok.json"), TOK).unwrap();
     dir
 }
 
 #[test]
 fn closed_object_start_and_value_position() {
-    let dir = fixture();
+    let dir = fixture("obj");
     let air = compile(&dir, "obj", OBJ_SCHEMA);
 
     // Start: only the object-opening token survives; the integer token
@@ -104,7 +104,7 @@ fn closed_object_start_and_value_position() {
 
 #[test]
 fn typed_array_position() {
-    let dir = fixture();
+    let dir = fixture("arr");
     let air = compile(&dir, "arr", ARR_SCHEMA);
 
     let out = explain(&dir, &air, &[]);
@@ -123,7 +123,7 @@ fn typed_array_position() {
 
 #[test]
 fn map_object_routes_keys_and_reports_pattern_type() {
-    let dir = fixture();
+    let dir = fixture("map");
     let air = compile(&dir, "map", MAP_SCHEMA);
 
     let out = explain(&dir, &air, &[]);

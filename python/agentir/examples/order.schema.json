@@ -1,0 +1,12 @@
+{
+  "title": "Order",
+  "description": "Minimal object schema: required fields, typed properties, no extras.",
+  "type": "object",
+  "required": ["sku", "qty"],
+  "properties": {
+    "sku": { "type": "string" },
+    "qty": { "type": "integer" },
+    "note": { "type": "string" }
+  },
+  "additionalProperties": false
+}

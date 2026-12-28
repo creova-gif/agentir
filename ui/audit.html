@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Audit Log — AgentIR Console</title>
+  <link rel="icon" type="image/svg+xml" href="../site/assets/logo-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../site/assets/tokens.css">
+  <link rel="stylesheet" href="assets/console.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar__brand">
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+        <rect class="mark-a" x="2" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="2" y="13" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="13" width="9" height="9" rx="2"/>
+      </svg>
+      <span class="topbar__wordmark">AgentIR</span>
+      <span class="muted small">Console</span>
+    </div>
+    <nav class="tabs" aria-label="Console">
+      <a class="tab" href="playground.html">Playground</a>
+      <a class="tab" href="debugger.html">Mask Debugger</a>
+      <a class="tab" href="artifacts.html">Artifacts</a>
+      <a class="tab" href="benchmarks.html">Benchmarks</a>
+      <a class="tab" href="settings.html">Settings</a>
+      <a class="tab" href="billing.html">Usage</a>
+    </nav>
+    <span class="endpoint-chip"><span class="endpoint-chip__dot"></span>local</span>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <p class="sidebar__label">Workspace</p>
+      <a class="sidebar__link" href="settings.html">Settings</a>
+      <a class="sidebar__link" href="members.html">Members &amp; Roles</a>
+      <a class="sidebar__link" href="apikeys.html">API &amp; Integrations</a>
+      <a class="sidebar__link" href="whatsnew.html">What's New</a>
+      <a class="sidebar__link sidebar__link--active" href="audit.html">Audit Log</a>
+      <a class="sidebar__link" href="security.html">Security</a>
+      <a class="sidebar__link" href="governance.html">Governance</a>
+      <p class="sidebar__label u-mt-4">Filter</p>
+      <a class="sidebar__link" href="audit.html" id="f-all">All actions</a>
+      <div id="action-filters"></div>
+    </aside>
+
+    <main class="main section-gap">
+      <div class="page-head-row">
+        <div class="screen-icon screen-icon--sm" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--color-accent-ink)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1" fill="var(--color-accent-ink)"/><circle cx="4" cy="12" r="1" fill="var(--color-accent-ink)"/><circle cx="4" cy="18" r="1" fill="var(--color-accent-ink)"/>
+          </svg>
+        </div>
+        <div class="page-head">
+          <h1 class="page-head__title">Audit Log</h1>
+          <p class="page-head__sub" id="audit-sub">Local console actions, recorded to audit.jsonl. Workspace/auth events exist in hosted mode only.</p>
+        </div>
+        <button class="btn btn--ghost" id="export-csv" type="button">Export CSV</button>
+      </div>
+
+      <div class="chip-row" id="chips" hidden></div>
+
+      <div class="panel">
+        <table class="table" id="audit-table" aria-live="polite">
+          <thead>
+            <tr>
+              <th>Time (local)</th>
+              <th>Actor</th>
+              <th>Action</th>
+              <th>Resource</th>
+              <th>Source</th>
+              <th>IP</th>
+            </tr>
+          </thead>
+          <tbody id="audit-rows">
+            <tr><td colspan="6" class="muted">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p class="cli-hint">$ agentir audit --since 30d --action artifact.compile</p>
+    </main>
+  </div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    let events = [];
+    let activeAction = null;
+
+    const ALERT_ACTIONS = new Set(["artifact.delete", "runs.clear"]);
+
+    function fmt(ts) {
+      const d = new Date(ts * 1000);
+      const p = n => String(n).padStart(2, "0");
+      return `${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    }
+
+    function render() {
+      const rows = events.filter(e => !activeAction || e.action === activeAction);
+      const tb = $("audit-rows");
+      if (!rows.length) {
+        tb.innerHTML = `<tr><td colspan="6" class="muted">${events.length ? "No events match this filter." : "No audited actions yet — compile, import, decode, trace, delete or clear to see events here."}</td></tr>`;
+        return;
+      }
+      tb.innerHTML = rows.map(e => `<tr>
+        <td class="audit-time">${fmt(e.ts)}</td>
+        <td>${e.actor || "local"}</td>
+        <td class="audit-action${ALERT_ACTIONS.has(e.action) ? " audit-action--alert" : ""}">${e.action}</td>
+        <td class="audit-resource">${e.resource || "—"}</td>
+        <td class="small muted">${e.source || "console"}</td>
+        <td class="audit-ip">${e.ip || "—"}</td>
+      </tr>`).join("");
+    }
+
+    function renderFilters() {
+      const actions = [...new Set(events.map(e => e.action))].sort();
+      $("action-filters").innerHTML = actions.map(a =>
+        `<a class="sidebar__link mono small" href="audit.html" data-action="${a}">${a}</a>`).join("");
+      $("action-filters").querySelectorAll("a").forEach(a =>
+        a.addEventListener("click", ev => { ev.preventDefault(); activeAction = a.dataset.action; sync(); }));
+      $("f-all").addEventListener("click", ev => { ev.preventDefault(); activeAction = null; sync(); });
+    }
+
+    function sync() {
+      $("f-all").classList.toggle("sidebar__link--active", !activeAction);
+      $("action-filters").querySelectorAll("a").forEach(a =>
+        a.classList.toggle("sidebar__link--active", a.dataset.action === activeAction));
+      const chips = $("chips");
+      chips.hidden = !activeAction;
+      chips.innerHTML = activeAction ? `<button class="seg-chip seg-chip--sel" type="button">action:${activeAction} ✕</button>` : "";
+      const b = chips.querySelector("button");
+      if (b) b.addEventListener("click", () => { activeAction = null; sync(); });
+      render();
+    }
+
+    $("export-csv").addEventListener("click", () => {
+      const rows = events.filter(e => !activeAction || e.action === activeAction);
+      const csv = ["time,actor,action,resource,source,ip",
+        ...rows.map(e => [fmt(e.ts), e.actor, e.action, `"${(e.resource||"").replace(/"/g,'""')}"`, e.source, e.ip].join(","))].join("\n");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([csv], {type: "text/csv"}));
+      a.download = "agentir-audit.csv";
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+
+    async function load() {
+      try {
+        const r = await fetch("/api/audit");
+        const d = await r.json();
+        events = d.events || [];
+      } catch (e) {
+        $("audit-rows").innerHTML = `<tr><td colspan="6" class="muted">Audit load failed: ${e.message}</td></tr>`;
+        return;
+      }
+      renderFilters();
+      sync();
+      $("audit-sub").textContent = events.length
+        ? `${events.length} recorded console actions · newest first · audit.jsonl`
+        : "Local console actions, recorded to audit.jsonl. Workspace/auth events exist in hosted mode only.";
+    }
+    load();
+  </script>
+  <script src="assets/console.js"></script>
+</body>
+</html>

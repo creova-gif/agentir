@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="../site/assets/logo-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../site/assets/tokens.css">
   <link rel="stylesheet" href="assets/console.css">
 </head>
@@ -15,12 +15,12 @@
   <header class="topbar">
     <div class="topbar__brand">
       <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="2" y="2" width="9" height="9" rx="2" fill="#E8930C"/>
-        <rect x="13" y="2" width="9" height="9" rx="2" fill="#D7DBDF"/>
-        <rect x="2" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
-        <rect x="13" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
+        <rect class="mark-a" x="2" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="2" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="2" y="13" width="9" height="9" rx="2"/>
+        <rect class="mark-m" x="13" y="13" width="9" height="9" rx="2"/>
       </svg>
-      <span class="mono" style="font-size:13px;font-weight:600">agentir</span>
+      <span class="topbar__wordmark">AgentIR</span>
       <span class="muted small">Console</span>
     </div>
     <nav class="tabs" aria-label="Console">
@@ -29,16 +29,17 @@
       <a class="tab" href="artifacts.html">Artifacts</a>
       <a class="tab" href="benchmarks.html">Benchmarks</a>
       <a class="tab" href="settings.html">Settings</a>
+      <a class="tab" href="billing.html">Usage</a>
     </nav>
-    <span class="faint mono" style="font-size:11px" id="server-status">local</span>
-  </nav>
+    <span class="endpoint-chip"><span class="endpoint-chip__dot"></span>local</span>
+  </header>
 
   <div class="shell">
     <aside class="sidebar">
       <p class="sidebar__label">Schema</p>
-      <div class="sidebar__link" style="cursor:pointer" data-schema="toolcall">tool-call.json</div>
-      <div class="sidebar__link" style="cursor:pointer" data-schema="order">order.schema.json</div>
-      <p class="sidebar__label" style="margin-top:16px">Artifacts</p>
+      <button class="sidebar__link" type="button" data-schema="toolcall">tool-call.json</button>
+      <button class="sidebar__link" type="button" data-schema="order">order.schema.json</button>
+      <p class="sidebar__label u-mt-4">Artifacts</p>
       <div id="artifact-list"><span class="faint small">loading…</span></div>
     </aside>
 
@@ -46,33 +47,47 @@
       <div class="pg__head">
         <h1 class="pg__title">Playground</h1>
         <div class="pg__meta">
+          <div class="pg__meta-group">
+            <button class="btn btn--ghost btn--sm" id="btn-share" type="button">Copy share link</button>
+            <button class="btn btn--ghost btn--sm" id="btn-explain" type="button" disabled>Explain in debugger</button>
+            <button class="btn btn--ghost btn--sm" id="btn-compile" type="button">Compile .air</button>
+          </div>
           <button class="btn btn--ghost btn--sm" id="btn-validate" type="button">Validate</button>
-          <button class="btn btn--ghost btn--sm" id="btn-compile" type="button">Compile .air</button>
           <button class="btn btn--primary btn--sm" id="btn-run" type="button">Run constrained decode</button>
         </div>
       </div>
 
-      <div class="panes" style="grid-template-columns: 1fr;">
+      <div class="panes panes--stack">
         <section class="pane" aria-label="Schema input">
           <div class="pane__head">
             <span class="pane__label">SCHEMA · agentir-schema/0.1</span>
-            <span class="pane__stat" id="schema-status"></span>
+            <span class="pane__stat" id="schema-status" aria-live="polite"></span>
           </div>
-          <textarea id="schema-input" spellcheck="false" style="width:100%;min-height:180px;background:var(--color-surface-2);color:var(--color-text);border:1px solid var(--color-border);border-radius:8px;padding:12px;font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.5;resize:vertical"></textarea>
-          <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
-            <input id="tok-input" placeholder="/path/to/tokenizer.json" style="flex:1;min-width:220px;background:var(--color-surface-2);color:var(--color-text);border:1px solid var(--color-border);border-radius:8px;padding:8px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">
-            <select id="policy-select" style="background:var(--color-surface-2);color:var(--color-text);border:1px solid var(--color-border);border-radius:8px;padding:8px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">
-              <option value="greedy">greedy (completion-seeking)</option>
-              <option value="walk">walk (adversarial coverage probe)</option>
-            </select>
-            <input id="steps-input" type="number" value="512" min="1" max="4096" style="width:90px;background:var(--color-surface-2);color:var(--color-text);border:1px solid var(--color-border);border-radius:8px;padding:8px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">
+          <textarea id="schema-input" spellcheck="false" aria-label="Schema JSON" class="field-code field-code--area"></textarea>
+          <div class="chip-row u-mt-2">
+            <div class="field field-grow">
+              <label class="field__label" for="tok-input">Tokenizer</label>
+              <input id="tok-input" placeholder="/path/to/tokenizer.json" class="field-code">
+              <span class="faint small" id="tok-hint" aria-live="polite"></span>
+            </div>
+            <div class="field">
+              <label class="field__label" for="policy-select">Decode policy</label>
+              <select id="policy-select" class="field-code">
+                <option value="greedy">greedy (completion-seeking)</option>
+                <option value="walk">walk (adversarial coverage probe)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field__label" for="steps-input">Max steps</label>
+              <input id="steps-input" type="number" value="512" min="1" max="4096" class="field-code field-num">
+            </div>
           </div>
         </section>
 
-        <section class="pane pane--ok" aria-label="Decode result">
+        <section class="pane pane--ok pane--instrument" aria-label="Decode result">
           <div class="pane__head">
             <span class="pane__label">CONSTRAINED DECODE · live</span>
-            <span class="pane__stat" id="decode-status"></span>
+            <span class="pane__stat" id="decode-status" aria-live="polite"></span>
           </div>
           <div class="token-stream" id="token-stream" aria-label="Generated tokens"><span class="faint">run a decode to see real tokens</span></div>
           <div class="grid-3">
@@ -94,10 +109,10 @@
       </div>
 
       <div class="notice notice--info" id="notice">
-        Constrained decode never samples a token the schema forbids — the mask is
+        <span>Constrained decode never samples a token the schema forbids — the mask is
         recomputed (or table-served) before every step. The <em>walk</em> policy is an
         adversarial coverage probe, not a realistic trajectory; see
-        <span class="mono">benchmarks/RESULTS.md</span> for measured hit rates.
+        <span class="mono">benchmarks/RESULTS.md</span> for measured hit rates.</span>
       </div>
     </main>
   </div>
@@ -115,19 +130,123 @@
       },
       "required":["name","arguments"]
     },
-    order: null,   // filled from /api/default-schema?name=order if available
-    triage: null,
+    order: null,   // filled from /examples/order.schema.json when available
   };
 
   const $ = (id) => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
   const ta = $("schema-input");
   ta.value = JSON.stringify(DEFAULT_SCHEMAS.toolcall, null, 2);
 
-  async function api(path, body) {
+  // shareable URL per D16 — ?schema=<json> preloads the editor;
+  // ?air=<name> decodes a compiled artifact directly (run-detail re-run path)
+  const sharedSchema = params.get("schema");
+  const airName = params.get("air");
+  if (airName) {
+    ta.readOnly = true;
+    ta.value = "// artifact mode — schema is baked into the compiled bundle";
+    document.querySelector(".pane__label").textContent =
+      "ARTIFACT · " + airName;
+    $("btn-validate").disabled = true;
+    $("btn-compile").disabled = true;
+    $("btn-explain").disabled = false;
+    fetch("/api/describe?name=" + encodeURIComponent(airName))
+      .then((r) => r.json()).then((d) => {
+        if (d.error) { setStatusMsg(d.message || d.error, false); return; }
+        const lines = (d.fields || []).map(
+          (f) => "  " + (f.required ? "*" : " ") + " " + f.name + ": " + f.kind);
+        ta.value = "// " + airName + " · air_v" + d.air_version +
+          " · " + (d.dialect || "?") + "\n" +
+          "// fields (* = required):\n" + lines.join("\n") +
+          "\n// vocab " + (d.vocab_size || "?") + " · table states " +
+          (d.table_states || 0) + " · sha256 " + (d.sha256 || "?").slice(0, 12) + "…";
+        setStatusMsg("compiled bundle — read-only", true);
+      }).catch(() => setStatusMsg("artifact metadata unavailable", false));
+  } else if (sharedSchema) {
+    try {
+      ta.value = JSON.stringify(JSON.parse(sharedSchema), null, 2);
+      setStatusMsg("loaded schema from share link", true);
+    } catch {
+      ta.value = sharedSchema;
+      setStatusMsg("share-link schema is not valid JSON — fix or re-share", false);
+    }
+  }
+
+  function setStatusMsg(text, ok) {
+    const el = $("schema-status");
+    el.textContent = text;
+    el.classList.remove("is-ok", "is-err", "is-warn");
+    el.classList.add(ok ? "is-ok" : "is-err");
+  }
+
+  // tokenizer path persists across console surfaces (same key as debugger)
+  $("tok-input").value = localStorage.getItem("agentir-tokenizer") || "";
+  $("tok-input").addEventListener("change", () =>
+    localStorage.setItem("agentir-tokenizer", $("tok-input").value.trim()));
+  // validate the path on blur so a bad path fails before Run, not after
+  $("tok-input").addEventListener("blur", async () => {
+    const v = $("tok-input").value.trim();
+    if (!v) return;
+    try {
+      const r = await fetch("/api/check-tokenizer", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({tokenizer: v}),
+      }).then((x) => x.json());
+      $("tok-hint").textContent = r.ok
+        ? `tokenizer loads · vocab ${r.vocab_size.toLocaleString()}`
+        : `cannot load: ${r.message}`;
+      $("tok-hint").className = "faint small " + (r.ok ? "is-ok" : "is-err");
+    } catch { /* hint stays empty */ }
+  });
+
+  let lastAirName = null;
+
+  $("btn-share").onclick = async () => {
+    const url = location.origin + location.pathname + (airName
+      ? "?air=" + encodeURIComponent(airName)
+      : "?schema=" + encodeURIComponent(ta.value));
+    try {
+      await navigator.clipboard.writeText(url);
+      $("btn-share").textContent = "link copied";
+      setTimeout(() => { $("btn-share").textContent = "Copy share link"; }, 1600);
+    } catch {
+      setStatusMsg("clipboard unavailable — copy the URL manually", false);
+    }
+  };
+
+  // D16 handoff: the debugger traces inline schemas directly, so the
+  // schema rides in the URL — no throwaway .air needed. Large schemas
+  // exceed safe URL lengths → compile + ?air= fallback.
+  $("btn-explain").onclick = async () => {
+    if (airName) {
+      location.href = "debugger.html?air=" + encodeURIComponent(airName);
+      return;
+    }
+    if (ta.value.length <= 8000) {
+      location.href = "debugger.html?schema=" + encodeURIComponent(ta.value);
+      return;
+    }
+    try {
+      if (!lastAirName) {
+        const r = await api("/api/compile", {
+          schema: ta.value,
+          name: "playground-" + Date.now() + ".air",
+        });
+        lastAirName = r.name;
+      }
+      location.href = "debugger.html?air=" + encodeURIComponent(lastAirName);
+    } catch (e) {
+      setStatusMsg("handoff needs a compilable schema: " + e.message, false);
+    }
+  };
+
+  async function api(path, body, signal) {
     const r = await fetch(path, {
       method: body ? "POST" : "GET",
       headers: body ? {"Content-Type": "application/json"} : {},
       body: body ? JSON.stringify(body) : undefined,
+      signal,
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data.message || data.error || r.statusText);
@@ -136,8 +255,29 @@
 
   function setStatus(el, text, ok) {
     el.textContent = text;
-    el.style.color = ok === false ? "var(--color-error)" : "var(--color-success)";
+    el.classList.remove("is-ok", "is-err", "is-warn", "is-pending");
+    el.classList.add(ok === false ? "is-err" : ok == null ? "is-pending" : "is-ok");
   }
+
+  function failStatus(el, prefix, e) {
+    setStatus(el, prefix + ": " + e.message +
+      " — `agentir validate`/`agentir doctor` on the CLI gives full detail", false);
+  }
+
+  // engine liveness chip is driven globally by assets/console.js
+
+  let runAbort = null;
+
+  // Cmd/Ctrl+Enter runs; Esc cancels an in-flight decode
+  document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !runAbort &&
+        !$("btn-run").disabled) {
+      e.preventDefault();
+      $("btn-run").click();
+    } else if (e.key === "Escape" && runAbort) {
+      runAbort.abort();
+    }
+  });
 
   $("btn-validate").onclick = async () => {
     setStatus($("schema-status"), "validating…", null);
@@ -147,7 +287,7 @@
       await api("/api/validate", {schema});
       setStatus($("schema-status"), "valid · agentir-schema/0.1", true);
     } catch (e) {
-      setStatus($("schema-status"), "invalid: " + e.message, false);
+      failStatus($("schema-status"), "invalid", e);
     }
   };
 
@@ -158,12 +298,15 @@
         schema: ta.value,
         name: "playground-" + Date.now() + ".air",
       });
+      lastAirName = r.name;
       setStatus($("schema-status"), `compiled → ${r.name} (${r.size_bytes} B)`, true);
       loadArtifacts();
     } catch (e) {
-      setStatus($("schema-status"), "compile failed: " + e.message, false);
+      failStatus($("schema-status"), "compile failed", e);
     }
   };
+
+  const fmtUs = (v) => v == null ? "—" : v >= 10000 ? (v/1000).toFixed(1) + " ms" : Math.round(v).toLocaleString() + " µs";
 
   function tokClass(text) {
     if (/^[{}[\],:]$/.test(text)) return "tok--punct";
@@ -173,17 +316,37 @@
   }
 
   $("btn-run").onclick = async () => {
+    if (runAbort) {           // button doubles as Cancel while running
+      runAbort.abort();
+      return;
+    }
     const tok = $("tok-input").value.trim();
-    if (!tok) { alert("set a tokenizer.json path first"); return; }
+    if (!tok) {
+      $("decode-status").textContent = "set a tokenizer.json path first";
+      $("decode-status").classList.remove("is-ok","is-err","is-warn","is-pending");
+      $("decode-status").classList.add("is-warn");
+      return;
+    }
     $("decode-status").textContent = "decoding…";
-    $("btn-run").disabled = true;
+    $("decode-status").classList.remove("is-ok","is-err","is-warn","is-pending");
+    $("decode-status").classList.add("is-pending");
+    runAbort = new AbortController();
+    $("btn-run").textContent = "Cancel";
+    const steps = Math.min(4096, Math.max(1,
+      parseInt($("steps-input").value || "512", 10) || 512));
+    $("steps-input").value = steps;
     try {
-      const r = await api("/api/decode", {
+      const r = await api("/api/decode", airName ? {
+        air: airName,
+        tokenizer: tok,
+        policy: $("policy-select").value,
+        max_steps: steps,
+      } : {
         schema: ta.value,
         tokenizer: tok,
         policy: $("policy-select").value,
-        max_steps: parseInt($("steps-input").value || "512", 10),
-      });
+        max_steps: steps,
+      }, runAbort.signal);
       const stream = $("token-stream");
       stream.innerHTML = "";
       for (const t of r.tokens) {
@@ -194,19 +357,30 @@
       }
       if (!r.tokens.length) stream.innerHTML = '<span class="faint">no tokens</span>';
       $("m-steps").textContent = r.steps + (r.finished ? " ✓" : "");
-      $("m-mean").textContent = r.mean_us_per_step + " µs";
+      $("m-mean").textContent = fmtUs(r.mean_us_per_step);
       $("m-hits").textContent = r.table_hits != null
         ? `${r.table_hits} hit / ${r.live_computes} compute`
         : "n/a (no table)";
       $("decode-status").textContent = r.finished
         ? `complete in ${r.elapsed_ms} ms`
         : (r.error ? `incomplete: ${r.error}` : `stopped at ${r.max_steps} steps`);
-      $("decode-status").style.color = r.finished
-        ? "var(--color-success)" : "var(--color-warning)";
+      $("decode-status").classList.remove("is-ok","is-err","is-warn","is-pending");
+      $("decode-status").classList.add(r.finished ? "is-ok" : "is-warn");
+      // decode succeeded against this schema — handoff is meaningful
+      $("btn-explain").disabled = false;
     } catch (e) {
-      $("decode-status").textContent = "error: " + e.message;
-      $("decode-status").style.color = "var(--color-error)";
+      if (e.name === "AbortError") {
+        $("decode-status").textContent = "cancelled";
+        $("decode-status").classList.remove("is-ok","is-err","is-warn","is-pending");
+        $("decode-status").classList.add("is-warn");
+      } else {
+        $("decode-status").textContent = "error: " + e.message;
+        $("decode-status").classList.remove("is-ok","is-err","is-warn","is-pending");
+        $("decode-status").classList.add("is-err");
+      }
     } finally {
+      runAbort = null;
+      $("btn-run").textContent = "Run constrained decode";
       $("btn-run").disabled = false;
     }
   };
@@ -221,8 +395,9 @@
         return;
       }
       for (const a of r.artifacts) {
-        const d = document.createElement("div");
+        const d = document.createElement("a");
         d.className = "sidebar__link";
+        d.href = "artifact.html?name=" + encodeURIComponent(a.name);
         d.textContent = `${a.name} · ${a.size_bytes}B`;
         el.appendChild(d);
       }
@@ -246,6 +421,14 @@
       } catch { /* leave current schema */ }
     };
   });
+
+  // D17 first run — with a saved tokenizer the page produces real output
+  // on open instead of an empty stream; without one, the label explains why.
+  if ($("tok-input").value.trim()) {
+    $("decode-status").textContent = "auto-running with saved tokenizer…";
+    $("btn-run").click();
+  }
   </script>
+  <script src="assets/console.js"></script>
 </body>
 </html>

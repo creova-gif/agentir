@@ -3,8 +3,10 @@
 First benchmark dataset for moat-B (proprietary resources): committed
 workflow documents with provenance, covering the supported schema
 fragment and executor paths. **Synthetic, hand-authored — no PII, no
-customer data.** A real design-partner corpus replaces/extends this;
-provenance fields distinguish synthetic from captured workloads.
+customer data** — except `metricgate-interpret.awir`, the first
+*captured* workload: a real Sorvex Labs schema executed against a real
+provider (see its row). A real design-partner corpus replaces/extends
+this; provenance fields distinguish synthetic from captured workloads.
 
 ## Generation
 
@@ -24,8 +26,17 @@ same agentir build.
 | `kv-handoff.awir` | 2×llm_step → tool_call → terminate | shared `kv_prefix` across steps (PrefixCache hit path) | `awir validate` + multi-step replay (12+5 tokens, mask-checked; prefix miss→hit verified live) |
 | `order-lookup.awir` | llm_step → tool_call → terminate | enum + integer fields; single-step replay conformance | `awir validate` + replay (20 tokens, mask-checked) |
 | `../examples/support-triage.awir` | llm_step → tool_call → terminate | reference workflow (kept in examples) | `awir validate` + `--replay` e2e |
+| `metricgate-interpret.awir` | llm_step → tool_call → terminate | **captured**: real Pydantic `MetricQuery` schema (nested anyOf unions), imported via `awir import`, tokenizer-bound | `awir validate` + live provider run (17 tokens, mask-verified, Ollama qwen3.5) + replay |
+| `keelway-policy.awir` | llm_step → tool_call → terminate | **captured**: real Pydantic `EvidencePolicy` schema (required-key + string-array fields), keelway@708cfff9, imported via `awir import`, tokenizer-bound | `awir validate` + live provider run (42 tokens, mask-verified, Ollama qwen3.5) + replay |
 
 Replays in `replays/` are compact JSON — see the fidelity note below.
+
+## `evidence/` — dogfood records
+
+| bundle | run | contents |
+|---|---|---|
+| `evidence/dogfood-metricgate-interpret-r1.{md,air,jsonl,explain.txt}` | `dogfood-metricgate-interpret-r1` (2026-12-16, user-zero Sorvex dogfood) | evidence note, standalone `.air` export, `awir export-evidence` JSONL trail, `explain` mask-envelope captures |
+| `evidence/dogfood-keelway-policy-r1.{md,air,jsonl,explain.txt}` | `dogfood-keelway-policy-r1` (2026-12-23, second captured Sorvex workflow) | same bundle shape |
 
 ## `traces/` — real-model decode trajectories
 
@@ -41,6 +52,8 @@ and mask-checks token by token.
 | `qwen-adversarial.txt` | `--adversarial` (no schema in prompt) | 24 — incl. `\n`/indent whitespace |
 | `qwen-strict.txt` | `--strict` (vacuous-whitespace masked) | 14 |
 | `qwen35-ollama-jsonschema.txt` | live Ollama `/v1` serving path | 26 |
+| `metricgate-qwen35-metricquery.txt` | live Ollama `/v1` serving path, real MetricQuery schema | 17 — pretty-printed JSON |
+| `keelway-policy-qwen35-evidencepolicy.txt` | live Ollama `/v1` serving path, real EvidencePolicy schema | 42 — pretty-printed JSON |
 
 - Provenance (qwen-* traces): Qwen2.5-0.5B-Instruct, greedy, float32,
   M-series CPU, 2026-12-11 (`decode_time.py` docstring pins env).
@@ -54,6 +67,16 @@ and mask-checks token by token.
 - Companion doc `person-card.awir`: `agentir awir import
   /tmp/person-schema.json --from json-schema --tokenizer
   qwen-tokenizer.json` (schema mirrors `decode_time.py:SCHEMA`).
+- Provenance (`metricgate-qwen35-metricquery.txt` + `metricgate-interpret.awir`):
+  qwen3.5:latest via Ollama `/v1/chat/completions`,
+  `response_format=json_schema`, `awir run --model qwen3.5:latest
+  --endpoint http://localhost:11434/v1 --max-tokens 4096`, 2026-12-18,
+  run `dogfood-metricgate-interpret-r1`. Schema is MetricGate's real
+  `MetricQuery` (`metricgate/src/metricgate/schema.py` @ f3beacd) — the
+  E9 interpret-proposer contract, exported via `model_json_schema()`.
+  First dogfood of a real Sorvex workflow; note the emitted document is
+  pretty-printed and replays cleanly under Qwen vocab (same boundary as
+  the adversarial trace).
 - The adversarial trace is pretty-printed JSON — its `\n`+indent
   tokens decode to real whitespace and feed/replay cleanly, marking the
   boundary of the `▁`-decode limitation below (Qwen never emits a

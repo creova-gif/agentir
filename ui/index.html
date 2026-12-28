@@ -8,56 +8,97 @@
   <link rel="icon" type="image/svg+xml" href="../site/assets/logo-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../site/assets/tokens.css">
   <link rel="stylesheet" href="assets/console.css">
 </head>
 <body>
   <div class="auth">
-    <div class="auth__card" style="width:640px">
+    <div class="auth__card auth__card--wide">
       <div class="auth__brand">
         <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="2" y="2" width="9" height="9" rx="2" fill="#E8930C"/>
-          <rect x="13" y="2" width="9" height="9" rx="2" fill="#D7DBDF"/>
-          <rect x="2" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
-          <rect x="13" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
+          <rect class="mark-a" x="2" y="2" width="9" height="9" rx="2"/>
+          <rect class="mark-m" x="13" y="2" width="9" height="9" rx="2"/>
+          <rect class="mark-m" x="2" y="13" width="9" height="9" rx="2"/>
+          <rect class="mark-m" x="13" y="13" width="9" height="9" rx="2"/>
         </svg>
-        <span style="font-family:var(--font-display);font-weight:700;font-size:20px">AgentIR</span>
+        <span class="brand-wordmark--lg">AgentIR</span>
       </div>
       <div>
         <h1 class="auth__title">Console screen index</h1>
-        <p class="auth__sub">High-fidelity mockups mapped to Paper file
-          <span class="mono">01M8Z5D67VTMGF3165992C5KHR</span>, page 04 — Product UX.
-          Static HTML; no framework yet.</p>
+        <p class="auth__sub">Local dev console backed by <span class="mono">python -m agentir.console</span>.
+          Screens marked <strong>live</strong> call the real engine; screens marked
+          <strong>preview</strong> are design mockups with controls disabled.</p>
       </div>
       <div class="section-gap">
+        <div class="panel" id="status-panel">
+          <p class="panel__label">Local engine — live</p>
+          <div class="grid-3" id="status-tiles">
+            <div class="metric"><span class="metric__label">Artifacts</span><span class="metric__value mono" id="stat-artifacts">—</span></div>
+            <div class="metric"><span class="metric__label">Recorded runs</span><span class="metric__value mono" id="stat-runs">—</span></div>
+            <div class="metric"><span class="metric__label">agentir</span><span class="metric__value mono" id="stat-version">—</span></div>
+          </div>
+          <p class="faint small u-mt-2" id="last-run"></p>
+        </div>
         <div class="panel">
-          <p class="panel__label">Auth</p>
-          <div class="section-gap" style="gap:8px">
-            <a class="sidebar__link" href="login.html">Sign in <span class="faint mono" style="margin-left:auto">Screen — Sign In</span></a>
-            <a class="sidebar__link" href="onboarding.html">Onboarding — connect inference <span class="faint mono" style="margin-left:auto">Screen — Onboarding</span></a>
+          <p class="panel__label">Workspace — live</p>
+          <div class="section-gap u-gap-2">
+            <a class="sidebar__link" href="onboarding.html">Onboarding — first run <span class="faint mono u-ml-auto">live · checklist</span></a>
+            <a class="sidebar__link" href="playground.html">Validity playground <span class="faint mono u-ml-auto">live · validate/compile/decode</span></a>
+            <a class="sidebar__link" href="debugger.html">Mask debugger <span class="faint mono u-ml-auto">live · per-step mask trace</span></a>
+            <a class="sidebar__link" href="artifacts.html">Artifacts <span class="faint mono u-ml-auto">live · real .air files</span></a>
+            <a class="sidebar__link" href="benchmarks.html">Benchmarks / runs <span class="faint mono u-ml-auto">live · recorded runs</span></a>
+            <a class="sidebar__link" href="settings.html">Local settings <span class="faint mono u-ml-auto">live · config</span></a>
+            <a class="sidebar__link" href="billing.html">Usage <span class="faint mono u-ml-auto">live · run log</span></a>
           </div>
         </div>
         <div class="panel">
-          <p class="panel__label">Workspace</p>
-          <div class="section-gap" style="gap:8px">
-            <a class="sidebar__link" href="playground.html">Validity playground <span class="faint mono" style="margin-left:auto">Screen — Validity Playground</span></a>
-            <a class="sidebar__link" href="debugger.html">Mask debugger <span class="faint mono" style="margin-left:auto">Screen — Mask Debugger</span></a>
-            <a class="sidebar__link" href="artifacts.html">Artifacts <span class="faint mono" style="margin-left:auto">Spec — artifact library</span></a>
-            <a class="sidebar__link" href="artifact.html">Artifact detail <span class="faint mono" style="margin-left:auto">Spec — artifact detail</span></a>
-            <a class="sidebar__link" href="benchmarks.html">Benchmarks <span class="faint mono" style="margin-left:auto">Spec — benchmarks</span></a>
-          </div>
-        </div>
-        <div class="panel">
-          <p class="panel__label">Admin</p>
-          <div class="section-gap" style="gap:8px">
-            <a class="sidebar__link" href="settings.html">Workspace settings <span class="faint mono" style="margin-left:auto">Screen — Workspace Settings</span></a>
-            <a class="sidebar__link" href="billing.html">Usage &amp; billing <span class="faint mono" style="margin-left:auto">Screen — Usage &amp; Billing</span></a>
+          <p class="panel__label">Design preview — hosted phase, controls disabled</p>
+          <div class="section-gap u-gap-2">
+            <a class="sidebar__link" href="login.html">Sign in <span class="faint mono u-ml-auto">preview · hosted phase</span></a>
           </div>
         </div>
       </div>
-      <p class="cli-hint">agentir console · every screen has an agentir CLI equivalent</p>
+      <p class="cli-hint">python -m agentir.console · every screen has an agentir CLI equivalent · <a href="https://github.com/creova-gif/agentir/tree/main/docs" style="text-decoration:underline">docs</a></p>
     </div>
   </div>
+  <script>
+    (function () {
+      function esc(s) {
+        return String(s).replace(/[&<>"]/g, function (c) {
+          return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c];
+        });
+      }
+      fetch("/api/config").then(function (r) { return r.json(); }).then(function (cfg) {
+        document.getElementById("stat-artifacts").textContent = cfg.artifacts;
+        document.getElementById("stat-runs").textContent = cfg.runs;
+        var env = cfg.env || {};
+        document.getElementById("stat-version").textContent =
+          (env.agentir || "?") + (env.git_sha ? " · " + env.git_sha : "");
+        document.getElementById("last-run").innerHTML =
+          "artifacts dir <span class=\"mono\">" + esc(cfg.artifacts_dir) + "</span>";
+      }).catch(function () {
+        var p = document.getElementById("status-panel");
+        p.insertAdjacentHTML(
+          "beforeend",
+          '<p class="faint small">console API unreachable — is ' +
+          '<span class="mono">python -m agentir.console</span> running? ' +
+          '<button class="btn btn--ghost btn--sm" type="button" onclick="location.reload()">Retry</button></p>');
+      });
+      fetch("/api/runs").then(function (r) { return r.json(); }).then(function (d) {
+        var runs = d.runs || [];
+        if (!runs.length) return;
+        var last = runs[0];
+        var when = new Date(last.ts * 1000).toLocaleString();
+        var el = document.getElementById("last-run");
+        el.innerHTML = (el.innerHTML ? el.innerHTML + " · " : "") +
+          "last run <a href=\"run.html?id=" + encodeURIComponent(last.run_id) +
+          "\"><span class=\"mono\">" + esc(last.run_id) + "</span></a>, " +
+          esc(last.kind) + " on <span class=\"mono\">" + esc(last.artifact) +
+          "</span> · " + esc(when) + (last.finished ? " · finished" : " · partial");
+      }).catch(function () {});
+    })();
+  </script>
+  <script src="assets/console.js"></script>
 </body>
 </html>

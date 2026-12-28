@@ -36,7 +36,7 @@ Read `DESIGN.md` first — it indexes the full system. Rules:
   ("AgentIR — Brand & Product Design"). Artboard index in
   `docs/design/PAPER_DESIGN_REFERENCE.md`.
 - **Tokens only:** all color/spacing/type comes from the token set in
-  `DESIGN_SYSTEM.md` (74 Paper tokens). No raw hex/px in UI code.
+  `DESIGN_SYSTEM.md` (76 Paper tokens). No raw hex/px in UI code.
 - **Status = color + glyph + text.** Artifact lifecycle states
   (DRAFT→TESTED→VERIFIED→CERTIFIED/STALE/FAILED) are always explicit.
 - **Evidence-backed UI:** metrics cite run IDs/env manifests; never render
