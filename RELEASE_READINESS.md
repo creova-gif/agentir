@@ -24,7 +24,7 @@ gates mapped to the completion directive §13.
    `CARGO_REGISTRY_TOKEN`
 3. Enable GitHub Pages on `gh-pages` → run
    `scripts/build_wheel_index.sh` → `pip install agentir --index-url
-   https://creva-gif.github.io/agentir/simple/` works
+   https://creova-gif.github.io/agentir/simple/` works
 4. File PEP 541 for PyPI `agentir` in parallel; set `PUBLISH_PYPI=true`
    when it clears
 

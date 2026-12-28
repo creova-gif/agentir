@@ -29,7 +29,7 @@ it.
 
 We hold the corresponding active project:
 
-- **Repository:** https://github.com/creva-gif/agentir — Rust workspace +
+- **Repository:** https://github.com/creova-gif/agentir — Rust workspace +
   Python package (`python/agentir`), 300+ tests, CI, documentation
 - **Project maturity:** v0.1.0 release tagged [DATE], wheels built for
   5 platforms via our release pipeline
@@ -48,7 +48,7 @@ are unaffected while this processes.
 
 - PyPI username: `[PYPI_USER]`
 - Email: `[EMAIL]`
-- GitHub: https://github.com/creva-gif
+- GitHub: https://github.com/creova-gif
 
 ## Intended release on transfer
 
@@ -64,5 +64,5 @@ Release (PEP 561 typed, abi3, ships the Rust core + Python API).
 - After transfer: set `PUBLISH_PYPI=true` in repo vars → next tag
   publishes via the trusted-publishing job already in `release.yml`.
 - Also register the trusted publisher on PyPI *after* ownership clears
-  (PyPI → project settings → Publishing → GitHub: `creva-gif/agentir`,
+  (PyPI → project settings → Publishing → GitHub: `creova-gif/agentir`,
   workflow `release.yml`, environment `pypi`).

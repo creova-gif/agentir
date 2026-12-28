@@ -7,7 +7,7 @@ says so — that honesty is a strength with YC readers.
 
 ## Company
 
-**Name:** AgentIR (`creva-gif/agentir` on GitHub — private until PR #1 merges)
+**Name:** AgentIR (`creova-gif/agentir` on GitHub — private until PR #1 merges)
 
 **One-liner:** A compiler for agent tool calls — schemas become
 token-mask artifacts served inside the decode loop, so invalid output
