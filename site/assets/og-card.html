@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html><head>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { width:1200px; height:630px; background:#F7F8F9; font-family:'IBM Plex Sans',sans-serif;
+         display:flex; flex-direction:column; justify-content:space-between; padding:72px; position:relative; overflow:hidden; }
+  .top { display:flex; align-items:center; gap:20px; }
+  .wm { font-family:'IBM Plex Sans Condensed',sans-serif; font-weight:700; font-size:40px; color:#111418; letter-spacing:-0.5px; }
+  .badge { font-family:'JetBrains Mono',monospace; font-size:14px; color:#B4530A; background:#FDF0E0;
+           border:1px solid #E8930C33; border-radius:6px; padding:6px 12px; margin-left:auto; }
+  h1 { font-family:'IBM Plex Sans Condensed',sans-serif; font-weight:700; font-size:88px; line-height:0.98;
+       color:#111418; letter-spacing:-2px; max-width:860px; }
+  h1 .amber { color:#E8930C; }
+  .sub { font-size:26px; color:#5A6470; margin-top:28px; max-width:760px; line-height:1.4; }
+  .foot { display:flex; align-items:flex-end; justify-content:space-between; }
+  .mono { font-family:'JetBrains Mono',monospace; font-size:19px; color:#8B96A1; }
+  .lattice { display:grid; grid-template-columns:repeat(8,34px); gap:7px; position:absolute; right:72px; bottom:72px; }
+  .lattice div { width:34px; height:34px; border-radius:7px; background:#E4E8EC; }
+  .lattice div.a { background:#E8930C; }
+  .lattice div.d { background:#D7DBDF; }
+</style></head>
+<body>
+  <div class="top">
+    <svg width="52" height="52" viewBox="2 2 20 20"><rect x="2" y="2" width="9" height="9" rx="2" fill="#E8930C"/><rect x="13" y="2" width="9" height="9" rx="2" fill="#D7DBDF"/><rect x="2" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/><rect x="13" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/></svg>
+    <span class="wm">AgentIR</span>
+    <span class="badge">open core · v0.1.0</span>
+  </div>
+  <div>
+    <h1>Schema validity,<br>compiled into the <span class="amber">decode loop</span>.</h1>
+    <p class="sub">Compile tool-call schemas into per-tokenizer token-mask artifacts. Invalid tokens become unreachable — not retried. Measured at parity with xgrammar.</p>
+  </div>
+  <div class="foot">
+    <span class="mono">pip install agentir &nbsp;·&nbsp; github.com/creova-gif/agentir</span>
+  </div>
+  <div class="lattice" id="l"></div>
+  <script>
+    const l = document.getElementById('l');
+    const pattern = [1,0,0,0, 0,0,0,0, 0,0,2,0, 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0];
+    pattern.forEach(v => { const d = document.createElement('div'); if (v===1) d.className='a'; else if (v===2) d.className='d'; l.appendChild(d); });
+  </script>
+</body></html>

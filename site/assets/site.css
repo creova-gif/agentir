@@ -392,18 +392,6 @@ a:focus-visible, button:focus-visible, [role="button"]:focus-visible, summary:fo
   .lattice__cell { opacity: 1; }
 }
 
-/* ---------- Stub pages ---------- */
-
-.stub {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 20px;
-  padding: 96px 48px;
-  text-align: center;
-  min-height: 60vh;
-}
-
 .stub__title {
   font-family: var(--font-display);
   font-size: var(--text-4xl);
