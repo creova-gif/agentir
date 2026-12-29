@@ -25,8 +25,9 @@ command -v gh >/dev/null || { echo "needs gh CLI"; exit 1; }
 mkdir -p "$OUT/simple/agentir"
 
 # Release asset names + sha256 (from the release itself when present,
-# else recompute against downloaded files).
-mapfile -t ASSETS < <(gh release view "$TAG" --repo "$REPO" \
+# else recompute against downloaded files). bash-3.2-safe: no mapfile.
+ASSETS=()
+while IFS= read -r f; do ASSETS+=("$f"); done < <(gh release view "$TAG" --repo "$REPO" \
   --json assets -q '.assets[].name' | grep -E '\.(whl|tar\.gz)$' || true)
 [ "${#ASSETS[@]}" -gt 0 ] || { echo "no wheels/sdist on $TAG yet — run the release first"; exit 1; }
 
