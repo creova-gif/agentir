@@ -1,10 +1,9 @@
 # PEP 541 Claim — `agentir` on PyPI
 
-Status: **drafted, ready to file**. File at
-https://github.com/pypi/support/issues/new (choose "PEP 541 Request"
-template). Needs the claimant's PyPI username — fill `[PYPI_USER]`.
+Status: **filed** — https://github.com/pypi/support/issues/13793
+Claimant PyPI username: `Jay15` · contact: `justinmafie@hotmail.com`.
 
-Copy-paste body below.
+Body as filed:
 
 ---
 
@@ -31,7 +30,7 @@ We hold the corresponding active project:
 
 - **Repository:** https://github.com/creova-gif/agentir — Rust workspace +
   Python package (`python/agentir`), 300+ tests, CI, documentation
-- **Project maturity:** v0.1.0 release tagged [DATE], wheels built for
+- **Project maturity:** v0.1.0 release tagged 2026-12-28, wheels built for
   5 platforms via our release pipeline
 - **Name usage:** the package, CLI (`agentir`), console entry point
   (`agentir-console`), and all public docs/marketing use `agentir`
@@ -46,8 +45,8 @@ are unaffected while this processes.
 
 ## Contact
 
-- PyPI username: `[PYPI_USER]`
-- Email: `[EMAIL]`
+- PyPI username: `Jay15`
+- Email: `justinmafie@hotmail.com`
 - GitHub: https://github.com/creova-gif
 
 ## Intended release on transfer
