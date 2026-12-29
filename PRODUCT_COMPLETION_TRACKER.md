@@ -29,8 +29,8 @@ Last audited: 2026-12-28 (branch `devin/design-audit-20261220`, PR #1).
 | Item | Required outcome | Status | Blocker |
 |---|---|---|---|
 | Repo public + PR #1 merge | Public repo, green CI | **Deployed** | Merged `e28de38`; test/bench/mcp green on public runners |
-| GitHub release wheels | 5-platform wheels + binaries on tag | In progress | `v0.1.0` tagged; release run building |
-| PEP 503 wheel index | `--index-url` install path day one | Deployed (scaffold) | Pages live at creova-gif.github.io/agentir; index fills after release assets land |
+| GitHub release wheels | 5-platform wheels + binaries on tag | **Shipped** | `v0.1.0` release live: 5 wheels + sdist + 5 CLI binaries + SHA256SUMS (macOS assets built locally — retired `macos-13`/`macos-14` labels fixed to `macos-15`/`macos-15-intel` for future tags) |
+| PEP 503 wheel index | `--index-url` install path day one | **Verified working** | `pip install agentir --index-url https://creova-gif.github.io/agentir/simple/` installs 0.1.0 in a clean venv (verified e2e) |
 | PyPI `agentir` | `pip install agentir` resolves | In progress | PEP 541 claim drafted (`docs/business/PEP541_CLAIM.md`), needs PyPI account to file |
 | crates.io | `agentir-cli` / `agentir-core` published | Not started | Names free; dry-run clean; needs `CARGO_REGISTRY_TOKEN` |
 | Marketing site | `site/` — 15 pages, OG meta, real copy | Implemented | Deploy target (domain/Pages) undecided |
