@@ -17,7 +17,7 @@ codeable items marked **[devin]**. Status as of 2026-12-27.
       (CI + Vercel blocked on the same flag)
 - [ ] Repo Settings → Pages → source `gh-pages` branch (created in §3)
       — hosts the pip index at `creova-gif.github.io/agentir/simple/`
-- [ ] crates.io account → API token → repo secret `CARGO_REGISTRY_TOKEN`
+- [x] crates.io account → API token → repo secret `CARGO_REGISTRY_TOKEN` — agentir-core + agentir-cli 0.1.0 live
 - [ ] Repo variables: `PUBLISH_CRATES=true` (leave `PUBLISH_PYPI` unset
       until the name is reclaimed)
 - [ ] pypi.org account → open PEP 541 issue at pypi/pypi-support citing
