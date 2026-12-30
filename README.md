@@ -1,21 +1,33 @@
-# AgentIR
+<p align="center">
+  <a href="https://github.com/creova-gif/agentir">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/agentir-banner-dark.webp" />
+      <img src=".github/assets/agentir-hero-light.webp" alt="AgentIR — constrained decoding, compiled" />
+    </picture>
+  </a>
+</p>
 
-<img src="docs/design/assets/logo-mark.svg" width="48" align="right" alt="AgentIR mask-lattice mark"/>
+<p align="center">
+  <a href="docs/architecture/"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/buttons/docs-dark.svg" /><img src=".github/assets/buttons/docs-light.svg" height="40" alt="Docs" /></picture></a>
+  <a href="examples/"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/buttons/site-dark.svg" /><img src=".github/assets/buttons/site-light.svg" height="40" alt="Examples" /></picture></a>
+  <a href="https://github.com/creova-gif/agentir"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/buttons/star-dark.svg" /><img src=".github/assets/buttons/star-light.svg" height="40" alt="Star" /></picture></a>
+</p>
 
-**Grammar-constrained inference compiler for agent workflows.**
+## Meet AgentIR
 
-AgentIR compiles a JSON schema into a finite-state decode machine plus a
+AgentIR is a **grammar-constrained inference compiler for agent workflows**.
+It compiles a JSON schema into a finite-state decode machine plus a
 precomputed per-token allow/deny mask table, packaged as a portable `.air`
-artifact. Inference runtimes apply the mask at every decode step, so the
-model can only emit tokens that keep the output schema-valid — no retries,
-no parse-and-repair loops, no wasted tokens.
+artifact. Runtimes apply the mask at every decode step, so the model can
+only emit tokens that keep the output schema-valid — no retries, no
+parse-and-repair loops, no wasted tokens.
 
 A product of **Sorvex Labs**.
 
 > **Status: alpha.** The core compiler, `.air` artifact format, Python
 > bindings, HF `LogitsProcessor` integration, `doctor`, `bench`, and the
-> dev-console playground work today and are tested against real
-> tokenizers (Qwen2.5, Mistral). APIs will change until 1.0.
+> dev-console playground work today and are tested against real tokenizers
+> (Qwen2.5, Mistral). APIs will change until 1.0.
 
 ## Install
 
@@ -34,25 +46,61 @@ python3 -m maturin build --release
 pip install target/wheels/agentir-*.whl
 ```
 
-> `agentir` is not on PyPI yet — the release workflow
-> (`.github/workflows/release.yml`) builds it on every `v*` tag:
-> prebuilt CLI binaries (macOS/Linux/Windows, arm64+x86_64) and abi3
-> wheels (`cp310-abi3`, Python ≥3.10) for manylinux x86_64+aarch64,
-> macOS x86_64+arm64, and Windows amd64. PyPI/crates.io publishing is
-> wired and gated on the `PUBLISH_PYPI` / `PUBLISH_CRATES` repo
-> variables — see "Releasing" in CONTRIBUTING.md. Until a tag lands,
-> install from source as above.
->
-> The wheel is self-contained: `agentir-console` (local UI console)
-> and `agentir-mcp` (MCP server, needs `pip install 'agentir[mcp]'`)
-> both work from a pip install — no repo checkout required.
+Runnable examples live in [`examples/`](examples/) — sample schemas and a
+Python walkthrough (`python examples/quickstart.py examples/order.schema.json tokenizer.json`).
 
-Runnable examples live in [`examples/`](examples/) — sample schemas and
-a Python walkthrough (`python examples/quickstart.py examples/order.schema.json tokenizer.json`).
-A `tokenizer.json` comes from the model repo on HuggingFace (e.g.
-`Qwen/Qwen2.5-7B-Instruct` → `tokenizer.json`).
+## Inside AgentIR
 
-## Quickstart
+### Schema in, valid output out
+
+`agentir compile` turns a JSON schema into a `.air` artifact: a lexeme-level
+FSM plus an optional tokenizer-bound mask table. At decode time the runtime
+applies a bitmask per step — the artifact is the whole contract between
+your schema and the vocab.
+
+<img src=".github/assets/agentir-architecture.webp" alt="The AgentIR pipeline: schema.json compiles to grammar rules, then a finite-state machine, then a token mask, shipped as a .air artifact" />
+
+### Same prompt, same model — mask on vs off
+
+The dev-console playground runs constrained and unconstrained decode side
+by side, live, against a `tokenizer.json` you supply. Every number it shows
+is measured, not mocked: schema validation, `.air` compilation, and
+deterministic constrained decode.
+
+<img src=".github/assets/agentir-playground.webp" alt="The AgentIR playground: constrained decode emits valid structured output while the unconstrained stream fails schema validation" />
+
+### Debug every decode step
+
+The Mask Debugger steps through the token stream, the FSM state, and the
+candidate mask — which tokens were allowed, which were sampled, which were
+blocked, and why.
+
+<img src=".github/assets/agentir-mask-debugger.webp" alt="The Mask Debugger: token stream, finite-state machine position and per-step candidate mask with allowed, sampled and blocked tokens" />
+
+### A real CLI, not a demo
+
+```bash
+./target/release/agentir compile examples/tool_call.schema.json \
+    --tokenizer tokenizer.json \
+    --mask-table-budget 2000 \
+    -o out.air
+
+./target/release/agentir explain out.air --tokenizer tokenizer.json --token 42
+./target/release/agentir doctor    # health checks: core, tokenizer, artifacts dir
+```
+
+`agentir` also ships `agentir-console` (local UI playground),
+`agentir-mcp` (MCP server for agent clients), `awir` workflow documents
+with a conformance-evidence trail, and a portable workspace export —
+`agentir export -o bundle.tar.gz`.
+
+<img src=".github/assets/agentir-cli.webp" alt="The agentir CLI: compile, inspect, explain, validate and doctor commands for the .air artifact pipeline" />
+
+---
+
+<details>
+<summary><strong>Full quickstart — CLI, AW-IR workflows, Python, MCP server, dev console</strong></summary>
+<br>
 
 ### CLI
 
@@ -106,12 +154,6 @@ workflow-document spec and evidence-trail format.
 
 ### Python
 
-```bash
-# Build the wheel (requires maturin + a Python 3.11+ interpreter)
-python3 -m maturin build
-pip install target/wheels/agentir-*.whl
-```
-
 ```python
 import agentir
 from agentir.logits import AgentIRLogitsProcessor
@@ -149,8 +191,7 @@ Client config (Claude Desktop, Cursor, etc.):
 
 Tools: `agentir_validate_schema`, `agentir_compile_schema`,
 `agentir_inspect_artifact`, `agentir_mask_preview` — per-client config
-files and verification status: [`docs/MCP.md`](docs/MCP.md); server:
-[`python/agentir/mcp_server.py`](python/agentir/mcp_server.py).
+files and verification status: [`docs/MCP.md`](docs/MCP.md).
 
 ### Dev console
 
@@ -162,15 +203,15 @@ agentir-console            # or: python3 -m agentir.console
 # → http://127.0.0.1:8080/playground.html
 ```
 
-Every number the playground shows is measured live — schema
-validation, `.air` compilation, and deterministic constrained decode
-(greedy or adversarial-walk policy) against a `tokenizer.json` you
-supply. See [`python/agentir/console.py`](python/agentir/console.py).
 Everything the console persists can leave with one command —
 `agentir export --artifacts artifacts -o workspace.tar.gz` packs the
 artifacts, run ledger and audit trail into a portable bundle.
 
-## How it works
+</details>
+
+<details>
+<summary><strong>How it works &amp; repository layout</strong></summary>
+<br>
 
 ```
 schema.json ──▶ IR ──▶ decode machine (lexeme-level FSM)
@@ -191,8 +232,6 @@ schema.json ──▶ IR ──▶ decode machine (lexeme-level FSM)
   (fingerprint-checked), and optional mask table
   (`docs/architecture/ARTIFACT.md`).
 
-## Repository layout
-
 | Path | Contents |
 |---|---|
 | `crates/agentir-core` | Schema dialect, IR, decode machine, mask compiler, `.air` artifacts |
@@ -200,6 +239,8 @@ schema.json ──▶ IR ──▶ decode machine (lexeme-level FSM)
 | `crates/agentir-py` | PyO3 bindings (compiled module `agentir.agentir`) |
 | `python/agentir` | Python package: re-exports + `AgentIRLogitsProcessor` |
 | `docs/` | Product spec, architecture, research, evaluation evidence |
+
+</details>
 
 ## Development
 

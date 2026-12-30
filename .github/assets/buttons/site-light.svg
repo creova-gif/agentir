@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="124" height="40" viewBox="0 0 124 40">
+  <rect x="0.5" y="0.5" width="123" height="39" rx="19.5" fill="#FFFFFF" stroke="#D8DADD"/>
+  <g transform="translate(18,12)" stroke="#B96F05" fill="#B96F05"><g fill="none" stroke="#B96F05" stroke-width="1.3"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5.5 6.5h5M5.5 9.5h5M5.5 12.5h3"/></g></g>
+  <text x="42" y="25.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#1A1B1D">Examples</text>
+</svg>
