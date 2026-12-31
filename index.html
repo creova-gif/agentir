@@ -1,6 +1,168 @@
-<!DOCTYPE html><html><head><meta charset="utf-8"><title>AgentIR package index</title></head>
-<body style="font-family:monospace;padding:2rem">
-<h1>AgentIR package index</h1>
-<p>PEP 503 simple index — <a href="simple/">/simple/</a></p>
-<p>Install: <code>pip install agentir --index-url https://creova-gif.github.io/agentir/simple/</code></p>
-</body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AgentIR — Constrained decoding, compiled</title>
+  <meta name="description" content="AgentIR compiles JSON and Pydantic tool schemas into deterministic token masks. 100% first-pass validity. A Sorvex Labs product."
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="AgentIR">
+  <meta property="og:title" content="AgentIR — Constrained decoding, compiled">
+  <meta property="og:description" content="AgentIR compiles JSON and Pydantic tool schemas into deterministic token masks. 100% first-pass validity. A Sorvex Labs product.">
+  <meta property="og:image" content="https://raw.githubusercontent.com/creova-gif/agentir/main/site/assets/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="AgentIR — Constrained decoding, compiled">
+  <meta name="twitter:description" content="AgentIR compiles JSON and Pydantic tool schemas into deterministic token masks. 100% first-pass validity. A Sorvex Labs product.">
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/creova-gif/agentir/main/site/assets/og.png">
+>
+  <link rel="icon" type="image/svg+xml" href="assets/logo-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/tokens.css">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <div class="announce" role="note">
+    <span class="announce__tag">New</span>
+    <span>Local console ships in the wheel — audit log, trace debugger, data export. <a href="docs.html">Docs</a></span>
+  </div>
+  <header class="nav">
+    <a class="nav__brand" href="/" aria-label="AgentIR home">
+      <svg width="22" height="22" viewBox="2 2 20 20" aria-hidden="true">
+        <rect x="2" y="2" width="9" height="9" rx="2" fill="#E8930C"/>
+        <rect x="13" y="2" width="9" height="9" rx="2" fill="#D7DBDF"/>
+        <rect x="2" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
+        <rect x="13" y="13" width="9" height="9" rx="2" fill="#D7DBDF"/>
+      </svg>
+      <span class="nav__wordmark">AgentIR</span>
+    </a>
+    <nav class="nav__links" aria-label="Primary">
+      <a href="product.html">Product</a>
+      <a href="how-it-works.html">How it works</a>
+      <a href="benchmarks.html">Benchmarks</a>
+      <a href="compare.html">Compare</a>
+      <a href="docs.html">Docs</a>
+      <a href="pricing.html">Pricing</a>
+    </nav>
+    <div class="nav__actions">
+      <a class="nav__signin" href="https://github.com/creova-gif/agentir">Sign in</a>
+      <a class="btn btn--primary btn--sm" href="https://github.com/creova-gif/agentir">Start free</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <p class="eyebrow">Open core · Rust · vLLM &amp; SGLang</p>
+      <h1 class="hero__title">Constrained decoding,<br>compiled.</h1>
+      <p class="hero__lede">
+        AgentIR compiles JSON and Pydantic tool schemas into deterministic
+        token masks. 100% first-pass validity. Measured speedups on
+        structured agent workloads. Not a wrapper — a compiler.
+      </p>
+      <div class="hero__ctas">
+        <button class="btn btn--primary" id="install-btn" type="button"
+                data-copy="pip install agentir" title="Click to copy">
+          <span class="btn__mono">pip install agentir</span>
+          <span class="btn__copied" aria-live="polite">copied</span>
+        </button>
+        <a class="btn btn--ghost" href="https://github.com/creova-gif/agentir">
+          <code>agentir doctor</code>
+        </a>
+      </div>
+    </section>
+
+    <div class="lattice" id="lattice" role="img"
+         aria-label="Mask lattice: allowed, blocked, and active token states"></div>
+
+    <section class="evidence" aria-label="Key metrics">
+      <article class="evidence__card">
+        <p class="evidence__label">Validity</p>
+        <p class="evidence__value">100%</p>
+        <p class="evidence__text">First-pass JSON validity on every supported
+          schema fragment — by construction, not sampling.</p>
+      </article>
+      <article class="evidence__card">
+        <p class="evidence__label">Speed</p>
+        <p class="evidence__value">2×+</p>
+        <p class="evidence__text">Target on structured agent workloads via
+          deterministic jump-forward decoding. Public benchmark runs with
+          reproducible env manifests.</p>
+      </article>
+      <article class="evidence__card">
+        <p class="evidence__label">Overhead</p>
+        <p class="evidence__value">&lt;0.5ms</p>
+        <p class="evidence__text">Mask application per token. Precompiled FSM
+          state — no runtime schema parsing.</p>
+      </article>
+    </section>
+
+    <section class="evidence" aria-label="What changed when we measured">
+      <article class="evidence__card">
+        <p class="evidence__label">vs xgrammar · walk</p>
+        <p class="delta"><span class="delta__from">265× slower</span><span class="delta__arrow">→</span><span class="delta__to">0.89×</span></p>
+        <p class="evidence__text">The adversarial walk's fallback cliff was a
+          stale-artifact coverage gap — closed by the decoded-prefix
+          quotient. 100% table hits, release build.</p>
+      </article>
+      <article class="evidence__card">
+        <p class="evidence__label">vs xgrammar · greedy</p>
+        <p class="delta"><span class="delta__from">265×</span><span class="delta__arrow">→</span><span class="delta__to">1.07×</span></p>
+        <p class="evidence__text">Parity on completion-seeking trajectories —
+          37.3 vs 35.0 µs/step, mask_compare_mistral32k_greedy_r5.</p>
+      </article>
+      <article class="evidence__card">
+        <p class="evidence__label">Artifact size · 151k vocab</p>
+        <p class="delta"><span class="delta__from">36.9MB</span><span class="delta__arrow">→</span><span class="delta__to">1.5MB</span></p>
+        <p class="evidence__text">fprint-bitmask-v2 dedupes the mask pool —
+          971 entries collapse to 38 unique masks. Mistral-32k: 289KB.</p>
+      </article>
+    </section>
+
+    <section class="how">
+      <h2 class="how__title">Schema in. Mask out. No retries.</h2>
+      <div class="how__steps">
+        <article class="step">
+          <p class="step__index">01 · COMPILE</p>
+          <h3 class="step__title">JSON / Pydantic → FSM</h3>
+          <p class="step__text">Your tool schema compiles to a finite-state
+            machine over the tokenizer vocabulary.</p>
+        </article>
+        <article class="step">
+          <p class="step__index">02 · MASK</p>
+          <h3 class="step__title">Token-level allow/block</h3>
+          <p class="step__text">At every decode step the FSM emits a bitmask
+            over candidate tokens. Invalid branches never exist.</p>
+        </article>
+        <article class="step">
+          <p class="step__index">03 · JUMP</p>
+          <h3 class="step__title">Deterministic forward decode</h3>
+          <p class="step__text">Structured regions decode deterministically
+            where possible — skipping autoregressive steps.</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p class="footer__copy">© 2026 AgentIR — grammar-constrained inference, compiled. A <a href="https://github.com/creova-gif">Sorvex Labs</a> product.</p>
+    <nav class="footer__links" aria-label="Footer">
+      <a href="docs.html">Docs</a>
+      <a href="benchmarks.html">Benchmarks</a>
+      <a href="compare.html">Compare</a>
+      <a href="https://github.com/creova-gif/agentir">GitHub</a>
+      <a href="security.html">Security</a>
+      <a href="pricing.html">Pricing</a>
+          <a href="enterprise.html">Enterprise</a>
+      <a href="about.html">About</a>
+      <a href="blog.html">Blog</a>
+      <a href="contact.html">Contact</a>
+      <a href="privacy.html">Privacy</a>
+      <a href="terms.html">Terms</a>
+      <a href="llms.txt">llms.txt</a>
+</nav>
+  </footer>
+
+  <script src="assets/site.js" defer></script>
+</body>
+</html>

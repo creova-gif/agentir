@@ -1,1 +1,0 @@
- {"name":"Bob","age":41,"city":"Paris"}

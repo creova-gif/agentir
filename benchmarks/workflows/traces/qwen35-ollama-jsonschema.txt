@@ -1,5 +1,0 @@
-{
-  "age": 25,
-  "city": "Tokyo",
-  "name": "Yuki"
-}
