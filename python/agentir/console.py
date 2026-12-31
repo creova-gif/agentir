@@ -930,7 +930,14 @@ def main() -> None:
                     help="directory for compiled .air artifacts")
     args = ap.parse_args()
     Handler.artifacts_dir = Path(args.artifacts)
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    except OSError as e:
+        raise SystemExit(
+            f"agentir-console: cannot bind 127.0.0.1:{args.port} "
+            f"({e.strerror or e}) — another process holds the port; "
+            f"pass --port to pick another"
+        ) from e
     print(f"agentir console → http://127.0.0.1:{args.port}/playground.html")
     print(f"artifacts dir: {Handler.artifacts_dir.resolve()}")
     try:

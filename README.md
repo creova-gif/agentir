@@ -19,33 +19,42 @@ A product of **Sorvex Labs**.
 
 ## Install
 
-**Prerequisites:** Rust ≥1.80 (`rustup`), Python ≥3.10 with
-[`maturin`](https://www.maturin.rs/) for the Python package. The CLI is a
-static Rust binary — no Python needed.
+> **⚠ Do not run plain `pip install agentir`.** The PyPI name is
+> currently held by an unrelated placeholder package
+> ([PEP 541 claim in progress](https://github.com/pypi/support/issues/13793)).
+> It installs successfully but contains no AgentIR code. Use the wheel
+> index below until the name transfers.
+
+### Python package
 
 ```bash
-# CLI only
-git clone https://github.com/creova-gif/agentir && cd agentir
-cargo install --path crates/agentir-cli --locked   # puts `agentir` on PATH
-
-# Python package (builds the Rust extension via maturin)
-pip install maturin
-python3 -m maturin build --release
-pip install target/wheels/agentir-*.whl
+pip install agentir --index-url https://creova-gif.github.io/agentir/simple/
+# Optional extras: [mcp] for the MCP server
+pip install 'agentir[mcp]' --index-url https://creova-gif.github.io/agentir/simple/
 ```
 
-> `agentir` is not on PyPI yet — the release workflow
-> (`.github/workflows/release.yml`) builds it on every `v*` tag:
-> prebuilt CLI binaries (macOS/Linux/Windows, arm64+x86_64) and abi3
-> wheels (`cp310-abi3`, Python ≥3.10) for manylinux x86_64+aarch64,
-> macOS x86_64+arm64, and Windows amd64. PyPI/crates.io publishing is
-> wired and gated on the `PUBLISH_PYPI` / `PUBLISH_CRATES` repo
-> variables — see "Releasing" in CONTRIBUTING.md. Until a tag lands,
-> install from source as above.
->
-> The wheel is self-contained: `agentir-console` (local UI console)
-> and `agentir-mcp` (MCP server, needs `pip install 'agentir[mcp]'`)
-> both work from a pip install — no repo checkout required.
+Self-contained: `agentir-console` (local UI console) and `agentir-mcp`
+(MCP server) both work from the wheel — no repo checkout required.
+
+### CLI
+
+```bash
+cargo install agentir-cli        # from crates.io — puts `agentir` on PATH
+```
+
+Or grab a prebuilt binary (macOS/Linux/Windows, arm64 + x86_64) from
+[GitHub Releases](https://github.com/creova-gif/agentir/releases/latest)
+— sha256 checksums in `SHA256SUMS.txt`. The CLI is a static binary; no
+Python needed.
+
+### From source
+
+```bash
+git clone https://github.com/creova-gif/agentir && cd agentir
+cargo install --path crates/agentir-cli --locked   # CLI
+pip install maturin && python3 -m maturin build --release
+pip install target/wheels/agentir-*.whl            # Python package
+```
 
 Runnable examples live in [`examples/`](examples/) — sample schemas and
 a Python walkthrough (`python examples/quickstart.py examples/order.schema.json tokenizer.json`).
@@ -57,32 +66,32 @@ A `tokenizer.json` comes from the model repo on HuggingFace (e.g.
 ### CLI
 
 ```bash
-git clone https://github.com/creova-gif/agentir && cd agentir
-cargo build --release
+# `agentir` on PATH (cargo install agentir-cli, or a release binary);
+# from a source build use ./target/release/agentir instead.
 
 # Compile a schema into a .air artifact (optionally with a mask table).
 # tokenizer.json comes from the model's HuggingFace repo (e.g. Qwen/Qwen2.5-7B-Instruct).
-./target/release/agentir compile examples/tool_call.schema.json \
+agentir compile examples/tool_call.schema.json \
     --tokenizer tokenizer.json \
     --mask-table-budget 2000 \
     -o out.air
 
 # Inspect / explain an artifact; validate a schema against the dialect
-./target/release/agentir inspect out.air
-./target/release/agentir explain out.air --tokenizer tokenizer.json --token 42
-./target/release/agentir explain out.air --tokenizer tokenizer.json \
+agentir inspect out.air
+agentir explain out.air --tokenizer tokenizer.json --token 42
+agentir explain out.air --tokenizer tokenizer.json \
     --prefix '{"name":' --token 7            # per-position allow/block + reason
-./target/release/agentir validate examples/tool_call.schema.json \
+agentir validate examples/tool_call.schema.json \
     --external eslintrc.json=./eslintrc.json   # resolver for external $ref
 
 # Environment + identity
-./target/release/agentir doctor    # health checks: core, tokenizer, artifacts dir
-./target/release/agentir whoami    # honest local identity (CLI needs no account)
+agentir doctor    # health checks: core, tokenizer, artifacts dir
+agentir whoami    # honest local identity (CLI needs no account)
 
 # Workspace data (parity with the local console)
-./target/release/agentir audit --since 30d --action artifact.compile
-./target/release/agentir run list --since 12h      # decode/trace run ledger
-./target/release/agentir export -o bundle.tar.gz   # artifacts + runs + audit
+agentir audit --since 30d --action artifact.compile
+agentir run list --since 12h      # decode/trace run ledger
+agentir export -o bundle.tar.gz   # artifacts + runs + audit
 ```
 
 ### AW-IR workflows
@@ -91,14 +100,14 @@ cargo build --release
 artifacts with a conformance-evidence trail:
 
 ```bash
-./target/release/agentir awir validate examples/support-triage.awir
-./target/release/agentir awir run examples/support-triage.awir \
+agentir awir validate examples/support-triage.awir
+agentir awir run examples/support-triage.awir \
     --tokenizer tokenizer.json \
     --endpoint http://localhost:8000/v1   # OpenAI-compatible serving
     # (local vLLM/SGLang: --api-key-env '' --response-format json_schema)
-./target/release/agentir awir export-evidence examples/support-triage.awir --out trail.jsonl
-./target/release/agentir awir import openai-tools.json --out flow.awir
-./target/release/agentir awir export flow.awir --to openai-tools --out tools.json
+agentir awir export-evidence examples/support-triage.awir --out trail.jsonl
+agentir awir import openai-tools.json --out flow.awir
+agentir awir export flow.awir --to openai-tools --out tools.json
 ```
 
 See [`docs/architecture/AW_IR.md`](docs/architecture/AW_IR.md) for the

@@ -30,6 +30,13 @@ import agentir
 
 mcp = FastMCP("agentir")
 
+try:  # serverInfo.version should report AgentIR's version, not the SDK's
+    import importlib.metadata
+
+    mcp._mcp_server.version = importlib.metadata.version("agentir")
+except Exception:
+    pass
+
 _ERROR_CODES = {
     agentir.SchemaError: "E_SCHEMA",
     agentir.TokenizerError: "E_TOKENIZER",
