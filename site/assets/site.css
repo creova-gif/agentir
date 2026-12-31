@@ -357,7 +357,8 @@ a:focus-visible, button:focus-visible, [role="button"]:focus-visible, summary:fo
 
 .footer__links {
   display: flex;
-  gap: 20px;
+  flex-wrap: wrap;
+  gap: 12px 20px;
 }
 
 .footer__links a {
@@ -370,7 +371,7 @@ a:focus-visible, button:focus-visible, [role="button"]:focus-visible, summary:fo
 
 /* ---------- Responsive ---------- */
 
-@media (max-width: 1023px) {
+@media (max-width: 1024px) {
   .nav { padding-inline: 24px; }
   .nav__links { display: none; }
   .hero { padding: 64px 24px 48px; }
@@ -466,7 +467,7 @@ a:focus-visible, button:focus-visible, [role="button"]:focus-visible, summary:fo
   padding: 0 48px 56px;
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 1024px) {
   .feature-grid { grid-template-columns: 1fr; }
 }
 
@@ -590,7 +591,7 @@ a:focus-visible, button:focus-visible, [role="button"]:focus-visible, summary:fo
 .footer--light .footer__links a { color: var(--color-ink-faint); }
 .footer--light .footer__links a:hover { color: var(--color-ink); }
 
-@media (max-width: 1023px) {
+@media (max-width: 1024px) {
   .nav--sub { height: 56px; padding-inline: 24px; }
   .nav--sub .nav__links { display: none; }
   .page-hero { padding: 48px 24px 40px; }
@@ -716,7 +717,7 @@ a:focus-visible, button:focus-visible, [role="button"]:focus-visible, summary:fo
   line-height: 160%;
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 1024px) {
   .bench { padding: 0 24px 48px; }
   .bench-table__head { display: none; }
   .bench-table__row { flex-wrap: wrap; padding: 14px 16px; }
@@ -1012,7 +1013,7 @@ a:focus-visible, button:focus-visible, [role="button"]:focus-visible, summary:fo
   line-height: 16px;
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 1024px) {
   .docs-topbar { padding: 0 20px; }
   .docs-topbar__search { display: none; }
   .docs-layout { flex-direction: column; }
@@ -1164,7 +1165,7 @@ a:focus-visible, button:focus-visible, [role="button"]:focus-visible, summary:fo
   line-height: 160%;
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 1024px) {
   .page-hero--narrow .page-hero__title { font-size: var(--text-3xl); }
   .sec-cards, .sec-section, .flow-panel { padding-left: 24px; padding-right: 24px; margin-left: 0; margin-right: 0; }
   .sec-cards { flex-direction: column; }
@@ -1438,7 +1439,7 @@ a:focus-visible, button:focus-visible, [role="button"]:focus-visible, summary:fo
   font-family: var(--font-mono);
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 1024px) {
   .journey { padding: 0 24px 48px; }
   .journey__steps { flex-direction: column; }
   .journey__arrow { transform: rotate(90deg); align-self: flex-start; padding: 4px 0; }
@@ -1479,13 +1480,87 @@ a:focus-visible, button:focus-visible, [role="button"]:focus-visible, summary:fo
 .fact-table__val--dim { color: var(--color-ink-secondary); }
 
 .table-scroll { overflow-x: auto; }
-.table-scroll .bench-table { min-width: 860px; }
 
-@media (max-width: 677px) {
-  /* keep column alignment inside a horizontal scroller instead of the
-     cell-wrap reflow, which scrambles a wide matrix */
-  .table-scroll .bench-table__head { display: flex; }
-  .table-scroll .bench-table__row { flex-wrap: nowrap; padding: 10px 12px; }
-  .table-scroll .bench-table__cell { flex: 1 1 0; padding: 0; }
-  .table-scroll .bench-table__cell--run { flex-basis: 0; }
+/* ---------- Responsive — Paper p-8-0 RS-01 mobile marketing ---------- */
+/* ≤1024: single column + hamburger (hero 40) · ≤768: hero 30, sheet nav */
+
+.nav__menu {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-ink);
+  cursor: pointer;
+}
+.nav__menu:hover { background: var(--color-surface); }
+
+.navsheet { position: fixed; inset: 0; z-index: 300; visibility: hidden; }
+.navsheet--open { visibility: visible; }
+.navsheet__scrim {
+  position: absolute; inset: 0;
+  background: rgba(18, 21, 26, .42);
+  opacity: 0;
+  transition: opacity .2s ease;
+}
+.navsheet--open .navsheet__scrim { opacity: 1; }
+.navsheet__panel {
+  position: absolute; top: 0; right: 0; bottom: 0;
+  display: flex; flex-direction: column;
+  gap: 2px;
+  width: 272px;
+  padding: 16px;
+  background: var(--color-bg);
+  border-left: 1px solid var(--color-border);
+  transform: translateX(100%);
+  transition: transform .2s ease;
+  overflow-y: auto;
+}
+.navsheet--open .navsheet__panel { transform: none; }
+.navsheet__head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 8px 16px;
+}
+.navsheet__close {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg); color: var(--color-ink-muted);
+  cursor: pointer; font-size: 15px; line-height: 1;
+}
+.navsheet__close:hover { color: var(--color-ink); background: var(--color-surface); }
+.navsheet__link {
+  display: flex; align-items: center;
+  min-height: 44px; padding: 0 8px;
+  border-radius: var(--radius-sm);
+  color: var(--color-ink-secondary);
+  font-size: 14px; text-decoration: none;
+}
+.navsheet__link:hover { background: var(--color-surface); color: var(--color-ink); }
+.navsheet__actions {
+  display: flex; flex-direction: column; gap: 12px;
+  margin-top: 16px; padding-top: 16px;
+  border-top: 1px solid var(--color-border);
+}
+.navsheet__actions .btn { justify-content: center; }
+
+@media (max-width: 1024px) {
+  .nav__links { display: none; }
+  .nav__actions { display: none; }
+  .nav__menu { display: inline-flex; }
+  .hero__title { font-size: var(--text-4xl); }
+}
+
+@media (max-width: 768px) {
+  .hero__title { font-size: var(--text-3xl); }
+  .hero__lede { font-size: var(--text-base); }
+  .hero__ctas { flex-direction: column; width: 100%; max-width: 340px; }
+  .hero__ctas .btn { width: 100%; justify-content: center; }
+  .cta-panel__actions { flex-direction: column; }
+  .cta-panel__actions .btn { width: 100%; justify-content: center; }
 }

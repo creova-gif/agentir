@@ -40,7 +40,7 @@
       <a class="sidebar__link sidebar__link--active" href="artifacts.html">All artifacts <span class="faint mono u-ml-auto small" id="art-count"></span></a>
       <p class="sidebar__label u-mt-4">Quick actions</p>
       <a class="sidebar__link" href="playground.html">Open playground</a>
-      <button class="sidebar__link" type="button" id="import-btn">Import .air bundle</button>
+      <button class="sidebar__link" type="button" id="import-btn" data-desktop-only>Import .air bundle</button>
       <input id="import-file" type="file" accept=".air" hidden aria-hidden="true">
       <p class="faint small sidebar__note" id="import-status"></p>
     </aside>
@@ -51,7 +51,7 @@
           <h1 class="page-head__title">Artifacts</h1>
           <p class="page-head__sub">Compiled .air bundles — DRAFT → TESTED → VERIFIED → CERTIFIED, or STALE / FAILED.</p>
         </div>
-        <a class="btn btn--primary btn--sm" href="playground.html">+ Compile schema</a>
+        <a class="btn btn--primary btn--sm" href="playground.html" data-desktop-only>+ Compile schema</a>
       </div>
 
       <div class="card">
@@ -139,10 +139,10 @@
       tr.innerHTML = `
         <td><a class="artifact-name" href="artifact.html?name=${encodeURIComponent(a.name)}">${esc(a.name)}</a><br>
           <span class="artifact-sub">${a.sha256 ? "sha256:" + esc(a.sha256.slice(0,4)) + "…" + esc(a.sha256.slice(-4)) : esc(a.error || "")}</span></td>
-        <td class="mono small">${esc(a.dialect || "?")}${a.tokenizer_bound ? ' <span class="faint">· bound</span>' : ' <span class="faint">· portable</span>'}</td>
-        <td><span class="badge badge--${life.cls}"><span class="glyph">${life.glyph}</span>${life.label}</span></td>
-        <td class="mono faint small">${a.table_states ? a.table_states.toLocaleString() : "—"}</td>
-        <td class="num mono faint small">${fmtBytes(a.size_bytes)}</td>
+        <td data-label="dialect" class="mono small">${esc(a.dialect || "?")}${a.tokenizer_bound ? ' <span class="faint">· bound</span>' : ' <span class="faint">· portable</span>'}</td>
+        <td data-label="state"><span class="badge badge--${life.cls}"><span class="glyph">${life.glyph}</span>${life.label}</span></td>
+        <td data-label="states" class="mono faint small">${a.table_states ? a.table_states.toLocaleString() : "—"}</td>
+        <td data-label="size" class="num mono faint small">${fmtBytes(a.size_bytes)}</td>
         <td class="faint small">${fmtDate(a.modified)}</td>`;
       body.appendChild(tr);
     }

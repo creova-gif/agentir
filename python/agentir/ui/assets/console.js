@@ -144,6 +144,151 @@
     }
   });
 
+  /* ---------- Responsive chrome — Paper p-8-0 RS-02/03/04 ---------- */
+
+  /* RS-02: at ≤1024 the inline tabs become a hamburger that opens a
+     272px drawer over a 42%-ink scrim. Same items, same order. */
+  var topbar = document.querySelector(".topbar");
+  var tabs = topbar && topbar.querySelector(".tabs");
+  if (topbar && tabs) {
+    var menuBtn = document.createElement("button");
+    menuBtn.type = "button";
+    menuBtn.className = "topbar__menu";
+    menuBtn.setAttribute("aria-label", "Open navigation");
+    menuBtn.setAttribute("aria-expanded", "false");
+    menuBtn.innerHTML =
+      '<svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">' +
+      '<rect width="16" height="1.5" rx=".75" fill="currentColor"/>' +
+      '<rect y="5.25" width="16" height="1.5" rx=".75" fill="currentColor"/>' +
+      '<rect y="10.5" width="16" height="1.5" rx=".75" fill="currentColor"/></svg>';
+    topbar.insertBefore(menuBtn, topbar.firstChild);
+
+    var drawer = document.createElement("div");
+    drawer.className = "navdrawer";
+    drawer.setAttribute("role", "dialog");
+    drawer.setAttribute("aria-label", "Console navigation");
+    var scrim = document.createElement("div");
+    scrim.className = "navdrawer__scrim";
+    var sheet = document.createElement("nav");
+    sheet.className = "navdrawer__sheet";
+    var head = document.createElement("div");
+    head.className = "navdrawer__head";
+    var headBrand = document.createElement("span");
+    headBrand.className = "brand-wordmark";
+    headBrand.textContent = "AgentIR";
+    var closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "navdrawer__close";
+    closeBtn.setAttribute("aria-label", "Close navigation");
+    closeBtn.textContent = "×";
+    head.appendChild(headBrand);
+    head.appendChild(closeBtn);
+    sheet.appendChild(head);
+    var groupLabel = document.createElement("p");
+    groupLabel.className = "navdrawer__label";
+    groupLabel.textContent = "Console";
+    sheet.appendChild(groupLabel);
+    Array.prototype.forEach.call(tabs.querySelectorAll("a.tab"), function (a) {
+      var link = document.createElement("a");
+      link.className = "navdrawer__link" +
+        (a.classList.contains("tab--active") ? " navdrawer__link--active" : "");
+      link.href = a.getAttribute("href");
+      link.textContent = a.textContent;
+      sheet.appendChild(link);
+    });
+    drawer.appendChild(scrim);
+    drawer.appendChild(sheet);
+    document.body.appendChild(drawer);
+
+    function drawerOpen(o) {
+      drawer.classList.toggle("navdrawer--open", o);
+      menuBtn.setAttribute("aria-expanded", o ? "true" : "false");
+      if (o) closeBtn.focus();
+    }
+    menuBtn.addEventListener("click", function () { drawerOpen(true); });
+    closeBtn.addEventListener("click", function () { drawerOpen(false); });
+    scrim.addEventListener("click", function () { drawerOpen(false); });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && drawer.classList.contains("navdrawer--open")) {
+        e.stopPropagation();
+        drawerOpen(false);
+        menuBtn.focus();
+      }
+    });
+  }
+
+  /* RS-03/04: mobile gets read-only detail views and stated desktop-only
+     notices — removed controls are declared in-UI, never silently hidden. */
+  var page = location.pathname.split("/").pop();
+  var mqTablet = window.matchMedia("(max-width: 1024px)");
+
+  /* workbench pages ship a notice, not a degraded tool (RS-04) */
+  var WORKBENCH = {
+    "playground.html": "The compiler workbench — schema editor, mask inspector, live decode — is designed for a keyboard and a wide canvas.",
+    "debugger.html": "The mask debugger — step trace, candidate masks, lattice inspector — is designed for a keyboard and a wide canvas."
+  };
+  var bench = document.querySelector("[data-workbench]");
+  if (bench && WORKBENCH[page]) {
+    var note = document.createElement("div");
+    note.className = "bench-note";
+    note.hidden = true;
+    note.innerHTML =
+      '<span class="page-head__title bench-note__title">' +
+      (page === "playground.html" ? "Playground needs a desktop" : "Mask Debugger needs a desktop") +
+      '</span>' +
+      '<p class="bench-note__body">' + WORKBENCH[page] + "</p>" +
+      '<a class="btn btn--primary" href="https://github.com/creova-gif/agentir#readme">Read the docs</a>' +
+      '<p class="bench-note__hint">Or keep browsing — Artifacts and Runs are read-only but complete on mobile.</p>';
+    bench.parentNode.insertBefore(note, bench);
+    function applyBench() {
+      var small = mqTablet.matches;
+      bench.hidden = small;
+      note.hidden = !small;
+    }
+    mqTablet.addEventListener("change", applyBench);
+    applyBench();
+  }
+
+  /* read-only banner on detail screens (RS-03): controls absent, stated */
+  var desktopOnly = document.querySelectorAll("[data-desktop-only]");
+  if (desktopOnly.length) {
+    var banner = document.createElement("p");
+    banner.className = "notice notice--warn";
+    banner.setAttribute("role", "note");
+    banner.textContent =
+      "Read-only on mobile — debug, export, run and delete live on desktop.";
+    banner.hidden = true;
+    var anchor = document.querySelector(".main") || document.body;
+    anchor.insertBefore(banner, anchor.firstChild);
+    function applyReadonly() { banner.hidden = !mqTablet.matches; }
+    mqTablet.addEventListener("change", applyReadonly);
+    applyReadonly();
+  }
+
+  /* RS-02 card lists: stamp each td with its column header so the ≤768
+     reflow can render labeled lines — covers async-rendered rows too. */
+  function stampLabels(tbl) {
+    var heads = [];
+    Array.prototype.forEach.call(tbl.querySelectorAll("thead th"), function (th) {
+      heads.push(th.textContent.trim());
+    });
+    if (!heads.length) return;
+    Array.prototype.forEach.call(tbl.querySelectorAll("tbody tr"), function (tr) {
+      Array.prototype.forEach.call(tr.querySelectorAll("td"), function (td, i) {
+        if (heads[i] && !td.hasAttribute("colspan"))
+          td.setAttribute("data-label", heads[i]);
+      });
+    });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll("table.table"), function (tbl) {
+    stampLabels(tbl);
+    var tb = tbl.querySelector("tbody");
+    if (tb && window.MutationObserver) {
+      new MutationObserver(function () { stampLabels(tbl); })
+        .observe(tb, { childList: true });
+    }
+  });
+
   /* endpoint chip — driven by /api/config on every screen so "local"
      means the engine actually answered, not a static label */
   var chip = document.querySelector(".topbar .endpoint-chip");

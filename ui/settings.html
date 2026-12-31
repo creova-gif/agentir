@@ -101,7 +101,7 @@
             <label class="field__label" for="tokenizer">Default tokenizer.json path</label>
             <div class="row-between u-gap-2">
               <input class="input mono" id="tokenizer" type="text" placeholder="/path/to/tokenizer.json">
-              <button class="btn btn--ghost btn--sm" type="button" id="btn-tok-save">Save</button>
+              <button class="btn btn--ghost btn--sm" type="button" id="btn-tok-save" data-desktop-only>Save</button>
             </div>
             <p class="faint small u-mt-1" id="tok-status">Shared with playground and debugger via this browser.</p>
           </div>
@@ -126,7 +126,7 @@
             <p class="panel__label">Workspace bundle</p>
             <p class="faint small u-mt-1">Everything the console persists — <span class="mono">*.air</span> artifacts, <span class="mono">runs.jsonl</span>, run details, <span class="mono">audit.jsonl</span> — as a single <span class="mono">.tar.gz</span>. Export before clearing.</p>
           </div>
-          <a class="btn btn--sm" href="/api/export" id="btn-export">Export bundle</a>
+          <a class="btn btn--sm" href="/api/export" id="btn-export" data-desktop-only>Export bundle</a>
         </div>
         <p class="faint small" id="export-status"></p>
       </section>
@@ -138,7 +138,7 @@
             <p class="panel__label">Run log</p>
             <p class="faint small u-mt-1"><span class="mono">runs.jsonl</span> + per-run detail payloads — bounded at 200 entries.</p>
           </div>
-          <button class="btn btn--danger btn--sm" type="button" id="btn-clear-runs">Clear run log</button>
+          <button class="btn btn--danger btn--sm" type="button" id="btn-clear-runs" data-desktop-only>Clear run log</button>
         </div>
         <div class="row u-mt-2" id="clear-confirm" hidden>
           <input class="input mono" id="clear-confirm-input" type="text" placeholder="type CLEAR to confirm" autocomplete="off" aria-label="Type CLEAR to confirm deletion">

@@ -48,11 +48,11 @@ Paper boards that are spec/asset kits rather than implementable screens:
 
 | Board | Page | Kind | Status |
 |---|---|---|---|
-| Spec — Responsive, Motion & A11y (`1CG-0`) | p-8-0 | spec | partial — base `@media` rules exist in `site.css`/`pages.css`/`console.css`; dedicated mobile layouts per RS-01..04 spec-pending |
-| RS-01 — Mobile Marketing · 390px (`a723`) | p-8-0 | responsive spec | not built — marketing pages stack via media queries but no 390px-tuned layout |
-| RS-02 — Console Tablet · 768–1024 (`a724`) | p-8-0 | responsive spec | not built — console relies on overflow-x scroll fallback |
-| RS-03 — Mobile Read-Only Views (`a725`) | p-8-0 | responsive spec | not built |
-| RS-04 — Desktop-Only & Matrix (`a726`) | p-8-0 | responsive spec | policy board — defines which screens stay desktop-only |
+| Spec — Responsive, Motion & A11y (`1CG-0`) | p-8-0 | spec | built — breakpoints normalized to spec stops 768/1024/1280 (2026-12-31) |
+| RS-01 — Mobile Marketing · 390px (`a723`) | p-8-0 | responsive spec | built — hamburger → 272px sheet (links + Sign in + Start free), hero clamps 72→40→30, CTAs full-width, cards stack, footer wraps; `site.js` injects menu on all pages |
+| RS-02 — Console Tablet · 768–1024 (`a724`) | p-8-0 | responsive spec | built — `.tabs` → 272px drawer over 42%-ink scrim, 200ms slide, ×/scrim/Esc dismiss; tables → labeled card lists ≤768 via auto `data-label` stamping |
+| RS-03 — Mobile Read-Only Views (`a725`) | p-8-0 | responsive spec | built — detail pages read-only ≤1024: `data-desktop-only` controls removed + `notice--warn` banner states it; metrics 2×2; manifests as key-value lists |
+| RS-04 — Desktop-Only & Matrix (`a726`) | p-8-0 | responsive spec | built — playground/debugger `[data-workbench]` hidden ≤1024, replaced by stated `.bench-note` card; three stops only |
 | SM-00..03 social studio (`a59W`/`a5D8`/`a5G0`/`a5HR`) | PaD | asset kit | `site/assets/og.png` produced; post masters/carousel/release graphics not yet rendered as files |
 | GH-00..01 GitHub kit (`a5M5`/`a5ON`) | PaE | asset kit | repo social-preview image not uploaded in repo settings (1280×640 upload is a manual repo-settings step); release/community cards not produced |
 | BA-00..01 brand applications (`a6LM`/`a6O9`) | PaI | asset kit | stationery + deck masters exist in Paper only; no partner/investor deck produced |
