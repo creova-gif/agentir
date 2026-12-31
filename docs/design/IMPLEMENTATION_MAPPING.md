@@ -42,6 +42,22 @@ SCREEN_INVENTORY for stack decision) → Tailwind/CSS-var mapping per
 | Auth flows (`a290`–`a294`, p-5-0) | /signup /recover /verify /org/new /invite | `ui/signup.html`, `ui/recover.html`, `ui/verify.html`, `ui/org-new.html`, `ui/invite.html` — AuthWrap, Card, ScreenIcon, CodeBoxes, SegChips, InviteKv | built — honest design previews (disabled controls + `notice--warn`), matching Paper artboards |
 | Handoff/QA (p-8-0) | n/a | TokenExporter spec | design only |
 
+## Non-screen boards (audit 2026-12-28)
+
+Paper boards that are spec/asset kits rather than implementable screens:
+
+| Board | Page | Kind | Status |
+|---|---|---|---|
+| Spec — Responsive, Motion & A11y (`1CG-0`) | p-8-0 | spec | partial — base `@media` rules exist in `site.css`/`pages.css`/`console.css`; dedicated mobile layouts per RS-01..04 spec-pending |
+| RS-01 — Mobile Marketing · 390px (`a723`) | p-8-0 | responsive spec | not built — marketing pages stack via media queries but no 390px-tuned layout |
+| RS-02 — Console Tablet · 768–1024 (`a724`) | p-8-0 | responsive spec | not built — console relies on overflow-x scroll fallback |
+| RS-03 — Mobile Read-Only Views (`a725`) | p-8-0 | responsive spec | not built |
+| RS-04 — Desktop-Only & Matrix (`a726`) | p-8-0 | responsive spec | policy board — defines which screens stay desktop-only |
+| SM-00..03 social studio (`a59W`/`a5D8`/`a5G0`/`a5HR`) | PaD | asset kit | `site/assets/og.png` produced; post masters/carousel/release graphics not yet rendered as files |
+| GH-00..01 GitHub kit (`a5M5`/`a5ON`) | PaE | asset kit | repo social-preview image not uploaded in repo settings (1280×640 upload is a manual repo-settings step); release/community cards not produced |
+| BA-00..01 brand applications (`a6LM`/`a6O9`) | PaI | asset kit | stationery + deck masters exist in Paper only; no partner/investor deck produced |
+| Pages p-1/p-2/Pa9–PaC/PaF–PaH | — | cover/research/labs/editorial/wallpapers/events | creative boards — no code deliverable |
+
 Node IDs are re-discovered per session via `get_basic_info` — see
 `PAPER_DESIGN_REFERENCE.md`.
 
