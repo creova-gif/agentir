@@ -86,6 +86,15 @@ enum Command {
         /// Optional .air artifact to validate loading
         #[arg(long)]
         artifact: Option<String>,
+        /// Download a tokenizer.json from Hugging Face, then validate it.
+        ///
+        /// Accepts a repo id ("Qwen/Qwen2.5-7B-Instruct") or an alias:
+        /// qwen2.5, mistral-7b. Writes to --tokenizer-out.
+        #[arg(long, value_name = "MODEL")]
+        fetch_tokenizer: Option<String>,
+        /// Where --fetch-tokenizer writes the file (default tokenizer.json)
+        #[arg(long, requires = "fetch_tokenizer")]
+        tokenizer_out: Option<String>,
     },
     /// Run the reproducible benchmark harness.
     ///
@@ -384,7 +393,14 @@ fn main() {
         Some(Command::Doctor {
             tokenizer,
             artifact,
-        }) => doctor(tokenizer.as_deref(), artifact.as_deref()),
+            fetch_tokenizer,
+            tokenizer_out,
+        }) => doctor(
+            tokenizer.as_deref(),
+            artifact.as_deref(),
+            fetch_tokenizer.as_deref(),
+            tokenizer_out.as_deref(),
+        ),
         Some(Command::Bench {
             schema,
             tokenizer,
@@ -750,7 +766,59 @@ fn run_list(artifacts: &str, since: Option<&str>) {
     }
 }
 
-fn doctor(tokenizer: Option<&str>, artifact: Option<&str>) {
+/// Resolve a --fetch-tokenizer argument to a Hugging Face repo id.
+/// Friendly aliases map to ungated repos; anything containing `/`
+/// is treated as an `org/name` repo id directly.
+fn tokenizer_repo(spec: &str) -> Result<String, String> {
+    let repo = match spec {
+        "qwen" | "qwen2" | "qwen2.5" => "Qwen/Qwen2.5-7B-Instruct",
+        "mistral" | "mistral-7b" => "mistralai/Mistral-7B-v0.1",
+        other => other,
+    };
+    if repo.contains('/') {
+        Ok(repo.to_string())
+    } else {
+        Err(format!(
+            "unknown tokenizer `{spec}` — pass an HF repo id like \
+             `Qwen/Qwen2.5-7B-Instruct`, or an alias: qwen2.5, mistral-7b"
+        ))
+    }
+}
+
+fn fetch_tokenizer(spec: &str, out: &str) -> Result<(), String> {
+    let repo = tokenizer_repo(spec)?;
+    let url = format!("https://huggingface.co/{repo}/resolve/main/tokenizer.json");
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(300))
+        .user_agent("agentir-cli")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get(&url)
+        .send()
+        .map_err(|e| format!("cannot reach huggingface.co: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "GET {url} → HTTP {} — check the repo id (gated models need a manual download)",
+            resp.status()
+        ));
+    }
+    let bytes = resp.bytes().map_err(|e| e.to_string())?;
+    std::fs::write(out, &bytes).map_err(|e| format!("cannot write {out}: {e}"))?;
+    println!(
+        "{} fetched {repo} → {out} ({} MB)",
+        theme::ok("✓"),
+        theme::dim(&format!("{:.1}", bytes.len() as f64 / 1_048_576.0))
+    );
+    Ok(())
+}
+
+fn doctor(
+    tokenizer: Option<&str>,
+    artifact: Option<&str>,
+    fetch: Option<&str>,
+    tokenizer_out: Option<&str>,
+) {
     let mut ok = true;
     let mut checks = 1usize; // core healthcheck
     println!(
@@ -759,7 +827,23 @@ fn doctor(tokenizer: Option<&str>, artifact: Option<&str>) {
         theme::dim(agentir_core::healthcheck())
     );
 
-    if let Some(path) = tokenizer {
+    let mut tokenizer = tokenizer.map(|s| s.to_string());
+    if let Some(spec) = fetch {
+        let out = tokenizer_out.unwrap_or("tokenizer.json");
+        match fetch_tokenizer(spec, out) {
+            Ok(()) => {
+                if tokenizer.is_none() {
+                    tokenizer = Some(out.to_string());
+                }
+            }
+            Err(e) => {
+                eprintln!("{} fetch tokenizer {spec}: {e}", theme::d_err("✗"));
+                ok = false;
+            }
+        }
+    }
+
+    if let Some(path) = tokenizer.as_deref() {
         checks += 1;
         match agentir_core::HfVocab::from_file(path) {
             Ok(v) => println!(

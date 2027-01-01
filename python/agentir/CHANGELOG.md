@@ -9,6 +9,11 @@ notes).
 
 ### Added
 
+- `agentir doctor --fetch-tokenizer <model>` — downloads a
+  tokenizer.json from Hugging Face (repo id or alias: `qwen2.5`,
+  `mistral-7b`), writes it to `--tokenizer-out` (default
+  `tokenizer.json`), then runs the vocab check — one command from
+  install to a validated tokenizer
 - `agentir audit` / `agentir run list` — the workspace audit trail and
   run ledger on the CLI (`--artifacts`, `--action`, `--since` filters);
   the console pages' promised CLI equivalents are now real

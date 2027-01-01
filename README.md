@@ -86,6 +86,7 @@ agentir validate examples/tool_call.schema.json \
 
 # Environment + identity
 agentir doctor    # health checks: core, tokenizer, artifacts dir
+agentir doctor --fetch-tokenizer qwen2.5   # grab a tokenizer.json from HF, validated
 agentir whoami    # honest local identity (CLI needs no account)
 
 # Workspace data (parity with the local console)

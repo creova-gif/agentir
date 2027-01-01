@@ -17,11 +17,13 @@ pip install agentir --index-url https://creova-gif.github.io/agentir/simple/
 ## 2. Get a tokenizer (2 min)
 
 ```bash
-curl -sL -o tokenizer.json \
-  https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/resolve/main/tokenizer.json
+agentir doctor --fetch-tokenizer qwen2.5   # → tokenizer.json, validated
 ```
 
-Use the `tokenizer.json` from whichever model you actually serve —
+This fetches `Qwen/Qwen2.5-7B-Instruct`'s vocab (alias: `qwen2.5`,
+`mistral-7b`, or any `org/repo` id; gated repos need a manual
+download). Use the `tokenizer.json` from whichever model you
+actually serve —
 the artifact binds to that tokenizer's vocab, so evaluate against
 your production model's file, not a stand-in.
 
