@@ -232,6 +232,7 @@
         const r = await api("/api/compile", {
           schema: ta.value,
           name: "playground-" + Date.now() + ".air",
+          ...compileBind(),
         });
         lastAirName = r.name;
       }
@@ -291,15 +292,27 @@
     }
   };
 
+  // When a tokenizer is set, compiles bake the mask table so decodes
+  // run on table hits instead of live compute (same contract as
+  // `agentir compile --tokenizer T --mask-table-budget N`).
+  function compileBind() {
+    const tok = $("tok-input").value.trim();
+    return tok ? {tokenizer: tok, budget: 512} : {};
+  }
+
   $("btn-compile").onclick = async () => {
     setStatus($("schema-status"), "compiling…", null);
     try {
       const r = await api("/api/compile", {
         schema: ta.value,
         name: "playground-" + Date.now() + ".air",
+        ...compileBind(),
       });
       lastAirName = r.name;
-      setStatus($("schema-status"), `compiled → ${r.name} (${r.size_bytes} B)`, true);
+      const table = r.table_states
+        ? ` · mask table ${r.table_states} states${r.budget_exceeded ? " (budget hit)" : ""}`
+        : "";
+      setStatus($("schema-status"), `compiled → ${r.name} (${r.size_bytes} B)${table}`, true);
       loadArtifacts();
     } catch (e) {
       failStatus($("schema-status"), "compile failed", e);

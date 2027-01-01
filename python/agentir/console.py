@@ -768,6 +768,15 @@ class Handler(BaseHTTPRequestHandler):
                 name = req.get("name") or "artifact.air"
                 if not name.endswith(".air"):
                     name += ".air"
+                # Optional mask-table bake: tokenizer + budget binds the
+                # artifact to that vocab (same contract as
+                # `agentir compile --tokenizer T --mask-table-budget N`).
+                budget = req.get("budget")
+                tok = req.get("tokenizer") or None
+                if budget is not None:
+                    budget = int(budget)
+                    if budget <= 0:
+                        budget = None
                 self.artifacts_dir.mkdir(parents=True, exist_ok=True)
                 root = self.artifacts_dir.resolve()
                 out = (self.artifacts_dir / name).resolve()
@@ -778,7 +787,10 @@ class Handler(BaseHTTPRequestHandler):
                 # .air in the workspace.
                 tmp = out.with_name(out.name + ".tmp")
                 try:
-                    agentir.compile_artifact(schema, str(tmp))
+                    agentir.compile_artifact(
+                        schema, str(tmp),
+                        mask_table_budget=budget,
+                        tokenizer_json_path=tok)
                     # tmp already lives inside the dir — the size walk
                     # counts it, so the check needs no incoming delta.
                     _check_artifacts_quota(self.artifacts_dir, 0)
@@ -787,10 +799,15 @@ class Handler(BaseHTTPRequestHandler):
                     tmp.unlink(missing_ok=True)
                 _audit(self.artifacts_dir, "artifact.compile", name,
                        self.client_address[0])
+                meta = _air_meta(out)
                 _json(self, 200, {
                     "ok": True, "name": name,
                     "size_bytes": out.stat().st_size,
                     "path": str(out),
+                    "tokenizer_bound": meta.get("tokenizer_bound"),
+                    "table_states": meta.get("table_states"),
+                    "table_masks": meta.get("table_masks"),
+                    "budget_exceeded": meta.get("budget_exceeded"),
                 })
             elif path == "/api/import":
                 name = req.get("name") or ""
