@@ -76,6 +76,84 @@
     });
   });
 
+  // RS-01 mobile nav: ≤1024 the inline links collapse to a hamburger
+  // that opens a right-side sheet with the same links + action pair.
+  var nav = document.querySelector(".nav");
+  var navLinks = nav && nav.querySelector(".nav__links");
+  var navActions = nav && nav.querySelector(".nav__actions");
+  if (nav && navLinks) {
+    var menuBtn = document.createElement("button");
+    menuBtn.type = "button";
+    menuBtn.className = "nav__menu";
+    menuBtn.setAttribute("aria-label", "Open menu");
+    menuBtn.setAttribute("aria-expanded", "false");
+    menuBtn.innerHTML =
+      '<svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">' +
+      '<rect width="16" height="1.5" rx=".75" fill="currentColor"/>' +
+      '<rect y="5.25" width="16" height="1.5" rx=".75" fill="currentColor"/>' +
+      '<rect y="10.5" width="16" height="1.5" rx=".75" fill="currentColor"/></svg>';
+    nav.appendChild(menuBtn);
+
+    var sheet = document.createElement("div");
+    sheet.className = "navsheet";
+    sheet.setAttribute("role", "dialog");
+    sheet.setAttribute("aria-label", "Site menu");
+    var scrim = document.createElement("div");
+    scrim.className = "navsheet__scrim";
+    var panel = document.createElement("nav");
+    panel.className = "navsheet__panel";
+    panel.setAttribute("aria-label", "Menu");
+    var head = document.createElement("div");
+    head.className = "navsheet__head";
+    var headBrand = document.createElement("span");
+    headBrand.className = "nav__wordmark";
+    headBrand.textContent = "AgentIR";
+    var closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "navsheet__close";
+    closeBtn.setAttribute("aria-label", "Close menu");
+    closeBtn.textContent = "×";
+    head.appendChild(headBrand);
+    head.appendChild(closeBtn);
+    panel.appendChild(head);
+    navLinks.querySelectorAll("a").forEach(function (a) {
+      var link = document.createElement("a");
+      link.className = "navsheet__link";
+      link.href = a.getAttribute("href");
+      link.textContent = a.textContent;
+      panel.appendChild(link);
+    });
+    if (navActions) {
+      var actWrap = document.createElement("div");
+      actWrap.className = "navsheet__actions";
+      navActions.querySelectorAll("a").forEach(function (a) {
+        actWrap.appendChild(a.cloneNode(true));
+      });
+      panel.appendChild(actWrap);
+    }
+    sheet.appendChild(scrim);
+    sheet.appendChild(panel);
+    document.body.appendChild(sheet);
+
+    function sheetOpen(o) {
+      sheet.classList.toggle("navsheet--open", o);
+      menuBtn.setAttribute("aria-expanded", o ? "true" : "false");
+      if (o) closeBtn.focus();
+    }
+    menuBtn.addEventListener("click", function () { sheetOpen(true); });
+    closeBtn.addEventListener("click", function () { sheetOpen(false); });
+    scrim.addEventListener("click", function () { sheetOpen(false); });
+    panel.addEventListener("click", function (e) {
+      if (e.target.closest("a")) sheetOpen(false);
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && sheet.classList.contains("navsheet--open")) {
+        sheetOpen(false);
+        menuBtn.focus();
+      }
+    });
+  }
+
   // pip-install CTA: click to copy command.
   var installBtn = document.getElementById("install-btn");
   if (installBtn && navigator.clipboard) {
